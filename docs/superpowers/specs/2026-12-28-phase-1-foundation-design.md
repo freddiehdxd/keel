@@ -1,6 +1,7 @@
 # Keel phase 1: foundation
 
-Date: 2026-12-28. Status: awaiting approval.
+Date: 2026-12-28. Status: approved by the owner on 2026-12-28, with three notes
+recorded below and marked "Owner's note".
 
 ## Intent
 
@@ -151,7 +152,13 @@ keel/                         module github.com/freddiehdxd/keel
   `keel.jobs` and so on in later phases). Site tables live in `public`. This
   avoids name clashes and is hard to change later, so it is called out here.
 - There are no down migrations. Rolling back means restoring a backup or writing
-  a new forward migration.
+  a new forward migration. Because of this, the deploy script (phase 10) must
+  take a database backup before it runs migrations, and stop if the backup
+  fails. (Owner's note.)
+- Keel's migrations and each site's migrations are tracked separately. Every
+  source has its own name and its own number sequence in the tracking table, so
+  a Keel upgrade can never collide with a site's own migration numbers.
+  (Owner's note.)
 
 ### keeltest
 
@@ -228,8 +235,10 @@ Subcommands: `run`, `build`, `test`, `migrate`, `seed`, `generate`, `doctor`.
   gets a new Tailwind.
 - templ generator: run as `go run github.com/a-h/templ/cmd/templ@<version>`,
   where the version is the templ runtime version in the site's build list. The
-  generator's own dependencies stay out of the site's `go.mod`, and generator
-  and runtime always match. Go verifies the download against its checksum
+  generator's own dependencies stay out of the site's `go.mod`. The version is
+  read from `go.mod` through the build list and is written nowhere else. The
+  build fails if the generator version stamped in a generated file differs from
+  the runtime version. (Owner's note.) Go verifies the download against its checksum
   database. Generated `_templ.go` files are committed, in Keel (sites cannot
   generate inside the module cache) and in sites (so `go build` works alone).
   CI fails if they are stale.
