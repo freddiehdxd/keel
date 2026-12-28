@@ -1,0 +1,43 @@
+/*
+ * Keel design tokens.
+ *
+ * These are neutral placeholder values for phase 1. The real token set is
+ * chosen in phase 2. A site overrides any of them in its own theme.css, which
+ * is imported after this file.
+ */
+
+:root {
+  --keel-surface: #ffffff;
+  --keel-surface-raised: #f8fafc;
+  --keel-ink: #0f172a;
+  --keel-ink-muted: #64748b;
+  --keel-line: #e2e8f0;
+  --keel-accent: #4f46e5;
+  --keel-accent-ink: #ffffff;
+  --keel-radius: 0.5rem;
+  --keel-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --keel-surface: #0b1120;
+    --keel-surface-raised: #111a2e;
+    --keel-ink: #e2e8f0;
+    --keel-ink-muted: #94a3b8;
+    --keel-line: #1e293b;
+    --keel-accent: #818cf8;
+    --keel-accent-ink: #0b1120;
+  }
+}
+
+@theme inline {
+  --color-surface: var(--keel-surface);
+  --color-surface-raised: var(--keel-surface-raised);
+  --color-ink: var(--keel-ink);
+  --color-ink-muted: var(--keel-ink-muted);
+  --color-line: var(--keel-line);
+  --color-accent: var(--keel-accent);
+  --color-accent-ink: var(--keel-accent-ink);
+  --radius-keel: var(--keel-radius);
+  --font-sans: var(--keel-font-sans);
+}

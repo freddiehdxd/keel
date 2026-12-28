@@ -1,0 +1,14 @@
+# Local settings and secrets
+.env
+.env.local
+
+# Build output
+bin/
+.keel/
+example/assets/dist/*
+!example/assets/dist/.gitkeep
+
+# Tooling scratch
+.superpowers/
+*.test
+*.out
