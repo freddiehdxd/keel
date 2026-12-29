@@ -12,9 +12,7 @@
 #
 # Replace "deploy" with the login named in DEPLOY_HOST.
 
-Cmnd_Alias {{SITE}}_DEPLOY = \
+deploy ALL=(root) NOPASSWD: \
     /usr/bin/systemd-run --quiet --wait --collect --pipe -p User\={{SITE}} -p Group\={{SITE}} -p EnvironmentFile\=/etc/{{SITE}}/env -p Environment\=KEEL_ENV\=production /srv/{{SITE}}/releases/*/server backup, \
     /usr/bin/systemd-run --quiet --wait --collect --pipe -p User\={{SITE}} -p Group\={{SITE}} -p EnvironmentFile\=/etc/{{SITE}}/env -p Environment\=KEEL_ENV\=production /srv/{{SITE}}/releases/*/server migrate, \
     /usr/bin/systemctl restart {{SITE}}.service
-
-deploy ALL=(root) NOPASSWD: {{SITE}}_DEPLOY

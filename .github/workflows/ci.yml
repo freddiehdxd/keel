@@ -23,7 +23,9 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17
+        # The same major version as the runner's own pg_dump, which the
+        # backup tests use.
+        image: postgres:16
         env:
           # Throwaway credentials for a database that lives for one CI job.
           POSTGRES_USER: postgres
