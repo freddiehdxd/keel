@@ -8,6 +8,35 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 
 ## Unreleased
 
+### Added (phase 5: background jobs, queued mail and video)
+
+- `jobs`: a job queue in Postgres. `Queue` (`Register`, `Enqueue`,
+  `Schedule`, `Run`, `Drain`, `Stats`, `List`, `Get`, `Retry`, `Discard`,
+  `Clean`), `Kind`, `Pools`, the options `In`, `At` and `Unique`, the
+  schedules `Every` and `Daily`, and `Permanent`. Tables `keel.jobs` and
+  `keel.job_schedules` (migration source `keel/jobs`).
+- `mail/outbox`: a `mail.Sender` that sends through the job queue, and the
+  mail log (`Log`, `Clean`). Table `keel.mail_log` (migration source
+  `keel/outbox`).
+- `media`: `Find`, `Tools.Probe`, `Tools.Poster` and `Tools.Transcode`, which
+  run ffmpeg and ffprobe. Settings `FFMPEG_PATH` and `FFPROBE_PATH`.
+- `storage`: `Service.Download` and `Service.Attach`, so background work can
+  read a stored file and attach files made from it; `Options.HTTPClient`.
+- `auth`: `Service.Cleanup`.
+- `mail`: `Reason`.
+- The dev runner's `doctor` command says whether ffmpeg was found.
+- Example site: a videos page whose uploads are processed by a job, all mail
+  sent through the job queue, and the cleanup of uploads, account records
+  and the mail log run as scheduled jobs.
+
+### Changed (phase 5)
+
+- Example site: `site.Build` puts the site together from already opened
+  parts (`site.Parts`), which is what tests use; `site.New` fills the parts
+  in from the settings. `App.Start` begins the background workers.
+  `App.Queue` (the in-memory mail queue) is gone; `App.Mail` and `App.Jobs`
+  replace it.
+
 ### Optional link preloading
 
 - `ui.Page.Preload` loads the vendored htmx preload extension on selected

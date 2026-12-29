@@ -69,14 +69,16 @@ site that imports Keel gets the fixed version.
 
 ## Tools that are not Go dependencies
 
-These run at build time only. None of them is linked into a site binary and
-none appears in `go.mod`.
+These run at build time only, except ffmpeg, which a server that processes
+video runs. None of them is linked into a site binary and none appears in
+`go.mod`.
 
 | Tool | Version | How it is fetched | How it is verified |
 |------|---------|-------------------|--------------------|
 | Tailwind CSS standalone CLI | 4.3.5 | `devkit` downloads the binary for the current platform from Tailwind's GitHub release, over HTTPS, into the user cache directory. | SHA-256 of every platform's binary is recorded in `devkit/tailwind.go` and checked before each use. A mismatch is never executed. |
 | templ generator | same as the templ runtime in `go.mod` | `go run github.com/a-h/templ/cmd/templ@<version>` | Go's checksum database. The version is read from `go.mod`, and a build fails if generated code was stamped by another version. |
 | Chrome or Edge | whatever is installed | Not fetched. One test starts a browser that is already on the machine; without one the test is skipped (CI requires it). | It only ever loads a page served by the test itself, on 127.0.0.1. |
+| ffmpeg and ffprobe | whatever is installed | Not fetched. `media` starts the programs it finds on `PATH` (or at `FFMPEG_PATH` / `FFPROBE_PATH`) on a server that processes video. A site without video does not need them. | They are the operating system's packages, kept current with the system. Keel passes them one local file with a name it chose and never a shell command. |
 | govulncheck | v1.11.0 | `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0` | Go's checksum database. |
 | htmx | 4.0.2 | Vendored as one file, `ui/assets/vendor/htmx.min.js`, from `https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js`. No CDN. | SHA-256 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`, recorded in `ui/ui.go` and recomputed by a test. |
 | htmx preload (optional) | 4.0.2 | [Upstream extension](https://github.com/bigskysoftware/htmx/blob/v4.0.2/dist/ext/hx-preload.min.js) vendored at `ui/assets/vendor/hx-preload.min.js`. | SHA-256 `6526defdf2cafd6a6b9f09fe39136e7af7611d103f05cc7068489ef83993f244`, recorded in `ui/ui.go` and recomputed by a test. |

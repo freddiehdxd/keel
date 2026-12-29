@@ -4,10 +4,10 @@ Keel is a private Go kit for building multiple sites. The first release,
 `v0.1.0`, should let a developer start a site, deploy it, recover it and
 upgrade Keel without losing the site's own work.
 
-**Current focus** — Finish phase 4 with a working members-only files page.
-The next design decision is how a site identifies who owns a resource, who
-can act on it and whose plan pays for it. Jobs and billing will both need
-those answers.
+**Current focus** — Phases 5 to 10 are being built back to back from one
+[design](docs/superpowers/specs/2026-12-29-phases-5-to-10-design.md). Phase 8
+in this build is prepaid periods, not organizations and teams, which stay a
+proposal for after `v0.1.0`.
 
 ## The ten phases
 
@@ -16,8 +16,8 @@ those answers.
 | [1. Foundation](#1-foundation) | Implemented | A working site from a fresh checkout | Go, PostgreSQL, Redis |
 | [2. Accounts](#2-accounts) | Implemented | Sign-up, login, recovery and session management | 1 |
 | [3. UI and SEO](#3-ui-and-seo) | Implemented | Shared components and discoverable public pages | 1–2 |
-| [4. Storage and uploads](#4-storage-and-uploads) | In progress | Resumable uploads, verified files and controlled downloads | 1–3 |
-| [5. Jobs and notifications](#5-jobs-and-notifications) | Outlined | Work survives restarts and can be retried | 1–4 |
+| [4. Storage and uploads](#4-storage-and-uploads) | Implemented | Resumable uploads, verified files and controlled downloads | 1–3 |
+| [5. Jobs and notifications](#5-jobs-and-notifications) | Implemented (jobs, queued mail, video; no in-app notifications) | Work survives restarts and can be retried | 1–4 |
 | [6. Payments and entitlements](#6-payments-and-entitlements) | Outlined | Sites can sell plans and enforce their limits | 2, 3, 5 |
 | [7. Administration and two-factor login](#7-administration-and-two-factor-login) | Outlined | Operators can support users and review changes | 2–6 |
 | [8. Organizations and teams](#8-organizations-and-teams) | Proposed | Sites can offer shared ownership and billing | 2, 4, 6, 7 |

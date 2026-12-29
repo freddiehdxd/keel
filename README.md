@@ -27,6 +27,9 @@ so run sites on your own machine until then. See
 | `kredis` | The Redis connection, with a per-site key prefix. |
 | `ratelimit` | Limits by client or account, kept in Redis. |
 | `mail` | Email: SMTP, a development capture, a background queue. |
+| `mail/outbox` | Mail that waits in the job queue instead of in memory, and the mail log. |
+| `jobs` | A background job queue in Postgres: retries, schedules, worker pools. |
+| `media` | Posters and web-ready copies of video, made by running ffmpeg. |
 | `auth` | Account logic: sign up, log in, reset, sessions, roles, Google login. No HTML. |
 | `authweb` | The account screens, their handlers and the account emails. |
 | `cloudflare` | Turnstile verification, cache headers, cache purge. |
@@ -215,6 +218,61 @@ Files meant for everyone (a public profile picture, say) can go in a second,
 public bucket served from its own custom domain: set `R2_PUBLIC_BUCKET` and
 `R2_PUBLIC_URL` and mark the kind `Public`. A file is copied there only after
 it has passed every check.
+
+## Background jobs
+
+`jobs` is a queue kept in Postgres. A site writes a job, often in the same
+transaction as the change that needs it, and a worker runs it later.
+
+```go
+q := jobs.New(pool, log, jobs.Options{})
+q.Register("video.process", processVideo, jobs.Kind{Queue: "media", Timeout: 30 * time.Minute, MaxAttempts: 3})
+q.Schedule("storage-cleanup", jobs.Every(10*time.Minute), "storage.sweep", nil)
+go q.Run(ctx, jobs.Pools{"default": 2, "mail": 2, "media": 1})
+
+id, err := q.Enqueue(ctx, "video.process", payload, jobs.In(tx), jobs.Unique("video:"+fileID))
+```
+
+- **Workers never take the same job.** A worker claims jobs with `FOR UPDATE
+  SKIP LOCKED`, so two workers asking together get different jobs and neither
+  waits.
+- **A failing job is tried again** after 15 seconds, then a minute, four
+  minutes, sixteen, up to an hour, with a little randomness. After its last
+  attempt (five by default) it is kept as failed for someone to look at;
+  `Retry` runs it again and `Discard` removes it. Return `jobs.Permanent(err)`
+  when trying again cannot help.
+- **A job is run at least once.** It can run twice: when a worker dies after
+  doing the work and before writing that down. Write handlers so a second
+  run does no harm.
+- **Restarts are safe.** When the server stops, running jobs get 20 seconds
+  to finish and are then put back without losing an attempt. A job whose
+  worker died without a word is taken over once its time limit has passed.
+- **Each queue has its own workers**, so a long video cannot hold up a
+  password reset email.
+- **Schedules** (`jobs.Every`, `jobs.Daily`) start one job per period however
+  many servers run.
+- **In tests** call `q.Drain(ctx)`: it runs everything that is due, in the
+  test's own goroutine.
+
+`mail/outbox` is a `mail.Sender` that writes a job instead of sending, so
+mail waiting to go out survives a restart, and it keeps a log of what was
+sent to whom (never the text). The example sends all its mail this way.
+
+### Video
+
+`media` runs the `ffmpeg` and `ffprobe` programs to read a video's length and
+size, make a poster picture and make an MP4 copy every browser plays. ffmpeg
+is not bundled: install it and make sure it is on `PATH` (Windows: `winget
+install Gyan.FFmpeg`; Debian or Ubuntu: `sudo apt install ffmpeg`), or set
+`FFMPEG_PATH` and `FFPROBE_PATH`. `go run .\cmd\dev doctor` says whether it
+was found. Without it the site still runs; a video upload is marked as
+failed and the job's record says how to install it.
+
+The example's videos page (`/videos`, after logging in) shows the whole
+chain: the dropzone uploads to storage, storage's checks pass, a job is
+written in the same transaction as the video's record, the job downloads the
+file, makes the poster and the copy, attaches both to the stored file with
+`storage.Service.Attach`, and the page, which was polling, shows the player.
 
 ## Optional link preloading
 

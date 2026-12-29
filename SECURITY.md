@@ -128,6 +128,19 @@ phase 10, run sites on your own machine only.
 | Policy additions are narrow | `connect-src`, `img-src` and `media-src` gain the storage address only. `LocalPreviews` adds `blob:` to pictures and media and to nothing else. | `web/security.go`, `storage/r2.go` (`Policy`) |
 | The folder driver stays in development | `STORAGE_DRIVER=disk` is reported as a settings problem by a production build. Its links are HMAC-signed and expire; its files are served with `nosniff` and a sandbox policy, private ones with caching forbidden; its keys cannot leave the folder. | `storage/config.go`, `storage/disk.go` |
 
+## Background jobs, queued mail and video
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| A job cannot be lost or run by two workers at once | A job is a row. Workers claim rows with `FOR UPDATE SKIP LOCKED`. A job written inside a transaction exists only if the transaction commits. | `jobs/worker.go` (`claim`), `jobs/jobs.go` (`Enqueue`, `In`) |
+| A crash is recovered from | A job still marked running after its time limit plus a minute is taken over by another worker, or given up if that was its last attempt. A server that stops puts its running jobs back. | `jobs/worker.go` (`rescue`, `execute`) |
+| One bad job cannot take the server down | A panic in a handler is caught and counted as a failure. Every attempt has a time limit. | `jobs/worker.go` (`call`, `execute`) |
+| Private payloads are wiped | A kind marked `Forget` has its payload emptied when the job ends or is given up, and such a job cannot be run again by hand. Queued mail uses it. | `jobs/worker.go`, `mail/outbox/outbox.go` |
+| Queued mail leaves little behind | The mail log holds the recipient, the subject and the outcome, never the text. The reason stored for a failed delivery is one of a few fixed phrases, never the mail server's own words, which can repeat the address. | `mail/outbox/outbox.go` (`deliver`), `mail/queue.go` (`Reason`) |
+| ffmpeg reads only what Keel hands it | Every ffmpeg run names the container Keel detected from the file's own bytes instead of letting ffmpeg guess, allows local files only (no network, no playlists that point elsewhere, no QuickTime references to other files), reads no keyboard input, has a deadline, and is started directly with no shell. Inputs are temp files with names the server chose. | `media/media.go` (`input`, `run`) |
+| Copies carry no tags | The MP4 copy and the poster are written without the original's metadata, such as where it was filmed. | `media/media.go` (`Transcode`, `Poster`) |
+| Old account records are removed | Used and expired single-use links go after a week, browsers not seen for 180 days are forgotten, and security events are kept for a year. | `auth/cleanup.go` |
+
 ## Google login
 
 | Protection | What it does | Where |
@@ -209,11 +222,20 @@ and `auth/sessions.go`.
   lived. Keeping them out of Nginx's log is part of phase 10.
 - The common-password list is short. Checking a large breached list would
   need a large data file or a call to an outside service.
-- Mail is queued in memory until phase 5. A message waiting when the process
-  is killed is lost; the person asks again.
-- Used and expired rows in `keel.auth_tokens`, old rows in `keel.devices`
-  and `keel.security_events` are not cleaned up yet; that needs the job queue
-  in phase 5. The token rows hold only hashes.
+- Mail sent through `mail/outbox` waits in the jobs table until a worker
+  sends it, normally about a second. For that moment the message text, and
+  any single-use link in it, is in the database in readable form, where
+  `auth` otherwise keeps only the link's hash. The text is wiped when the
+  message is sent or given up. A site that uses the in-memory `mail.Queue`
+  instead loses waiting mail when the process is killed.
+- A job is run at least once, so an email can be sent twice if the server
+  stops between handing it to the mail server and writing that down.
+- A job's stored failure reason is whatever error its handler returned.
+  Handlers must not put secrets or personal data in errors.
+- ffmpeg is a very large parser of untrusted files. Keel narrows what it is
+  given, but its safety rests on the installed package being kept up to
+  date. The video job does not run ffmpeg in a sandbox or under a separate
+  user; a site that takes video from strangers should consider both.
 - An account whose address is not run by Google cannot link a Google account
   yet. A "link Google" action for a logged-in account comes with the account
   security settings in phase 7.
