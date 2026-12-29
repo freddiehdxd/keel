@@ -235,11 +235,11 @@ func TestParseDotEnv(t *testing.T) {
 
 func TestParseDotEnvErrors(t *testing.T) {
 	cases := map[string]string{
-		"A=1\nB=\"unterminated\n":  "line 2",
-		"A=1\n\nnot a pair\n":      "line 3",
-		"1BAD=x\n":                 "line 1",
-		"A='unterminated\n":        "line 1",
-		"A=\"closed\" trailing\n":  "line 1",
+		"A=1\nB=\"unterminated\n": "line 2",
+		"A=1\n\nnot a pair\n":     "line 3",
+		"1BAD=x\n":                "line 1",
+		"A='unterminated\n":       "line 1",
+		"A=\"closed\" trailing\n": "line 1",
 	}
 	for in, want := range cases {
 		_, err := ParseDotEnv(strings.NewReader(in))
