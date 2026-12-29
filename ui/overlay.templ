@@ -1,0 +1,91 @@
+package ui
+
+// Modal is a dialog over the page, for a short task that should not lose the
+// visitor's place. Its body is the component's children. It is the browser's
+// own <dialog>, so focus stays inside it, Escape closes it, and the page
+// behind it cannot be used while it is open.
+//
+// It needs the script to open, so nothing essential may live only here.
+templ Modal(p ModalProps) {
+	<keel-modal>
+		<dialog id={ p.ID } class={ p.class() } aria-labelledby={ p.ID + "-title" } data-keel-autoopen?={ p.AutoOpen } data-keel-remove?={ p.Remove }>
+			<div class="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
+				<h2 id={ p.ID + "-title" } class="text-lg font-semibold tracking-tight">{ p.Title }</h2>
+				<button type="button" data-keel-close aria-label={ T(ctx, "ui.close") } class={ iconButtonClass + " -m-2" }>
+					@Icon(IconClose)
+				</button>
+			</div>
+			<div class="px-6 py-5">
+				{ children... }
+			</div>
+			if p.Footer != nil {
+				<div class="flex flex-wrap justify-end gap-3 border-t border-line bg-surface px-6 py-4">
+					@p.Footer
+				</div>
+			}
+		</dialog>
+	</keel-modal>
+}
+
+// Menu is a button that opens a short list of actions. Its items are the
+// component's children. The browser opens and closes the list by itself;
+// the script places it under the button and adds the arrow keys.
+templ Menu(p MenuProps) {
+	<keel-menu class="inline-block" { p.rootAttrs()... }>
+		if p.Trigger != nil {
+			<button type="button" popovertarget={ p.ID } aria-expanded="false" aria-haspopup="menu" class={ iconButtonClass } { p.buttonAttrs()... }>
+				@p.Trigger
+			</button>
+		} else {
+			<button type="button" popovertarget={ p.ID } aria-expanded="false" aria-haspopup="menu" class={ buttonClass(ButtonSecondary, false) }>
+				{ p.Label }
+				@Icon(IconChevronDown)
+			</button>
+		}
+		<div id={ p.ID } popover role="menu" class="keel-popover min-w-44 rounded-control border border-line bg-surface-raised p-1 text-ink shadow-pop">
+			{ children... }
+		</div>
+	</keel-menu>
+}
+
+// MenuLink is a menu item that goes somewhere. Its label is the component's
+// children.
+templ MenuLink(href string) {
+	<a href={ templ.URL(href) } role="menuitem" class={ menuItemClass }>
+		{ children... }
+	</a>
+}
+
+// MenuButton is a menu item that does something: it sends a POST to action.
+// Use it for logging out and anything else that changes something, which
+// must never be a link. Its label is the component's children.
+templ MenuButton(action string) {
+	<form method="post" action={ templ.URL(action) }>
+		<button type="submit" role="menuitem" class={ menuItemClass }>
+			{ children... }
+		</button>
+	</form>
+}
+
+// MenuSeparator is a line between groups of menu items.
+templ MenuSeparator() {
+	<div role="separator" class="my-1 border-t border-line"></div>
+}
+
+// ThemeSwitch lets the visitor choose light, dark or their system's setting.
+// The choice is kept in their browser. It is rendered hidden and shown by
+// the script, because it can do nothing without it.
+templ ThemeSwitch() {
+	<keel-theme hidden class="inline-flex items-center gap-0.5 rounded-control border border-line bg-surface-sunken p-0.5" role="group" aria-label={ T(ctx, "ui.theme") }>
+		@themeButton("system", IconMonitor, T(ctx, "ui.theme.system"))
+		@themeButton("light", IconSun, T(ctx, "ui.theme.light"))
+		@themeButton("dark", IconMoon, T(ctx, "ui.theme.dark"))
+	</keel-theme>
+}
+
+// themeButton is one choice of the theme switch.
+templ themeButton(value string, icon IconName, label string) {
+	<button type="button" data-keel-theme-value={ value } aria-pressed="false" aria-label={ label } class="inline-flex cursor-pointer items-center justify-center rounded-[calc(var(--keel-radius-control)-2px)] p-1.5 text-sm text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-pressed:bg-surface-raised aria-pressed:text-ink aria-pressed:shadow-control">
+		@Icon(icon)
+	</button>
+}

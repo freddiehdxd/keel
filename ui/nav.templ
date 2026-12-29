@@ -1,0 +1,59 @@
+package ui
+
+// Tabs shows one of several panels at a time, without loading a page. The
+// server renders every panel and a list of links to them; the script turns
+// the links into tabs with the arrow keys. Without the script the links jump
+// to the panels, which all show.
+//
+// Use NavTabs instead when each tab deserves its own address.
+templ Tabs(p TabsProps) {
+	<keel-tabs class="block">
+		<nav data-keel-tablist aria-label={ p.Label } class={ tabListClass }>
+			for _, tab := range p.Tabs {
+				<a href={ templ.SafeURL("#" + tab.ID) } data-keel-tab class={ tabClass }>{ tab.Label }</a>
+			}
+		</nav>
+		for _, tab := range p.Tabs {
+			<section id={ tab.ID } data-keel-panel class="pt-6 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+				<h3 data-keel-panel-title class="mb-3 text-base font-semibold text-ink">{ tab.Label }</h3>
+				if tab.Content != nil {
+					@tab.Content
+				}
+			</section>
+		}
+	</keel-tabs>
+}
+
+// NavTabs is a row of links styled as tabs, one of them marked as the page
+// the visitor is on. Each tab is a real address, so it works without
+// scripts, can be bookmarked, and can be loaded with htmx.
+templ NavTabs(label string, items []NavItem) {
+	<nav aria-label={ label } class={ tabListClass }>
+		for _, item := range items {
+			<a href={ templ.URL(item.Href) } { currentAttrs(item)... } class={ tabClass }>{ item.Label }</a>
+		}
+	</nav>
+}
+
+// Breadcrumbs is the trail of pages above the current one, from the top
+// down. The item marked Current is shown as text, not as a link.
+templ Breadcrumbs(items []NavItem) {
+	<nav aria-label={ T(ctx, "ui.breadcrumb") }>
+		<ol class="flex flex-wrap items-center gap-1.5 text-sm text-ink-muted">
+			for i, item := range items {
+				<li class="flex items-center gap-1.5">
+					if i > 0 {
+						<span class="text-ink-faint">
+							@Icon(IconChevronRight)
+						</span>
+					}
+					if item.Current {
+						<span aria-current="page" class="font-medium text-ink">{ item.Label }</span>
+					} else {
+						<a href={ templ.URL(item.Href) } class={ navLinkClass }>{ item.Label }</a>
+					}
+				</li>
+			}
+		</ol>
+	</nav>
+}

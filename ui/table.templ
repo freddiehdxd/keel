@@ -1,0 +1,111 @@
+package ui
+
+import "strconv"
+
+// Table is a styled table that scrolls sideways on a narrow screen instead
+// of breaking the page. caption names the table for screen readers. Its
+// children are a THead and a TBody.
+templ Table(caption string) {
+	<div class="overflow-x-auto rounded-card border border-line bg-surface-raised shadow-control">
+		<table class="w-full border-collapse text-left text-sm">
+			if caption != "" {
+				<caption class="sr-only">{ caption }</caption>
+			}
+			{ children... }
+		</table>
+	</div>
+}
+
+// THead is a table's heading rows.
+templ THead() {
+	<thead class="border-b border-line bg-surface text-xs text-ink-muted">
+		{ children... }
+	</thead>
+}
+
+// TBody is a table's rows.
+templ TBody() {
+	<tbody class="divide-y divide-line text-ink">
+		{ children... }
+	</tbody>
+}
+
+// Tr is a table row.
+templ Tr() {
+	<tr class="transition-colors hover:bg-surface">
+		{ children... }
+	</tr>
+}
+
+// Th is a column heading.
+templ Th() {
+	<th scope="col" class="px-4 py-3 font-medium whitespace-nowrap">
+		{ children... }
+	</th>
+}
+
+// Td is a table cell.
+templ Td() {
+	<td class="px-4 py-3 align-middle">
+		{ children... }
+	</td>
+}
+
+// SortTh is a column heading that orders the table by its column. key is the
+// column's sort key, s is the order the table is in now, and href is where
+// a click leads: usually URLWith(r, "sort", s.Toggle(key).String()).
+templ SortTh(label, key string, s Sort, href string) {
+	<th scope="col" aria-sort={ s.aria(key) } class="px-4 py-3 font-medium whitespace-nowrap">
+		<a href={ templ.URL(href) } class="-mx-1 inline-flex items-center gap-1 rounded-sm px-1 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+			{ label }
+			@Icon(s.icon(key))
+		</a>
+	</th>
+}
+
+// Pagination is the links between the pages of a list: previous, next, and
+// the page numbers around the current one. href returns the address of a
+// page, usually URLWith(r, "page", strconv.Itoa(n)). A list that fits on one
+// page shows nothing.
+templ Pagination(p Pager, href func(page int) string) {
+	if p.Pages() > 1 {
+		<nav aria-label={ T(ctx, "ui.pagination") } class="flex items-center justify-between gap-2">
+			if p.HasPrev() {
+				<a href={ templ.URL(href(p.Page - 1)) } rel="prev" class={ pageLinkClass }>
+					@Icon(IconChevronLeft)
+					{ T(ctx, "ui.pagination.prev") }
+				</a>
+			} else {
+				<span aria-disabled="true" class={ pageLinkClass }>
+					@Icon(IconChevronLeft)
+					{ T(ctx, "ui.pagination.prev") }
+				</span>
+			}
+			<ol class="hidden items-center gap-1 sm:flex">
+				for _, n := range p.Window() {
+					<li>
+						if n == 0 {
+							<span class="px-2 text-ink-faint" aria-hidden="true">…</span>
+						} else if n == p.Page {
+							<a href={ templ.URL(href(n)) } aria-current="page" class={ pageLinkClass }>{ strconv.Itoa(n) }</a>
+						} else {
+							<a href={ templ.URL(href(n)) } class={ pageLinkClass }>{ strconv.Itoa(n) }</a>
+						}
+					</li>
+				}
+			</ol>
+			<p class="text-sm text-ink-muted sm:hidden">{ T(ctx, "ui.pagination.of", p.Page, p.Pages()) }</p>
+			if p.HasNext() {
+				<a href={ templ.URL(href(p.Page + 1)) } rel="next" class={ pageLinkClass }>
+					{ T(ctx, "ui.pagination.next") }
+					@Icon(IconChevronRight)
+				</a>
+			} else {
+				<span aria-disabled="true" class={ pageLinkClass }>
+					{ T(ctx, "ui.pagination.next") }
+					@Icon(IconChevronRight)
+				</span>
+			}
+		</nav>
+	}
+}

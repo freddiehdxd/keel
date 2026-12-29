@@ -1,0 +1,100 @@
+package ui
+
+// Navbar is the bar at the top of every page: the site's name, its main
+// links with the current one marked, and whatever the site puts at the
+// right. On a narrow screen the links fold into a menu built on <details>,
+// so it opens without scripts.
+templ Navbar(p NavbarProps) {
+	<header class="relative z-30 border-b border-line bg-surface-raised">
+		<nav aria-label={ T(ctx, "ui.nav.main") } class="mx-auto flex h-16 w-full max-w-6xl items-center gap-6 px-4 sm:px-6">
+			<a href={ templ.URL(p.brandHref()) } class="rounded-sm text-base font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ p.Brand }</a>
+			if len(p.Links) > 0 {
+				<ul class="hidden items-center gap-6 md:flex">
+					for _, item := range p.Links {
+						<li>
+							<a href={ templ.URL(item.Href) } { currentAttrs(item)... } class={ navLinkClass }>{ item.Label }</a>
+						</li>
+					}
+				</ul>
+			}
+			<div class="ml-auto flex items-center gap-3">
+				if p.End != nil {
+					@p.End
+				}
+				if len(p.Links) > 0 {
+					<details class="group md:hidden">
+						<summary aria-label={ T(ctx, "ui.nav.menu") } class={ iconButtonClass + " list-none [&::-webkit-details-marker]:hidden" }>
+							@Icon(IconMenu)
+						</summary>
+						<ul class="absolute inset-x-0 top-full flex flex-col gap-1 border-b border-line bg-surface-raised p-4 shadow-pop">
+							for _, item := range p.Links {
+								<li>
+									<a href={ templ.URL(item.Href) } { currentAttrs(item)... } class={ navLinkClass + " block rounded-control px-3 py-2 hover:bg-surface-sunken aria-[current=page]:bg-surface-sunken" }>{ item.Label }</a>
+								</li>
+							}
+						</ul>
+					</details>
+				}
+			</div>
+		</nav>
+	</header>
+}
+
+// Footer is the foot of every page: lists of links and a line of small
+// print.
+templ Footer(p FooterProps) {
+	<footer class="border-t border-line bg-surface-raised">
+		<div class="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6">
+			if len(p.Columns) > 0 {
+				<div class="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-4">
+					for _, col := range p.Columns {
+						<div class="flex flex-col gap-3">
+							<h2 class="text-sm font-semibold text-ink">{ col.Title }</h2>
+							<ul class="flex flex-col gap-2">
+								for _, item := range col.Links {
+									<li>
+										<a href={ templ.URL(item.Href) } class={ navLinkClass + " font-normal" }>{ item.Label }</a>
+									</li>
+								}
+							</ul>
+						</div>
+					}
+				</div>
+			}
+			if p.Note != "" {
+				<p class="text-sm text-ink-muted">{ p.Note }</p>
+			}
+		</div>
+	</footer>
+}
+
+// PageHeader is the top of a page's content: its title, one sentence about
+// it, and its main actions (the component's children).
+templ PageHeader(title, lead string) {
+	<div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+		<div class="flex min-w-0 flex-col gap-2">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{ title }</h1>
+			if lead != "" {
+				<p class="max-w-2xl text-base text-ink-muted">{ lead }</p>
+			}
+		</div>
+		<div class="flex flex-wrap items-center gap-3">
+			{ children... }
+		</div>
+	</div>
+}
+
+// Shell is the frame around a page's content: a link that skips to the
+// content for keyboard users, the navbar, the content (the component's
+// children) and the footer. A site wraps it once in its own layout function
+// and uses that on every page.
+templ Shell(p ShellProps) {
+	<a href="#main" class="sr-only rounded-control bg-surface-raised px-4 py-2 text-sm font-medium text-ink shadow-pop focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">{ T(ctx, "ui.skip") }</a>
+	<div class="flex min-h-dvh flex-col">
+		@Navbar(p.Navbar)
+		<main id="main" class="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
+			{ children... }
+		</main>
+		@Footer(p.Footer)
+	</div>
+}
