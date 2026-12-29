@@ -161,7 +161,11 @@ templ loginScreen(v formView) {
 				if v.Next != "" {
 					<input type="hidden" name="next" value={ v.Next }/>
 				}
-				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Autocomplete: "username", Required: true, Autofocus: v.Autofocus})
+				if v.AllowUsername {
+					@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.login.identifier"), Type: "text", Value: v.Email, Autocomplete: "username", Required: true, Autofocus: v.Autofocus})
+				} else {
+					@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Autocomplete: "username", Required: true, Autofocus: v.Autofocus})
+				}
 				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Autocomplete: "current-password", Required: true})
 				@ui.Turnstile(v.SiteKey)
 				@ui.Button(ui.ButtonProps{Full: true}) {

@@ -95,6 +95,11 @@ type Config struct {
 	// AfterLogin is where a visitor lands after logging in when they were
 	// not on their way somewhere. Default "/account".
 	AfterLogin string
+	// ResolveUsername opts the login form into accepting a username or
+	// email. It runs after the IP and bot checks. Return the account email
+	// for a known username, or "", nil to use the input as an email.
+	// The resolved address is never put back into the form.
+	ResolveUsername func(ctx context.Context, username string) (string, error)
 	// Home is where the site's name links to and where a visitor lands after
 	// logging out. Default "/".
 	Home string
@@ -181,6 +186,7 @@ func Mount(r Router, c Config) {
 
 // formView is what the logged-out form screens show.
 type formView struct {
+	AllowUsername bool
 	Messages      []web.Message
 	Error         string
 	Email         string

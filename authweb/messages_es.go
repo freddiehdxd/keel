@@ -55,14 +55,16 @@ func init() {
 		"auth.badlink.again": "Empezar de nuevo",
 
 		// Log in
-		"auth.login.title":       "Iniciar sesión",
-		"auth.login.submit":      "Iniciar sesión",
-		"auth.login.forgot":      "¿Olvidaste tu contraseña?",
-		"auth.login.no_account":  "¿Aún no tienes cuenta?",
-		"auth.login.signup":      "Crea una",
-		"auth.login.just_signed": "¿Acabas de registrarte? Abre primero el enlace que te enviamos por correo.",
-		"auth.login.failed":      "El correo electrónico o la contraseña no son correctos.",
-		"auth.login.suspended":   "Esta cuenta está suspendida. Escríbenos si crees que es un error.",
+		"auth.login.identifier":        "Nombre de usuario o correo electrónico",
+		"auth.login.identifier_failed": "El nombre de usuario, el correo electrónico o la contraseña no son correctos.",
+		"auth.login.title":             "Iniciar sesión",
+		"auth.login.submit":            "Iniciar sesión",
+		"auth.login.forgot":            "¿Olvidaste tu contraseña?",
+		"auth.login.no_account":        "¿Aún no tienes cuenta?",
+		"auth.login.signup":            "Crea una",
+		"auth.login.just_signed":       "¿Acabas de registrarte? Abre primero el enlace que te enviamos por correo.",
+		"auth.login.failed":            "El correo electrónico o la contraseña no son correctos.",
+		"auth.login.suspended":         "Esta cuenta está suspendida. Escríbenos si crees que es un error.",
 
 		// The second login step
 		"auth.code.title":          "Escribe tu código",

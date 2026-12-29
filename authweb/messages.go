@@ -45,14 +45,16 @@ func init() {
 		"auth.badlink.again": "Start again",
 
 		// Log in
-		"auth.login.title":       "Log in",
-		"auth.login.submit":      "Log in",
-		"auth.login.forgot":      "Forgot your password?",
-		"auth.login.no_account":  "No account yet?",
-		"auth.login.signup":      "Create one",
-		"auth.login.just_signed": "Just signed up? Open the link we emailed you first.",
-		"auth.login.failed":      "The email address or password is incorrect.",
-		"auth.login.suspended":   "This account is suspended. Contact us if you think that is a mistake.",
+		"auth.login.identifier":        "Username or email address",
+		"auth.login.identifier_failed": "The username, email address or password is incorrect.",
+		"auth.login.title":             "Log in",
+		"auth.login.submit":            "Log in",
+		"auth.login.forgot":            "Forgot your password?",
+		"auth.login.no_account":        "No account yet?",
+		"auth.login.signup":            "Create one",
+		"auth.login.just_signed":       "Just signed up? Open the link we emailed you first.",
+		"auth.login.failed":            "The email address or password is incorrect.",
+		"auth.login.suspended":         "This account is suspended. Contact us if you think that is a mistake.",
 
 		// The second login step
 		"auth.code.title":          "Enter your code",
