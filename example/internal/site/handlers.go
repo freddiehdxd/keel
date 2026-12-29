@@ -14,6 +14,7 @@ import (
 
 	"github.com/freddiehdxd/keel/api"
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/paymentsweb"
 	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/ui"
@@ -69,17 +70,36 @@ func (a *App) sitemap(context.Context) ([]seo.Entry, error) {
 	return a.Langs.Sitemap([]seo.Entry{
 		{Path: "/"},
 		{Path: "/about", LastMod: aboutPublished},
+		{Path: "/pricing"},
 		{Path: "/terms", LastMod: legalUpdated},
 		{Path: "/privacy", LastMod: legalUpdated},
 		{Path: "/refunds", LastMod: legalUpdated},
 	}), nil
 }
 
-// members serves a page only logged-in visitors can see.
+// members serves a page only logged-in visitors can see. It also shows the
+// one question the rest of a site asks about payments: is this account
+// entitled to "pro"?
 func (a *App) members(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r.Context())
+	pro, err := a.Pay.Entitled(r.Context(), user.ID, PlanPro)
+	if err != nil {
+		a.Log.Error("reading an entitlement failed", "error", err.Error())
+		web.Error(w, r, http.StatusInternalServerError)
+		return
+	}
 	p := a.view(w, r, "Members area · "+Name, "")
 	p.NoIndex = true
-	a.show(w, r, p, membersPage(auth.CurrentUser(r.Context())))
+	a.show(w, r, p, membersPage(user, pro))
+}
+
+// pricing serves the pricing page: the plans, and for each price a button
+// for every way the site can take the money.
+func (a *App) pricing(w http.ResponseWriter, r *http.Request) {
+	p := a.view(w, r, "Pricing · "+Name, "What it costs, and what you get.")
+	// The page shows what the visitor already holds, so no cache may keep it.
+	w.Header().Set("Cache-Control", "no-store")
+	a.show(w, r, p, pricingPage(paymentsweb.PricingFor(r, a.Pay, "")))
 }
 
 // greetingData is what the greeting fragment shows.

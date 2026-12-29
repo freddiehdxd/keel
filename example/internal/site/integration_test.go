@@ -265,3 +265,6 @@ func TestMetricsAreForThisMachineOnly(t *testing.T) {
 		t.Error("a visitor's address is in the metrics")
 	}
 }
+
+// authMeta is what tests say about the request behind an account action.
+var authMeta = auth.Meta{IP: "127.0.0.1"}

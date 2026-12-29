@@ -6,6 +6,7 @@ import (
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/i18n"
 	"github.com/freddiehdxd/keel/legal"
+	"github.com/freddiehdxd/keel/paymentsweb"
 	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
 )
@@ -145,12 +146,37 @@ templ aboutPage() {
 	</article>
 }
 
+// pricingPage is the site's pricing page. The cards come from Keel and
+// follow the catalog in site.go; the words around them are the site's.
+templ pricingPage(p paymentsweb.PricingProps) {
+	<div class="mx-auto flex max-w-4xl flex-col gap-8">
+		@ui.PageHeader("Pricing", "Start free. Pay when you need more, by the month, by the year, or for thirty days at a time.")
+		@paymentsweb.Pricing(p)
+		<p class="text-sm text-ink-muted">
+			Payments are handled by Stripe; card details never reach this site. See the
+			<a href={ templ.URL(i18n.Path(ctx, "/refunds")) } class="font-medium text-link underline-offset-4 hover:underline">refund policy</a>.
+		</p>
+	</div>
+}
+
 // membersPage is a page that needs a login.
-templ membersPage(user *auth.User) {
+templ membersPage(user *auth.User, pro bool) {
 	<div class="mx-auto flex max-w-2xl flex-col gap-6">
 		@ui.PageHeader("Members area", "")
 		<p class="text-lg text-ink-muted">
 			You are logged in as { user.Email }. Only logged-in visitors can open this page; anyone else is sent to log in and brought back here afterwards.
+		</p>
+		<p class="flex items-center gap-2 text-base text-ink-muted">
+			Your plan:
+			if pro {
+				@ui.Badge(ui.BadgeSuccess) {
+					Pro
+				}
+			} else {
+				@ui.Badge(ui.BadgeNeutral) {
+					Free
+				}
+			}
 		</p>
 		<div class="flex flex-wrap gap-3">
 			@ui.LinkButton("/account", ui.ButtonPrimary, false) {

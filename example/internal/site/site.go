@@ -35,6 +35,9 @@ import (
 	"github.com/freddiehdxd/keel/mail/outbox"
 	"github.com/freddiehdxd/keel/media"
 	"github.com/freddiehdxd/keel/ops"
+	"github.com/freddiehdxd/keel/payments"
+	"github.com/freddiehdxd/keel/payments/stripe"
+	"github.com/freddiehdxd/keel/paymentsweb"
 	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/settings"
@@ -73,6 +76,7 @@ func Migrations() []db.Source {
 		admin.Migrations,
 		api.Migrations,
 		ops.Migrations,
+		payments.Migrations,
 		{Name: "site", FS: migrations.FS},
 	}
 }
@@ -100,6 +104,11 @@ type Config struct {
 	Backups *ops.BackupConfig
 	// MetricsToken lets another machine read /metrics.
 	MetricsToken config.Secret
+	// Stripe is nil on a site that takes no card payments.
+	Stripe *stripe.Config
+	// StripePrices are Stripe's ids for the recurring prices, by the
+	// site's own price id.
+	StripePrices map[string]string
 	ReloadFile   string
 }
 
@@ -136,6 +145,13 @@ func LoadConfig(l *config.Loader) Config {
 	cfg.Alerts = ops.LoadAlertConfig(l)
 	cfg.Backups = ops.LoadBackupConfig(l)
 	cfg.MetricsToken = ops.LoadMetricsToken(l)
+	cfg.Stripe = stripe.LoadConfig(l)
+	// A recurring price needs Stripe's id for it (price_...). Without one
+	// the price is simply shown as not on sale.
+	cfg.StripePrices = map[string]string{
+		PriceProMonthly: l.String("STRIPE_PRICE_PRO_MONTHLY", config.Optional()),
+		PriceProYearly:  l.String("STRIPE_PRICE_PRO_YEARLY", config.Optional()),
+	}
 	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
 	cfg.Google = auth.LoadGoogleConfig(l)
 	if devmode.Enabled(cfg.Env) {
@@ -212,6 +228,8 @@ type App struct {
 	Metrics *ops.Metrics
 	// Backups makes and checks database backups; nil when they are off.
 	Backups *ops.Backups
+	// Pay is what the site sells and what each account is entitled to.
+	Pay *payments.Service
 	// metricsToken lets another machine read /metrics.
 	metricsToken config.Secret
 	// ReloadFile is the file the dev runner touches to reload browsers. It is
@@ -269,6 +287,10 @@ type Parts struct {
 	DatabaseURL config.Secret
 	// MetricsToken lets another machine read /metrics.
 	MetricsToken config.Secret
+	// Providers are the ways the site takes money: Stripe, when it is set
+	// up. StripePrices are Stripe's ids for the recurring prices.
+	Providers    []payments.Provider
+	StripePrices map[string]string
 }
 
 // New opens everything the settings name and returns the App. Call Start to
@@ -284,6 +306,15 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 	var err error
 	if p.Redis, err = kredis.Open(ctx, cfg.Redis); err != nil {
 		return nil, err
+	}
+
+	// Card payments through Stripe, when its key is set.
+	if cfg.Stripe != nil {
+		card, err := stripe.New(cfg.Stripe, cfg.Env, log)
+		if err != nil {
+			return nil, err
+		}
+		p.Providers, p.StripePrices = []payments.Provider{card}, cfg.StripePrices
 	}
 
 	// Mail: captured to disk in development, sent by SMTP everywhere else.
@@ -359,7 +390,7 @@ func Build(p Parts) (*App, error) {
 		Languages: []string{"en", "es"},
 		Names:     map[string]string{"en": "English", "es": "Español"},
 		Locales:   map[string]string{"en": Locale, "es": "es_MX"},
-		Skip:      []string{"/admin", "/api/", storageweb.DefaultPath, storage.DiskPath, legal.DefaultPath},
+		Skip:      []string{"/admin", "/api/", storageweb.DefaultPath, storage.DiskPath, legal.DefaultPath, paymentsweb.WebhookPrefix},
 		Secure:    p.Site.Secure(),
 	})
 
@@ -416,6 +447,13 @@ func Build(p Parts) (*App, error) {
 	a.Auth.OnDelete(a.Files.DeleteOwner)
 	a.Auth.OnDelete(deleteVideosOf)
 
+	// What the site sells. The rest of the site asks one question of it:
+	// a.Pay.Entitled(ctx, userID, "pro").
+	a.Pay = payments.New(a.Pool, a.Log, payments.Options{Providers: p.Providers, Plans: Plans(p.StripePrices)})
+	// Deleting an account ends its subscriptions and removes its records;
+	// the payments themselves are kept, without the account, for the books.
+	a.Auth.OnDelete(a.Pay.DeleteOwner)
+
 	// Personal access tokens for the JSON API.
 	a.Tokens = api.New(a.Pool, a.Log, api.Options{Scopes: []api.Scope{
 		{Name: ScopeFilesRead, Description: "See your files"},
@@ -425,6 +463,56 @@ func Build(p Parts) (*App, error) {
 	a.registerJobs()
 	a.buildAdmin()
 	return a, nil
+}
+
+// The site's own ids for what it sells.
+const (
+	// PlanPro is the one paid plan; it grants "pro".
+	PlanPro = "pro"
+	// PriceProMonthly and PriceProYearly are subscriptions.
+	PriceProMonthly = "pro-monthly"
+	PriceProYearly  = "pro-yearly"
+	// PricePro30Days is thirty days of access, paid once. It does not renew
+	// by itself; the member is reminded before it runs out.
+	PricePro30Days = "pro-30d"
+)
+
+// Plans is the site's catalog: what it sells and for how much. stripePrices
+// holds Stripe's ids for the recurring prices. Change this function to
+// change what the site sells; the pricing and billing pages follow.
+func Plans(stripePrices map[string]string) []payments.Plan {
+	return []payments.Plan{{
+		ID:          PlanPro,
+		Name:        "Pro",
+		Description: "For people who use this every day.",
+		Features:    []string{"Everything in the free plan", "Longer videos", "Help by email within a day"},
+		Grants:      []string{PlanPro},
+		Prices: []payments.Price{
+			{ID: PriceProMonthly, Amount: 900, Currency: "usd", Every: payments.Month, Refs: map[string]string{stripe.Name: stripePrices[PriceProMonthly]}},
+			{ID: PriceProYearly, Amount: 9000, Currency: "usd", Every: payments.Year, Refs: map[string]string{stripe.Name: stripePrices[PriceProYearly]}},
+			{ID: PricePro30Days, Amount: 1200, Currency: "usd", Period: 30 * 24 * time.Hour},
+		},
+	}}
+}
+
+// billing is how the billing screens, the receipts and the renewal
+// reminders are set up; the routes and the daily reminder job share it.
+func (a *App) billing() paymentsweb.Config {
+	return paymentsweb.Config{
+		Payments: a.Pay, Limiter: a.Limiter, Log: a.Log, Page: a.page, Layout: a.frame,
+		Sender: a.Mail, SiteName: Name, Site: a.Site,
+		// Receipts and reminders go to the account's address as it is now.
+		Email: func(ctx context.Context, userID int64) (string, error) {
+			u, err := a.Auth.UserByID(ctx, userID)
+			if errors.Is(err, auth.ErrUserNotFound) {
+				return "", nil
+			}
+			if err != nil {
+				return "", err
+			}
+			return u.Email, nil
+		},
+	}
 }
 
 // The things an access token can be allowed to do.
@@ -479,7 +567,7 @@ func (a *App) buildAdmin() {
 		PasswordOnly: devmode.Enabled(a.Env),
 	})
 	a.Admin.AddStandard(admin.Standard{
-		Jobs: a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings,
+		Jobs: a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings, Payments: a.Pay,
 		Editable: []admin.Setting{
 			{Key: SettingSiteName, Label: "Site name", Default: Name, Hint: "Shown at the top of every page."},
 			{Key: SettingVideosPaused, Label: "Pause video uploads", Kind: admin.SettingSwitch,
@@ -587,6 +675,19 @@ func (a *App) registerJobs() {
 		return err
 	}, jobs.Kind{MaxAttempts: 2})
 	q.Schedule("token-cleanup", jobs.Daily(3, 45), "api.cleanup", nil)
+
+	// Remind members whose thirty days are about to run out, once a day,
+	// and forget payment events the provider will not send again.
+	q.Register("payments.reminders", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := paymentsweb.SendReminders(ctx, a.billing())
+		return err
+	}, jobs.Kind{MaxAttempts: 1})
+	q.Schedule("renewal-reminders", jobs.Daily(9, 0), "payments.reminders", nil)
+	q.Register("payments.prune-events", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Pay.PruneEvents(ctx, 30*24*time.Hour)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("payment-event-cleanup", jobs.Daily(4, 0), "payments.prune-events", nil)
 
 	// Database backups, when they are switched on: one a night, a restore
 	// test once a week, and an hourly check that a recent backup exists.
@@ -814,11 +915,13 @@ func (a *App) Routes() http.Handler {
 				u := auth.CurrentUser(r.Context())
 				return u != nil && u.Role == auth.RoleAdmin
 			},
-			Exempt: []string{"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev"},
+			// Payment webhooks stay up too: the provider must be heard.
+			Exempt: []string{"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev", "/webhooks"},
 		}))
 
 		r.Get("/", a.home)
 		r.Get("/about", a.about)
+		r.Get("/pricing", a.pricing)
 		r.Get("/terms", a.legalPage("terms"))
 		r.Get("/privacy", a.legalPage("privacy"))
 		r.Get("/refunds", a.legalPage("refunds"))
@@ -839,6 +942,9 @@ func (a *App) Routes() http.Handler {
 		// Uploads: the endpoints the dropzone talks to, and the member's
 		// files page.
 		storageweb.Mount(r, storageweb.Config{Files: a.Files, Limiter: a.Limiter, Log: a.Log})
+		// Billing: checkout, the billing page, the provider's portal and
+		// the provider's webhooks.
+		paymentsweb.Mount(r, a.billing())
 		// The page where a member makes and revokes access tokens.
 		apiweb.Mount(r, apiweb.Config{Tokens: a.Tokens, Auth: a.Auth, Limiter: a.Limiter, SiteName: Name, Page: a.page, Layout: a.frame, Log: a.Log})
 		// The admin panel. It protects itself: admins only, two-step login,
