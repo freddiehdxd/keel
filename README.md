@@ -10,12 +10,14 @@ or npm anywhere, including the build.
   with PostgreSQL and Redis.
 - Dev tasks are a Go program, so they work the same on Windows and Linux.
 
-**Status: phase 4 of 10 in progress.** The foundation,
-accounts, UI and SEO are in place. Storage and uploads are underway.
-The Nginx and deployment layer arrives in phase 10,
-so run sites on your own machine until then. See
-[CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md) and
-[DEPENDENCIES.md](DEPENDENCIES.md).
+**Status: all ten phases are built; this is `v0.1.0`.** Accounts with
+two-step login, UI and SEO, file uploads, background jobs, payments through
+Stripe, the admin panel, a JSON API, languages, the cookie banner, backups,
+alerts, metrics and deployment are in place, and `example/` is exported as
+the `keel-starter` template. What has not been tried against the real
+outside services (a real R2 bucket, real Stripe, a real server) is listed at
+the end of [SECURITY.md](SECURITY.md#not-yet-proven-against-the-real-thing).
+See also [CHANGELOG.md](CHANGELOG.md) and [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## What is in the repo
 
@@ -30,6 +32,16 @@ so run sites on your own machine until then. See
 | `mail/outbox` | Mail that waits in the job queue instead of in memory, and the mail log. |
 | `jobs` | A background job queue in Postgres: retries, schedules, worker pools. |
 | `media` | Posters and web-ready copies of video, made by running ffmpeg. |
+| `payments` | What a site sells and what each account is entitled to. Providers plug in; no HTML, no Stripe import. |
+| `payments/stripe` | The Stripe provider: Checkout, the billing portal, webhooks. The only package that imports Stripe's SDK. |
+| `paymentsweb` | The pricing cards, the billing page, checkout and webhook routes, receipts and renewal reminders. |
+| `settings` | The few settings an admin changes while the site runs, and maintenance mode. |
+| `admin` | The admin panel: a small framework a site adds sections to, and the standard sections. |
+| `api` | Personal access tokens, the bearer check and JSON helpers for an API that shares accounts and storage with the pages. |
+| `apiweb` | The page where an account makes and revokes its tokens. |
+| `i18n` | Languages in the address (`/es/...`), links, the language switcher, `hreflang`, dates, numbers and money. |
+| `legal` | The cookie consent banner and the answer the server can read. |
+| `ops` | Database backups with a restore test, alerts by email and webhook, and a metrics endpoint. |
 | `auth` | Account logic: sign up, log in, reset, sessions, roles, Google login. No HTML. |
 | `authweb` | The account screens, their handlers and the account emails. |
 | `cloudflare` | Turnstile verification, cache headers, cache purge. |
@@ -41,7 +53,7 @@ so run sites on your own machine until then. See
 | `storageweb` | The upload endpoints and the dropzone component. |
 | `devkit` | The dev task runner every site's `cmd/dev` calls. |
 | `keeltest` | Helpers for tests that need a real Postgres, Redis or mail server. |
-| `example` | A working site built on Keel. It becomes the `keel-starter` template in phase 10. |
+| `example` | A working site built on Keel, and the development copy of the `keel-starter` template: `go run ./cmd/dev starter` exports it. Its own [README](example/README.md) is the "new site in ten minutes" guide, and [`example/deploy/README.md`](example/deploy/README.md) the server guide. |
 | `docs` | Design documents and build plans, one per phase. |
 
 ## Run the example site on Windows
@@ -273,6 +285,130 @@ chain: the dropzone uploads to storage, storage's checks pass, a job is
 written in the same transaction as the video's record, the job downloads the
 file, makes the poster and the copy, attaches both to the stored file with
 `storage.Service.Attach`, and the page, which was polling, shows the player.
+
+## Payments
+
+A site describes what it sells in code (`payments.Plan`, `payments.Price`:
+a subscription, access for a fixed time, or a one-time purchase) and the
+rest of the site asks one question:
+
+```go
+ok, err := pay.Entitled(ctx, user.ID, "pro")
+```
+
+Everything else follows from the provider's webhooks. `payments/stripe`
+sends the buyer to Stripe Checkout, opens Stripe's billing portal, and
+turns Stripe's webhooks into four neutral events; `payments` applies each
+event once, in one transaction, and keeps the result in its own tables.
+For every event the object is read from Stripe again instead of being taken
+from the event, so events that arrive late or out of order end in the right
+state. A failed renewal keeps access for three days of grace.
+
+Access bought for a fixed time (thirty days, say) is a one-time payment
+with an end. Paying again before the end adds to it. `paymentsweb.SendReminders`,
+run daily, emails the account a week before the end, a day before, and once
+after.
+
+`paymentsweb` has the pricing cards (`Pricing`), the billing page, and the
+routes; it works without JavaScript. Leaving for the provider's page is
+done with a small "taking you to the payment page" page, because the site's
+policy does not let a form post be redirected to another site.
+
+To try it with Stripe's test mode, follow the numbered steps in
+[`example/.env.example`](example/.env.example): a test key, two prices,
+`stripe listen --forward-to http://127.0.0.1:8080/webhooks/stripe`, and the
+test card.
+
+## Two-step login and the admin panel
+
+`auth` has two-step login with an authenticator app (TOTP) and ten recovery
+codes, written against the standard library, with the QR code drawn on the
+server. It needs `AUTH_SECRET_KEY`, which encrypts the authenticator
+secrets in the database. No session exists until the code is accepted.
+
+`admin` is a small framework. A site adds a section with a table
+description and whatever actions it wants:
+
+```go
+a := admin.New(admin.Config{Auth: accounts, Pool: pool, Page: page, Log: log})
+a.AddStandard(admin.Standard{Jobs: queue, Mail: mailbox, Files: files, Settings: store, Payments: pay})
+a.Add(admin.Resource{
+    Slug: "videos", Title: "Videos",
+    Columns: []admin.Column{{Key: "title", Label: "Title", Sort: true}, {Key: "status", Label: "Status"}},
+    List: admin.SQL(pool, admin.Table{From: "videos v", ID: "v.file_id",
+        Columns: map[string]string{"title": "v.title", "status": "v.status"},
+        Search:  []string{"v.title"}}),
+})
+a.Mount(router)
+```
+
+and gets search, filters, sorting, pages, CSV export, a detail page, an
+edit form when it declares fields, and single and bulk actions.
+`AddStandard` adds the dashboard (numbers and server-drawn SVG charts),
+users, security events, uploads with a review queue, payments and
+subscriptions, jobs, the email log, the audit log and settings.
+
+The panel protects itself: a logged-in admin only (anyone else is told the
+page does not exist), a session that passed two-step login, started within
+twelve hours, with the password confirmed within thirty minutes; and every
+request that changes something is written to the audit log by the panel
+itself, including a site's own actions.
+
+"Use the site as this account" (for support) needs a reason, lasts thirty
+minutes, shows a bar on every page (`admin.ActingBar`), is recorded on both
+accounts, and is refused by everything sensitive. `auth.Options.NoActing`
+switches it off.
+
+The first admin on a server: sign up, then `server make-admin you@example.com`.
+
+## A JSON API
+
+`api` gives an account personal access tokens (`kpat_...`, stored as
+hashes, shown once, with scopes and an optional end date) and a bearer
+check that puts the same `auth.User` in the request as a session does, so
+the same handlers and the same upload endpoints serve both. The example
+serves `/api/v1/me`, `/api/v1/files` and `/api/v1/uploads`. The API is
+bearer only: a session cookie never opens it.
+
+## Languages, the cookie banner and legal pages
+
+`i18n` puts the language in the address: `/es/pricing` is the Spanish
+pricing page, English has no prefix. `Localize` is the outermost
+middleware; `i18n.Path(ctx, "/pricing")` writes links; the switcher and
+`hreflang` tags come with it. Keel's own screens are translated into
+Spanish, and a test fails when a string exists in one language and not the
+other. A site translates its own pages by registering its words
+(`example/internal/site/messages.go`). The admin panel is English only.
+
+`legal` is the cookie banner: necessary only, accept all, or choose.
+Nothing optional loads before an answer (`legal.Script`, `legal.When`).
+The terms, privacy and refund pages are templates in the example, to be
+edited.
+
+## Backups, alerts and metrics
+
+`ops` backs the database up to a private R2 bucket with `pg_dump`, keeps 14
+daily and 8 weekly backups, and restores the newest one into a scratch
+database to prove it can be restored (`server backup`, `server
+restore-check`, and scheduled jobs in the example). It alerts by email, and
+by a signed webhook if one is set, when a handler panics, when a job is
+given up, and when a backup is missed. `/metrics` is in the Prometheus text
+format and is for the server itself: anyone else needs `METRICS_TOKEN`.
+
+## Deploying and starting a new site
+
+[`example/deploy/README.md`](example/deploy/README.md) is the server guide:
+the naming scheme for many sites on one server, the Nginx files, the two
+ways to get TLS, the systemd units, and `go run ./cmd/dev deploy`, which
+uploads, backs the database up, migrates, switches release and restarts
+without dropping a request (systemd holds the listening socket while the
+new binary starts).
+
+To start a new site, export the starter and follow its README:
+
+```powershell
+go run ./cmd/dev starter --version v0.1.0 ..\my-new-site
+```
 
 ## Optional link preloading
 

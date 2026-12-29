@@ -18,11 +18,11 @@ proposal for after `v0.1.0`.
 | [3. UI and SEO](#3-ui-and-seo) | Implemented | Shared components and discoverable public pages | 1–2 |
 | [4. Storage and uploads](#4-storage-and-uploads) | Implemented | Resumable uploads, verified files and controlled downloads | 1–3 |
 | [5. Jobs and notifications](#5-jobs-and-notifications) | Implemented (jobs, queued mail, video; no in-app notifications) | Work survives restarts and can be retried | 1–4 |
-| [6. Payments and entitlements](#6-payments-and-entitlements) | Outlined | Sites can sell plans and enforce their limits | 2, 3, 5 |
-| [7. Administration and two-factor login](#7-administration-and-two-factor-login) | Outlined | Operators can support users and review changes | 2–6 |
-| [8. Organizations and teams](#8-organizations-and-teams) | Proposed | Sites can offer shared ownership and billing | 2, 4, 6, 7 |
-| [9. APIs, localization and operations](#9-apis-localization-and-operations) | Outlined | Sites can serve integrations and recover their data | 1–7, optionally 8 |
-| [10. Deployment and starter](#10-deployment-and-starter) | Outlined | A site can ship, recover and upgrade independently | 1–9 as enabled |
+| [6. Payments and entitlements](#6-payments-and-entitlements) | Implemented (Stripe) | Sites can sell plans and enforce their limits | 2, 3, 5 |
+| [7. Administration and two-factor login](#7-administration-and-two-factor-login) | Implemented | Operators can support users and review changes | 2–6 |
+| [8. Organizations and teams](#8-organizations-and-teams) | Not built. In the v0.1.0 build, phase 8 was prepaid periods and renewal reminders; teams stay a proposal | Sites can offer shared ownership and billing | 2, 4, 6, 7 |
+| [9. APIs, localization and operations](#9-apis-localization-and-operations) | Implemented (no OpenAPI description, no outgoing webhooks) | Sites can serve integrations and recover their data | 1–7, optionally 8 |
+| [10. Deployment and starter](#10-deployment-and-starter) | Implemented, not yet run on a real server | A site can ship, recover and upgrade independently | 1–9 as enabled |
 
 Phases 1–4 have linked designs and implementation plans. **Outlined** means
 earlier documents name work for that phase, but its detailed design is still
