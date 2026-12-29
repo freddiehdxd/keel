@@ -349,3 +349,62 @@ func TestRequireHost(t *testing.T) {
 		t.Errorf("development refused Host %q: %d", r.Host, rec.Code)
 	}
 }
+
+func TestMediaAndLocalPreviews(t *testing.T) {
+	policy := func(o SecurityOptions, wrap func(http.Handler) http.Handler) string {
+		h := okHandler()
+		if wrap != nil {
+			h = wrap(h)
+		}
+		rec := httptest.NewRecorder()
+		SecureHeaders(o)(h).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		return rec.Header().Get("Content-Security-Policy")
+	}
+	// Video and audio from the site itself are always allowed; nothing else.
+	plain := policy(SecurityOptions{Env: config.Production}, nil)
+	if !strings.Contains(plain, "; media-src 'self';") {
+		t.Errorf("the default policy has no media-src 'self':\n%s", plain)
+	}
+	if strings.Contains(plain, "blob:") {
+		t.Errorf("the default policy allows blob: addresses:\n%s", plain)
+	}
+
+	o := SecurityOptions{
+		Env:           config.Production,
+		ImageSources:  []string{"https://files.example.com"},
+		MediaSources:  []string{"https://abc.r2.cloudflarestorage.com", "https://files.example.com"},
+		LocalPreviews: true,
+	}
+	for name, csp := range map[string]string{"nonce": policy(o, nil), "static": policy(o, StaticPolicy)} {
+		for _, part := range []string{
+			"; img-src 'self' data: blob: https://files.example.com;",
+			"; media-src 'self' blob: https://abc.r2.cloudflarestorage.com https://files.example.com;",
+		} {
+			if !strings.Contains(csp, part) {
+				t.Errorf("%s policy lacks %q:\n%s", name, part, csp)
+			}
+		}
+		// Previews must not loosen where scripts, styles or connections
+		// may come from.
+		for _, directive := range []string{"script-src", "style-src", "connect-src", "font-src", "default-src"} {
+			i := strings.Index(csp, directive)
+			if i < 0 {
+				t.Fatalf("%s policy lacks %s", name, directive)
+			}
+			end := strings.Index(csp[i:], ";")
+			if end < 0 {
+				end = len(csp) - i
+			}
+			if strings.Contains(csp[i:i+end], "blob:") {
+				t.Errorf("%s policy allows blob: in %s", name, csp[i:i+end])
+			}
+		}
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("a media source that is not a plain https origin was accepted")
+		}
+	}()
+	SecureHeaders(SecurityOptions{MediaSources: []string{"blob:"}})
+}

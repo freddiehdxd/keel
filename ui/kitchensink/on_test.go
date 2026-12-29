@@ -9,10 +9,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -220,55 +218,12 @@ func TestExampleRoutes(t *testing.T) {
 	}
 }
 
-// browser returns the path of an installed Chrome, Chromium or Edge, or "".
-func browser() string {
-	if p := os.Getenv("KEEL_TEST_BROWSER"); p != "" {
-		return p
-	}
-	var candidates []string
-	switch runtime.GOOS {
-	case "windows":
-		for _, root := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("LocalAppData")} {
-			if root != "" {
-				candidates = append(candidates,
-					filepath.Join(root, "Google", "Chrome", "Application", "chrome.exe"),
-					filepath.Join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
-			}
-		}
-	case "darwin":
-		candidates = []string{
-			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-			"/Applications/Chromium.app/Contents/MacOS/Chromium",
-		}
-	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "chrome"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
-		}
-	}
-	return ""
-}
-
 // The components' behaviour lives in JavaScript, so it is tested where it
 // runs: an installed Chrome or Edge, headless, loads the kitchen sink from a
 // server with the real security headers and runs the self-test script, which
 // posts what it found back to this test. The test needs no library: it
 // starts the browser, waits for the report and stops the browser.
 func TestComponentsInARealBrowser(t *testing.T) {
-	bin := browser()
-	if bin == "" {
-		if keeltest.Required("browser") {
-			t.Fatal("no Chrome, Chromium or Edge found, and KEEL_TEST_REQUIRE asks for a browser; set KEEL_TEST_BROWSER to its path")
-		}
-		t.Skip("no Chrome, Chromium or Edge found; set KEEL_TEST_BROWSER to its path to run this test")
-	}
-
 	report := make(chan []byte, 1)
 	h := site(t, config.Development)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -285,52 +240,8 @@ func TestComponentsInARealBrowser(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// The browser's profile lives in a folder of its own. It is removed
-	// with a few tries, because the browser's helper processes let go of
-	// their files a moment after the browser is stopped.
-	profile, err := os.MkdirTemp("", "keel-selftest-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		for i := 0; i < 20 && os.RemoveAll(profile) != nil; i++ {
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
-
-	args := []string{
-		"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-		"--disable-background-networking", "--disable-sync", "--mute-audio", "--window-size=1280,900",
-		"--user-data-dir=" + profile,
-		srv.URL + Path + "/selftest",
-	}
-	if runtime.GOOS == "linux" {
-		// CI containers run as root, where the browser's sandbox cannot
-		// start. The only page loaded is this test's own.
-		args = append([]string{"--no-sandbox"}, args...)
-	}
-	cmd := exec.Command(bin, args...)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting %s: %v", bin, err)
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	defer func() {
-		_ = cmd.Process.Kill()
-		<-exited
-	}()
-
-	var body []byte
-	select {
-	case body = <-report:
-	case err := <-exited:
-		exited <- err
-		t.Fatalf("%s exited before the self-test reported: %v\n%.2000s", filepath.Base(bin), err, stderr.String())
-	case <-time.After(90 * time.Second):
-		t.Fatalf("the self-test did not report within 90 seconds\n%.2000s", stderr.String())
-	}
+	run := keeltest.StartBrowser(t, srv.URL+Path+"/selftest")
+	body := run.AwaitReport(t, report, 90*time.Second)
 
 	var results []struct {
 		Name   string `json:"name"`
@@ -348,5 +259,5 @@ func TestComponentsInARealBrowser(t *testing.T) {
 			t.Errorf("FAILED: %s  %s", r.Name, r.Detail)
 		}
 	}
-	t.Logf("%d checks ran in %s", len(results), filepath.Base(bin))
+	t.Logf("%d checks ran in %s", len(results), run.Name())
 }

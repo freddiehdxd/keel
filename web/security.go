@@ -27,6 +27,15 @@ type SecurityOptions struct {
 	// ConnectSources are extra origins scripts may connect to. The site
 	// itself is always allowed.
 	ConnectSources []string
+	// MediaSources are extra origins video and audio may play from, for
+	// example a file storage host. The site itself is always allowed.
+	MediaSources []string
+	// LocalPreviews lets a page show a picture or play a video the visitor
+	// has just picked from their own device, before it is uploaded. It adds
+	// blob: to the image and media sources and to nothing else. A blob:
+	// address only ever points at data the page already holds, and scripts
+	// still cannot be loaded from one.
+	LocalPreviews bool
 	// HSTSSubdomains adds includeSubDomains to the HSTS header. Turn it on
 	// only when every subdomain of the site's domain is served over HTTPS.
 	HSTSSubdomains bool
@@ -60,9 +69,9 @@ type policyState struct {
 // SecureHeaders sets the security headers every response gets:
 //
 //   - a strict Content Security Policy with a fresh nonce for each request.
-//     Scripts run only if they carry the nonce; styles, fonts, images and
-//     connections come from the site itself; forms post only to the site
-//     itself; the page cannot be framed.
+//     Scripts run only if they carry the nonce; styles, fonts, images,
+//     video, audio and connections come from the site itself; forms post
+//     only to the site itself; the page cannot be framed.
 //   - Strict-Transport-Security, in production only.
 //   - X-Content-Type-Options, Referrer-Policy, X-Frame-Options,
 //     Permissions-Policy and Cross-Origin-Opener-Policy.
@@ -74,6 +83,7 @@ func SecureHeaders(o SecurityOptions) func(http.Handler) http.Handler {
 	checkSources("frame", o.FrameSources)
 	checkSources("image", o.ImageSources)
 	checkSources("connect", o.ConnectSources)
+	checkSources("media", o.MediaSources)
 
 	join := func(base string, extra []string) string {
 		if len(extra) == 0 {
@@ -82,9 +92,14 @@ func SecureHeaders(o SecurityOptions) func(http.Handler) http.Handler {
 		return base + " " + strings.Join(extra, " ")
 	}
 	// Everything except script-src is the same for every request.
+	img, media := "img-src 'self' data:", "media-src 'self'"
+	if o.LocalPreviews {
+		img, media = img+" blob:", media+" blob:"
+	}
 	rest := []string{
 		"style-src 'self'",
-		join("img-src 'self' data:", o.ImageSources),
+		join(img, o.ImageSources),
+		join(media, o.MediaSources),
 		"font-src 'self'",
 		join("connect-src 'self'", o.ConnectSources),
 	}
