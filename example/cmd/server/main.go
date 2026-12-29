@@ -19,6 +19,7 @@ import (
 	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/devmode"
 	"github.com/freddiehdxd/keel/kredis"
+	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/web"
 
 	"github.com/freddiehdxd/keel-starter/internal/site"
@@ -89,6 +90,24 @@ func run(args []string) int {
 		fmt.Printf("settings, database and Redis are fine; %d migration(s) waiting\n", len(pending))
 		return 0
 
+	case "check-storage":
+		// One small upload, download and delete against the configured
+		// storage, and the question a browser asks before it may upload.
+		driver, err := storage.Open(cfg.Storage)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "storage:", err)
+			return 1
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		origin := cfg.Site.URL.Scheme + "://" + cfg.Site.URL.Host
+		if err := storage.Check(checkCtx, driver, origin, nil, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Println("storage is fine")
+		return 0
+
 	case "seed":
 		if seed == nil {
 			fmt.Fprintln(os.Stderr, "seed is only available in development builds")
@@ -137,6 +156,6 @@ func run(args []string) int {
 		return 0
 	}
 
-	fmt.Fprintf(os.Stderr, "unknown command %q; use serve, migrate or check\n", command)
+	fmt.Fprintf(os.Stderr, "unknown command %q; use serve, migrate, check or check-storage\n", command)
 	return 2
 }

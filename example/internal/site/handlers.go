@@ -2,15 +2,19 @@ package site
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 )
@@ -129,4 +133,116 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, accounts *auth.Service) error
 	}
 	_, err = accounts.CreateVerifiedUser(ctx, DevEmail, DevPassword, auth.RoleAdmin)
 	return err
+}
+
+// fileRow is one line of the files list.
+type fileRow struct {
+	ID    string
+	Name  string
+	Type  string
+	Size  string
+	Added time.Time
+	// Thumb is a signed link to the picture's thumbnail, or "".
+	Thumb string
+}
+
+// filesData is what the files page shows.
+type filesData struct {
+	// Avatar is a signed link to the member's profile picture, or "".
+	Avatar string
+	Rows   []fileRow
+}
+
+// files shows the member's profile picture and files, with a dropzone for
+// each. The lists refresh themselves through htmx when an upload finishes.
+func (a *App) files(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r.Context())
+	var data filesData
+	avatars, err := a.Files.FilesOf(r.Context(), user.ID, KindAvatar, 1, 0)
+	if err != nil {
+		a.Log.Error("listing files failed", "error", err.Error())
+		web.Error(w, r, http.StatusInternalServerError)
+		return
+	}
+	if len(avatars) == 1 {
+		// Signed links are made here, for this visitor, and last minutes.
+		data.Avatar, _ = a.Files.URL(&avatars[0], storage.URLOptions{Variant: "large"})
+	}
+	list, err := a.Files.FilesOf(r.Context(), user.ID, KindFile, 100, 0)
+	if err != nil {
+		a.Log.Error("listing files failed", "error", err.Error())
+		web.Error(w, r, http.StatusInternalServerError)
+		return
+	}
+	for i := range list {
+		f := &list[i]
+		row := fileRow{ID: f.ID, Name: f.Name, Type: f.ContentType, Size: sizeText(f.Size), Added: f.CreatedAt}
+		row.Thumb, _ = a.Files.URL(f, storage.URLOptions{Variant: "thumb"})
+		data.Rows = append(data.Rows, row)
+	}
+	p := a.view(w, r, "Your files · "+Name, "")
+	p.NoIndex = true
+	// The page holds signed links, so no cache may keep it.
+	w.Header().Set("Cache-Control", "no-store")
+	a.show(w, r, p, filesPage(a, data))
+}
+
+// ownFile returns the member's own file named in the URL, or answers "not
+// found": the same answer for a file that does not exist and for someone
+// else's, so nobody can tell which ids exist.
+func (a *App) ownFile(w http.ResponseWriter, r *http.Request) *storage.File {
+	f, err := a.Files.File(r.Context(), chi.URLParam(r, "id"))
+	if err != nil || f.Owner != auth.CurrentUser(r.Context()).ID || f.Kind != KindFile {
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			a.Log.Error("loading a file failed", "error", err.Error())
+		}
+		web.Error(w, r, http.StatusNotFound)
+		return nil
+	}
+	return f
+}
+
+// downloadFile sends the member to a signed link that downloads their file.
+// The link lasts a few minutes and works for that one file only.
+func (a *App) downloadFile(w http.ResponseWriter, r *http.Request) {
+	f := a.ownFile(w, r)
+	if f == nil {
+		return
+	}
+	link, err := a.Files.URL(f, storage.URLOptions{Download: true, TTL: 5 * time.Minute})
+	if err != nil {
+		web.Error(w, r, http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, link, http.StatusSeeOther)
+}
+
+// deleteFile removes the member's file.
+func (a *App) deleteFile(w http.ResponseWriter, r *http.Request) {
+	f := a.ownFile(w, r)
+	if f == nil {
+		return
+	}
+	if err := a.Files.Delete(r.Context(), f.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		// The file is already gone from every list; storage is cleaned up
+		// by the next cleanup pass.
+		a.Log.Warn("a deleted file's objects could not be removed yet", "error", err.Error())
+	}
+	web.Notify(w, r, web.KindSuccess, f.Name+" was deleted.")
+	http.Redirect(w, r, "/files", http.StatusSeeOther)
+}
+
+// sizeText writes a size the way people read one.
+func sizeText(n int64) string {
+	units := []string{"bytes", "KB", "MB", "GB", "TB"}
+	v, u := float64(n), 0
+	for v >= 1024 && u < len(units)-1 {
+		v /= 1024
+		u++
+	}
+	if u == 0 || v >= 100 {
+		return strconv.Itoa(int(v+0.5)) + " " + units[u]
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[u]
 }

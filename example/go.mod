@@ -19,6 +19,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
+	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

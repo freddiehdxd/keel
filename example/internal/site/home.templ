@@ -2,6 +2,7 @@ package site
 
 import (
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
 )
 
@@ -134,5 +135,84 @@ templ membersPage(user *auth.User) {
 				Your account
 			}
 		</div>
+	</div>
+}
+
+// filesPage is the member's files: a profile picture and a list, each with
+// a dropzone. The two parts marked with hx-get reload themselves when an
+// upload finishes (the dropzone fires keel:uploaded); the dropzones
+// themselves are left alone, so uploads in progress carry on.
+templ filesPage(a *App, d filesData) {
+	<div class="mx-auto flex max-w-3xl flex-col gap-8">
+		@ui.PageHeader("Your files", "Files go straight from your browser to storage. Only you can open them.")
+		@ui.Card() {
+			<div class="flex flex-col gap-5 sm:flex-row sm:items-start">
+				<div
+					id="avatar-now"
+					class="shrink-0"
+					hx-get="/files"
+					hx-trigger="keel:uploaded from:body"
+					hx-select="#avatar-now"
+					hx-target="this"
+					hx-swap="outerHTML"
+				>
+					if d.Avatar != "" {
+						<img src={ d.Avatar } alt="Your profile picture" width="96" height="96" class="size-24 rounded-full object-cover"/>
+					} else {
+						<div class="flex size-24 items-center justify-center rounded-full bg-surface-sunken text-ink-faint">
+							@ui.Icon(ui.IconUser)
+						</div>
+					}
+				</div>
+				<div class="min-w-0 flex-1">
+					<h2 class="mb-1 text-lg font-semibold text-ink">Profile picture</h2>
+					<p class="mb-4 text-sm text-ink-muted">Cropped to a square. Only resized copies are kept, so nothing about where or when the photo was taken is stored.</p>
+					@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindAvatar, Assets: a.Assets, Label: "Choose a picture"})
+				</div>
+			</div>
+		}
+		@ui.Card() {
+			<h2 class="mb-4 text-lg font-semibold text-ink">Files</h2>
+			@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindFile, Assets: a.Assets, Multiple: true})
+			<div
+				id="file-list"
+				class="mt-6"
+				hx-get="/files"
+				hx-trigger="keel:uploaded from:body"
+				hx-select="#file-list"
+				hx-target="this"
+				hx-swap="outerHTML"
+			>
+				if len(d.Rows) == 0 {
+					@ui.EmptyState(ui.EmptyProps{Title: "No files yet", Body: "Add a picture, a video or a PDF above and it will be listed here."})
+				} else {
+					<ul class="flex flex-col divide-y divide-line">
+						for _, f := range d.Rows {
+							<li class="flex items-center gap-3 py-3">
+								<span class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control bg-surface-sunken text-ink-faint">
+									if f.Thumb != "" {
+										<img src={ f.Thumb } alt="" width="48" height="48" class="size-12 object-cover"/>
+									} else {
+										@ui.Icon(ui.IconFile)
+									}
+								</span>
+								<div class="min-w-0 flex-1">
+									<p class="truncate text-sm font-medium text-ink">{ f.Name }</p>
+									<p class="text-xs text-ink-muted">{ f.Size } · added { f.Added.Format("2 January 2006") }</p>
+								</div>
+								@ui.LinkButton("/files/"+f.ID+"/download", ui.ButtonQuiet, false) {
+									Download
+								}
+								<form method="post" action={ templ.URL("/files/" + f.ID + "/delete") } { ui.Confirm("Delete " + f.Name + "? This cannot be undone.")... }>
+									@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
+										Delete
+									}
+								</form>
+							</li>
+						}
+					</ul>
+				}
+			</div>
+		}
 	</div>
 }

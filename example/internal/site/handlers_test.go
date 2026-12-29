@@ -1,7 +1,12 @@
 package site_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"html"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,6 +25,8 @@ import (
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/storage"
+	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 
@@ -29,7 +36,7 @@ import (
 func newApp(t *testing.T) (*site.App, http.Handler) {
 	t.Helper()
 	pool := keeltest.NewDB(t, site.Migrations()...)
-	assets, err := web.NewAssets(ui.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
+	assets, err := web.NewAssets(ui.Assets, storageweb.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +48,15 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 	redis := keeltest.NewRedis(t)
 	limiter := ratelimit.New(redis)
 	siteCfg := web.SiteConfig{URL: siteURL}
+	// Files are kept in a folder that goes away with the test.
+	disk, err := storage.NewDisk(t.TempDir(), storage.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := site.NewFiles(pool, disk, log)
+	t.Cleanup(files.Wait)
 	app := &site.App{
+		Files:     files,
 		Pool:      pool,
 		Redis:     redis,
 		Assets:    assets,
@@ -55,6 +70,7 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 			Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
 		}),
 	}
+	app.Auth.OnDelete(files.DeleteOwner)
 	return app, app.Routes()
 }
 
@@ -423,5 +439,231 @@ func TestNoKitchenSinkOutsideDevelopment(t *testing.T) {
 	_, h := newApp(t)
 	if rec := do(h, "GET", "/kitchen-sink", nil); rec.Code != 404 {
 		t.Fatalf("/kitchen-sink = %d outside development", rec.Code)
+	}
+}
+
+// login creates a member and returns the cookie header that logs them in.
+func login(t *testing.T, app *site.App, email string) (cookie string, id int64) {
+	t.Helper()
+	ctx := context.Background()
+	u, err := app.Auth.CreateVerifiedUser(ctx, email, "a long enough password", auth.RoleUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := app.Auth.Login(ctx, email, "a long enough password", auth.Meta{IP: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app.Auth.SessionCookieName() + "=" + res.SessionToken, u.ID
+}
+
+// send makes a request with a body, as a page of the site itself would.
+func send(h http.Handler, method, path, cookie, contentType string, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// upload sends a whole file the way the dropzone does: start, one part
+// through the signed link, complete. It returns the file's id.
+func upload(t *testing.T, h http.Handler, cookie, kind, name string, data []byte) string {
+	t.Helper()
+	head := data
+	if len(head) > storage.HeadSize {
+		head = head[:storage.HeadSize]
+	}
+	begin, _ := json.Marshal(map[string]any{"kind": kind, "name": name, "size": len(data), "head": head, "resume": ""})
+	rec := send(h, "POST", "/uploads", cookie, "application/json", begin)
+	var up struct {
+		ID    string `json:"id"`
+		Parts int    `json:"parts"`
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &up) != nil || up.Parts != 1 {
+		t.Fatalf("starting the upload: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = send(h, "POST", "/uploads/"+up.ID+"/parts", cookie, "application/json", []byte(`{"numbers":[1]}`))
+	var links struct {
+		Links map[string]string `json:"links"`
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &links) != nil {
+		t.Fatalf("asking for a part link: %d %s", rec.Code, rec.Body.String())
+	}
+	// The link needs no login: it carries its own signature.
+	if rec := send(h, "PUT", links.Links["1"], "", "", data); rec.Code != 200 {
+		t.Fatalf("sending the part: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = send(h, "POST", "/uploads/"+up.ID+"/complete", cookie, "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"ready"`) {
+		t.Fatalf("completing: %d %s", rec.Code, rec.Body.String())
+	}
+	return up.ID
+}
+
+func testPNG(w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = 200
+		if i%4 == 3 {
+			img.Pix[i] = 255 // opaque
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func TestFilesPage(t *testing.T) {
+	app, h := newApp(t)
+	if rec := do(h, "GET", "/files", nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login?next=%2Ffiles" {
+		t.Fatalf("logged out: %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := send(h, "POST", "/uploads", "", "application/json", []byte(`{}`)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("starting an upload logged out: %d", rec.Code)
+	}
+	cookie, _ := login(t, app, "files@example.com")
+	rec := do(h, "GET", "/files", map[string]string{"Cookie": cookie})
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	for _, want := range []string{
+		`<keel-upload`, `kind="avatar"`, `kind="file"`, `max-size="5242880"`, `max-size="2147483648"`,
+		"No files yet", `hx-trigger="keel:uploaded from:body"`, `/static/js/upload.`,
+		"JPEG, PNG, GIF, WebP, MP4, WebM, MOV or PDF, up to 2 GB each.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the files page lacks %s", want)
+		}
+	}
+	if n := strings.Count(body, "/static/js/upload."); n != 1 {
+		t.Errorf("the upload script is loaded %d times", n)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"img-src 'self' data: blob:", "media-src 'self' blob:", "connect-src 'self'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("the policy lacks %q: %s", want, csp)
+		}
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, `name="robots" content="noindex`) {
+		t.Errorf("the files page may be cached or indexed: Cache-Control=%q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestUploadListDownloadDelete(t *testing.T) {
+	app, h := newApp(t)
+	cookie, _ := login(t, app, "owner@example.com")
+	other, _ := login(t, app, "other@example.com")
+
+	data := append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte("keel "), 400)...)
+	id := upload(t, h, cookie, site.KindFile, "Quarterly report.pdf", data)
+
+	body := do(h, "GET", "/files", map[string]string{"Cookie": cookie}).Body.String()
+	if !strings.Contains(body, "Quarterly report.pdf") || !strings.Contains(body, `href="/files/`+id+`/download"`) || strings.Contains(body, "No files yet") {
+		t.Fatalf("the list does not show the file:\n%.3000s", body)
+	}
+	if strings.Contains(do(h, "GET", "/files", map[string]string{"Cookie": other}).Body.String(), "Quarterly report.pdf") {
+		t.Fatal("another member sees the file")
+	}
+
+	// Downloading: a redirect to a signed link, for the owner only.
+	rec := do(h, "GET", "/files/"+id+"/download", map[string]string{"Cookie": cookie})
+	link := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(link, storage.DiskPath+"/object?") {
+		t.Fatalf("download: %d -> %q", rec.Code, link)
+	}
+	got := do(h, "GET", link, nil)
+	if got.Code != 200 || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("the signed link: %d, %d bytes", got.Code, got.Body.Len())
+	}
+	if cd := got.Header().Get("Content-Disposition"); !strings.Contains(cd, `attachment; filename="Quarterly report.pdf"`) {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+	if got.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(got.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Errorf("a stored file is served without nosniff or the sandbox policy")
+	}
+	if tampered := do(h, "GET", strings.Replace(link, "sig=", "sig=0", 1), nil); tampered.Code != http.StatusForbidden {
+		t.Errorf("a tampered link: %d", tampered.Code)
+	}
+	for name, path := range map[string]string{"download": "/files/" + id + "/download", "an id that does not exist": "/files/aaaaaaaaaaaaaaaaaaaaaaaaaa/download"} {
+		if rec := do(h, "GET", path, map[string]string{"Cookie": other}); rec.Code != http.StatusNotFound {
+			t.Errorf("another member, %s: %d", name, rec.Code)
+		}
+	}
+	if rec := send(h, "POST", "/files/"+id+"/delete", other, "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("another member deleting: %d", rec.Code)
+	}
+	if rec := send(h, "GET", "/uploads/"+id, other, "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("another member asking about the upload: %d", rec.Code)
+	}
+
+	// Deleting.
+	rec = send(h, "POST", "/files/"+id+"/delete", cookie, "", nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/files" {
+		t.Fatalf("delete: %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if body := do(h, "GET", "/files", map[string]string{"Cookie": cookie}).Body.String(); !strings.Contains(body, "No files yet") {
+		t.Error("the file is still listed after deleting")
+	}
+	if got := do(h, "GET", link, nil); got.Code == 200 {
+		t.Error("the signed link still works after the file was deleted")
+	}
+	if rec := do(h, "GET", "/files/"+id+"/download", map[string]string{"Cookie": cookie}); rec.Code != http.StatusNotFound {
+		t.Errorf("downloading a deleted file: %d", rec.Code)
+	}
+
+	// A page dressed up as a PDF is refused before anything is stored.
+	evil, _ := json.Marshal(map[string]any{"kind": site.KindFile, "name": "x.pdf", "size": 40, "head": []byte("<html><script>alert(1)</script></html>  ")})
+	if rec := send(h, "POST", "/uploads", cookie, "application/json", evil); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("an HTML file named .pdf: %d %s", rec.Code, rec.Body.String())
+	}
+	// A request from another site cannot start an upload.
+	req := httptest.NewRequest("POST", "/uploads", strings.NewReader(`{}`))
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	cross := httptest.NewRecorder()
+	h.ServeHTTP(cross, req)
+	if cross.Code != http.StatusForbidden {
+		t.Errorf("a cross-site upload request: %d", cross.Code)
+	}
+}
+
+func TestProfilePictureIsResizedAndReplaced(t *testing.T) {
+	app, h := newApp(t)
+	cookie, owner := login(t, app, "avatar@example.com")
+	ctx := context.Background()
+
+	first := upload(t, h, cookie, site.KindAvatar, "me.png", testPNG(300, 200))
+	body := do(h, "GET", "/files", map[string]string{"Cookie": cookie}).Body.String()
+	m := regexp.MustCompile(`<img src="([^"]+)" alt="Your profile picture"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("the page does not show the profile picture:\n%.2000s", body)
+	}
+	pic := do(h, "GET", html.UnescapeString(m[1]), nil)
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(pic.Body.Bytes()))
+	if pic.Code != 200 || err != nil || cfg.Width != 256 || cfg.Height != 256 || format != "jpeg" {
+		t.Fatalf("the shown picture: status %d, %dx%d %s, %v", pic.Code, cfg.Width, cfg.Height, format, err)
+	}
+	f, err := app.Files.File(ctx, first)
+	if err != nil || f.OriginalKept || len(f.Variants) != 2 {
+		t.Fatalf("the stored avatar: %+v, %v", f, err)
+	}
+
+	// A new picture replaces the old one.
+	second := upload(t, h, cookie, site.KindAvatar, "me2.png", testPNG(120, 120))
+	list, err := app.Files.FilesOf(ctx, owner, site.KindAvatar, 10, 0)
+	if err != nil || len(list) != 1 || list[0].ID != second {
+		t.Fatalf("avatars after replacing: %+v, %v", list, err)
+	}
+	// The avatar is not in the files list, and cannot be fetched or deleted
+	// through the files routes.
+	if rec := do(h, "GET", "/files/"+second+"/download", map[string]string{"Cookie": cookie}); rec.Code != http.StatusNotFound {
+		t.Errorf("downloading an avatar through the files route: %d", rec.Code)
 	}
 }

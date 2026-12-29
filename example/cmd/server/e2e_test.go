@@ -74,7 +74,9 @@ func baseEnv(extra ...string) []string {
 		switch strings.ToUpper(key) {
 		case "KEEL_ENV", "PORT", "DATABASE_URL", "DATABASE_MAX_CONNS", "SHUTDOWN_TIMEOUT", "KEEL_RELOAD_FILE", "SITE_URL",
 			"REDIS_URL", "REDIS_KEY_PREFIX", "MAIL_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD",
-			"TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "TURNSTILE_DISABLED", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET":
+			"TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "TURNSTILE_DISABLED", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+			"STORAGE_DRIVER", "STORAGE_DIR", "R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
+			"R2_PUBLIC_BUCKET", "R2_PUBLIC_URL":
 			continue
 		}
 		env = append(env, kv)
@@ -92,6 +94,12 @@ func baseEnv(extra ...string) []string {
 		"SMTP_HOST=127.0.0.1",
 		"SMTP_PORT=1",
 		"TURNSTILE_DISABLED=true",
+		// Storage settings that satisfy the check. Nothing contacts R2
+		// unless a file is uploaded or removed.
+		"R2_ENDPOINT=https://placeholder.r2.cloudflarestorage.com",
+		"R2_ACCESS_KEY_ID=placeholder",
+		"R2_SECRET_ACCESS_KEY=placeholder-secret",
+		"R2_BUCKET=placeholder",
 	)
 	return append(env, extra...)
 }
@@ -350,6 +358,69 @@ func TestProductionBinary(t *testing.T) {
 	})
 }
 
+func TestStorageOnTheProductionBinary(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the server binary")
+	}
+	pool := keeltest.NewDB(t)
+	dbURL := keeltest.DatabaseURL(t, pool)
+	bin := buildServer(t, "")
+	svc, _ := services(t)
+	env := append(baseEnv("DATABASE_URL="+dbURL), svc...)
+
+	// The disk driver cannot be switched on in a production build.
+	out, code := runServer(t, bin, append(env, "STORAGE_DRIVER=disk"), "check")
+	if code == 0 || !strings.Contains(out, "STORAGE_DRIVER=disk is only for development builds") {
+		t.Fatalf("a production build accepted the disk driver: exit %d\n%s", code, out)
+	}
+	// Without its R2 settings a production build says which are missing,
+	// and never prints a value.
+	out, code = runServer(t, bin, append(baseEnv(bare), "DATABASE_URL="+dbURL, "SITE_URL=http://127.0.0.1:1",
+		"REDIS_URL=redis://127.0.0.1:1/0", "REDIS_KEY_PREFIX=p", "MAIL_FROM=a@example.com", "SMTP_HOST=127.0.0.1", "SMTP_PORT=1",
+		"TURNSTILE_DISABLED=true", "R2_SECRET_ACCESS_KEY=super-secret-value"), "check")
+	if code == 0 || !strings.Contains(out, "R2_ENDPOINT") || !strings.Contains(out, "R2_BUCKET") || strings.Contains(out, "super-secret-value") {
+		t.Fatalf("missing R2 settings: exit %d\n%s", code, out)
+	}
+
+	if out, code := runServer(t, bin, env, "migrate"); code != 0 || !strings.Contains(out, "keel/storage") {
+		t.Fatalf("migrate: exit %d\n%s", code, out)
+	}
+	base, _ := startServer(t, bin, env)
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	// The files page needs a login.
+	resp, err := noFollow.Get(base + "/files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login?next=%2Ffiles" {
+		t.Errorf("/files logged out: %d -> %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// So do the upload endpoints, which answer in JSON.
+	resp, err = http.Post(base+"/uploads", "application/json", strings.NewReader(`{"kind":"file"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), `"code":"login"`) {
+		t.Errorf("POST /uploads logged out: %d %s", resp.StatusCode, body)
+	}
+	// The page's policy lets scripts send parts to the configured storage
+	// address and nowhere else new.
+	code, _, header := fetch(t, base+"/")
+	if csp := header.Get("Content-Security-Policy"); code != 200 || !strings.Contains(csp, "connect-src 'self' https://placeholder.r2.cloudflarestorage.com;") {
+		t.Errorf("the policy does not name the storage address: %s", header.Get("Content-Security-Policy"))
+	}
+	// The disk driver's routes do not exist.
+	for _, path := range []string{"/_storage/object?k=x", "/_storage/public?k=x"} {
+		if code, _, _ := fetch(t, base+path); code != http.StatusNotFound {
+			t.Errorf("%s answered %d in production", path, code)
+		}
+	}
+}
+
 func TestMissingSettingsAreReportedTogetherWithoutValues(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the server binary")
@@ -418,7 +489,7 @@ func TestDevBinaryRefusesToRunAsProduction(t *testing.T) {
 	}
 	// In development it works, and the dev route exists.
 	svc, _ := services(t)
-	env := append(baseEnv("DATABASE_URL="+dbURL, "KEEL_ENV=development"), svc...)
+	env := append(baseEnv("DATABASE_URL="+dbURL, "KEEL_ENV=development", "STORAGE_DIR="+t.TempDir()), svc...)
 	if out, code := runServer(t, bin, env, "migrate"); code != 0 {
 		t.Fatalf("dev migrate: exit %d\n%s", code, out)
 	}

@@ -27,6 +27,8 @@ import (
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/storage"
+	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/ui/kitchensink"
 	"github.com/freddiehdxd/keel/web"
@@ -49,6 +51,7 @@ const Stylesheet = "css/site.css"
 func Migrations() []db.Source {
 	return []db.Source{
 		auth.Migrations,
+		storage.Migrations,
 		{Name: "site", FS: migrations.FS},
 	}
 }
@@ -66,6 +69,7 @@ type Config struct {
 	Turnstile  cloudflare.TurnstileConfig
 	Google     *auth.GoogleConfig
 	SEO        seo.Config
+	Storage    storage.Config
 	ReloadFile string
 }
 
@@ -81,6 +85,9 @@ func LoadConfig(l *config.Loader) Config {
 		ReloadFile: l.String("KEEL_RELOAD_FILE", config.Optional()),
 	}
 	cfg.SEO = seo.LoadConfig(l, cfg.Env)
+	// The disk driver is for a developer's machine: a production build
+	// reports STORAGE_DRIVER=disk as a problem instead of starting with it.
+	cfg.Storage = storage.LoadConfig(l, devmode.Enabled(cfg.Env))
 	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
 	cfg.Google = auth.LoadGoogleConfig(l)
 	if devmode.Enabled(cfg.Env) {
@@ -133,6 +140,10 @@ type App struct {
 	Capture *mail.Capture
 	// Queue sends mail in the background.
 	Queue *mail.Queue
+	// Files takes uploads and keeps the record of stored files.
+	Files *storage.Service
+	// stopFiles ends the storage cleanup pass.
+	stopFiles context.CancelFunc
 	// ReloadFile is the file the dev runner touches to reload browsers. It is
 	// only used in development.
 	ReloadFile string
@@ -174,13 +185,27 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 	})
 	a.Auth.EnableGoogle(cfg.Google, cfg.Site.Abs(authweb.GoogleCallbackPath))
 
+	// Files: Cloudflare R2, or a folder in development. The cleanup pass
+	// runs in the background until Close.
+	driver, err := storage.Open(cfg.Storage)
+	if err != nil {
+		return nil, err
+	}
+	a.Files = NewFiles(pool, driver, log)
+	// Deleting an account marks its files for deletion in the same
+	// transaction.
+	a.Auth.OnDelete(a.Files.DeleteOwner)
+	var filesCtx context.Context
+	filesCtx, a.stopFiles = context.WithCancel(context.Background())
+	go a.Files.Run(filesCtx)
+
 	// In development the site's files are read from disk on every request,
 	// so a rebuilt stylesheet shows without recompiling; otherwise they come
 	// from the binary.
 	if devmode.Enabled(cfg.Env) {
-		a.Assets, err = web.NewLiveAssets(ui.Assets, fs.FS(os.DirFS("assets/static")))
+		a.Assets, err = web.NewLiveAssets(ui.Assets, storageweb.Assets, fs.FS(os.DirFS("assets/static")))
 	} else {
-		a.Assets, err = web.NewAssets(ui.Assets, assets.Static)
+		a.Assets, err = web.NewAssets(ui.Assets, storageweb.Assets, assets.Static)
 	}
 	if err != nil {
 		return nil, err
@@ -188,9 +213,69 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 	return a, CheckAssets(a.Assets)
 }
 
-// Close sends any mail still queued, for up to ten seconds, and closes
+// NewFiles returns the storage service with the kinds of upload this site
+// accepts. Everything about a kind is decided here; the browser only names
+// it.
+func NewFiles(pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger) *storage.Service {
+	files := storage.New(pool, driver, log, storage.Options{})
+	// A profile picture: only two small re-encoded copies are kept, so
+	// nothing of the original photo's metadata (such as where it was taken)
+	// is stored. A new one replaces the old.
+	files.Register(storage.Kind{
+		Name:    KindAvatar,
+		MaxSize: 5 << 20,
+		Types:   storage.Images,
+		Variants: []storage.Variant{
+			{Name: "small", Width: 64, Height: 64, Fit: storage.Cover},
+			{Name: "large", Width: 256, Height: 256, Fit: storage.Cover},
+		},
+		DropOriginal: true,
+		MaxPixels:    12_000_000,
+		// Safe to run twice: it deletes every avatar but the newest.
+		OnComplete: func(ctx context.Context, f *storage.File) error {
+			old, err := files.FilesOf(ctx, f.Owner, KindAvatar, 20, 0)
+			if err != nil {
+				return err
+			}
+			for _, o := range old {
+				if o.ID != f.ID {
+					if err := files.Delete(ctx, o.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+						log.Warn("an old profile picture could not be removed yet", "error", err.Error())
+					}
+				}
+			}
+			return nil
+		},
+	})
+	// Anything a member wants to keep: pictures, video and PDFs. Pictures
+	// get a thumbnail for the list.
+	files.Register(storage.Kind{
+		Name:     KindFile,
+		MaxSize:  2 << 30,
+		Types:    append(append(append([]string{}, storage.Images...), storage.Video...), storage.PDF...),
+		Variants: []storage.Variant{{Name: "thumb", Width: 160, Height: 160, Fit: storage.Cover}},
+	})
+	return files
+}
+
+// The kinds of upload this site accepts.
+const (
+	// KindAvatar is a member's profile picture.
+	KindAvatar = "avatar"
+	// KindFile is a file in a member's own list.
+	KindFile = "file"
+)
+
+// Close stops the storage cleanup pass and waits for file checks that are
+// running, sends any mail still queued, for up to ten seconds, and closes
 // Redis. Call it after the HTTP server has stopped.
 func (a *App) Close() {
+	if a.stopFiles != nil {
+		a.stopFiles()
+	}
+	if a.Files != nil {
+		a.Files.Wait()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if a.Queue != nil {
@@ -205,7 +290,18 @@ func (a *App) Close() {
 
 // Routes returns the site's HTTP handler.
 func (a *App) Routes() http.Handler {
-	policy := web.SecurityOptions{Env: a.Env}
+	// Uploads go from the browser straight to the storage service, and
+	// stored pictures and video are shown from it, so the page's policy
+	// names it. LocalPreviews lets the dropzone show a file the visitor has
+	// just picked.
+	stored := a.Files.Policy()
+	policy := web.SecurityOptions{
+		Env:            a.Env,
+		ConnectSources: stored.Connect,
+		ImageSources:   stored.Image,
+		MediaSources:   stored.Media,
+		LocalPreviews:  true,
+	}
 	if a.Turnstile.Enabled() {
 		policy.FrameSources = []string{cloudflare.TurnstileOrigin}
 	}
@@ -261,6 +357,16 @@ func (a *App) Routes() http.Handler {
 		}
 		authweb.Mount(r, accounts)
 
+		// Uploads: the endpoints the dropzone talks to, and the member's
+		// files page.
+		storageweb.Mount(r, storageweb.Config{Files: a.Files, Limiter: a.Limiter, Log: a.Log})
+		r.Group(func(r chi.Router) {
+			r.Use(a.Auth.RequireLogin(authweb.LoginPath))
+			r.Get("/files", a.files)
+			r.Get("/files/{id}/download", a.downloadFile)
+			r.Post("/files/{id}/delete", a.deleteFile)
+		})
+
 		// Development only. In a production build these calls do nothing:
 		// the code behind them is not compiled in.
 		kitchensink.Mount(r, a.Env, a.page)
@@ -298,6 +404,7 @@ func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.C
 		{Label: "Home", Href: "/"},
 		{Label: "About", Href: "/about"},
 		{Label: "Members", Href: "/members"},
+		{Label: "Files", Href: "/files"},
 	}
 	for i := range links {
 		links[i].Current = links[i].Href == r.URL.Path
