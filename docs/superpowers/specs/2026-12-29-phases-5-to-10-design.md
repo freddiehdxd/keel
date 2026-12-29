@@ -6,9 +6,12 @@ between them, so this one document replaces the six separate design
 approvals. Every choice that would normally be the owner's is listed under
 "Calls made for the owner" at the end, each with what it costs to change.
 
-The owner's build brief governs. `ROADMAP.md` lists phase 8 as "Organizations
-and teams (Proposed)"; the brief's phase 8 is the Coinplexo provider and
-prepaid periods, and that is what is built. Teams are not part of v0.1.0.
+The owner's build brief governs, with one change the owner made on
+2026-12-29: **the Coinplexo payment provider is dropped.** Keel does not
+integrate with Coinplexo at all. Phase 8 is therefore only prepaid periods
+and their reminder emails, sold through Stripe one-time payments.
+`ROADMAP.md` lists phase 8 as "Organizations and teams (Proposed)"; teams are
+not part of v0.1.0 either.
 
 ## Rules that apply to every package here
 
@@ -334,19 +337,19 @@ health checks, static files, login and the admin stay up.
 
 ---
 
-## Phase 8: Coinplexo and prepaid periods
+## Phase 8: prepaid periods
 
-The provider is written only from Coinplexo's own code (read-only on this
-machine); nothing about its API is assumed. Its facts are recorded in
-`docs/coinplexo-api.md` with file references. It sells one-time and prepaid
-prices: create an invoice, redirect to Coinplexo's checkout, verify its
-webhook, emit `PaymentSucceeded`.
+There is no second payment provider: Coinplexo was dropped by the owner. The
+`Provider` interface stays, so another provider can be added later without
+changing the rest.
 
-Prepaid periods: entitlements with an expiry, extended on renewal. A daily
-job sends a reminder 7 days and 1 day before expiry (each once, tracked by
-the `reminded` stage) and an "expired" notice, with a renew link. The pricing
-and billing screens show "Pay by card" and "Pay with crypto" according to
-the providers enabled and what each can sell.
+Prepaid periods: a one-time payment (through Stripe Checkout in `payment`
+mode) buys access for a fixed time, for example 30 days. The entitlement has
+an expiry and is extended on renewal. A daily job sends a reminder 7 days and
+1 day before expiry (each once, tracked by the `reminded` stage) and an
+"expired" notice, each with a renew link. The pricing and billing screens
+show a prepaid price beside the subscription ones and a "Renew" button on
+the billing page.
 
 ---
 
@@ -426,7 +429,10 @@ serves `/api/v1/me`, `/api/v1/files` and the upload endpoints.
 Each of these would normally have been asked. They are listed again in the
 hand-over.
 
-1. **Phase 8 is Coinplexo**, per the brief, not the roadmap's teams proposal.
+1. **Phase 8 is prepaid periods only.** The owner dropped Coinplexo; the
+   roadmap's teams proposal is not built either. Prepaid periods are kept
+   because they are small and useful with Stripe alone; removing them later
+   means deleting one price type and one reminder job.
 2. **Mail waits in the database** (`mail/outbox`), with the body wiped after
    sending. The alternative, keeping mail in memory, loses messages on a
    restart.
