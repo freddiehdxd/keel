@@ -268,7 +268,7 @@ func TestTheWholeJourney(t *testing.T) {
 	}
 
 	// Log in.
-	if r := s.get(r.location); !strings.Contains(r.body, "Your email is confirmed") {
+	if r := s.get(r.location); !strings.Contains(r.body, "Your account is ready") {
 		t.Fatalf("login page does not show the notice:\n%s", r.body)
 	}
 	r = s.logIn(s.client, "ana@example.com", password)

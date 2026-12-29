@@ -55,7 +55,7 @@ func init() {
 		"auth.login.suspended":   "This account is suspended. Contact us if you think that is a mistake.",
 
 		// Notices shown after a redirect
-		"auth.notice.verified":          "Your email is confirmed. Log in to continue.",
+		"auth.notice.verified":          "Your account is ready. Log in to continue.",
 		"auth.notice.reset":             "Your password was changed. Log in with the new one.",
 		"auth.notice.google_failed":     "Logging in with Google did not work. Please try again.",
 		"auth.notice.google_unverified": "Google has not confirmed an email address for that account, so it cannot be used to log in here.",
