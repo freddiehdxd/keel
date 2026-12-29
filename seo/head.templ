@@ -3,8 +3,9 @@ package seo
 import "strconv"
 
 // Head renders the head tags for a page: the title, the description, the
-// canonical address, the robots tag, the Open Graph and Twitter card tags,
-// and one JSON-LD block for each structured data value. Put it inside
+// canonical address, the page's addresses in other languages, the robots
+// tag, the Open Graph and Twitter card tags, and one JSON-LD block for each
+// structured data value. Put it inside
 // <head>. Every value is escaped; addresses that are not http or https are
 // left out.
 templ Head(m Meta) {
@@ -14,6 +15,9 @@ templ Head(m Meta) {
 	}
 	if webAddress(m.Canonical) != "" {
 		<link rel="canonical" href={ templ.SafeURL(webAddress(m.Canonical)) }/>
+	}
+	for _, a := range m.alternates() {
+		<link rel="alternate" hreflang={ a.Lang } href={ templ.SafeURL(a.URL) }/>
 	}
 	if m.NoIndex {
 		<meta name="robots" content="noindex"/>
@@ -31,6 +35,9 @@ templ Head(m Meta) {
 	}
 	if m.Locale != "" {
 		<meta property="og:locale" content={ m.Locale }/>
+	}
+	for _, l := range m.localeAlternates() {
+		<meta property="og:locale:alternate" content={ l }/>
 	}
 	if webAddress(m.Image.URL) != "" {
 		<meta property="og:image" content={ webAddress(m.Image.URL) }/>

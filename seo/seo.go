@@ -8,6 +8,7 @@ package seo
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,6 +24,30 @@ type Image struct {
 	// Alt describes the image for people who cannot see it.
 	Alt string
 }
+
+// Alternate is the address of the same page in another language. Head
+// writes each one as a <link rel="alternate" hreflang="..."> tag, which is
+// how search engines learn that the pages are translations of each other
+// and which one to show to whom.
+type Alternate struct {
+	// Lang is the language of that version: a language tag such as "es" or
+	// "pt-BR", or DefaultAlternate for the version to show when none of
+	// the listed languages fits the visitor.
+	Lang string
+	// URL is the absolute address of that version.
+	URL string
+}
+
+// DefaultAlternate is the Lang of the version shown to visitors whose
+// language is not listed.
+const DefaultAlternate = "x-default"
+
+// hreflangPattern is what an Alternate's Lang must look like.
+var hreflangPattern = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+
+// localePattern is what an Open Graph locale alternate must look like:
+// "es_MX".
+var localePattern = regexp.MustCompile(`^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$`)
 
 // Meta describes one page for Head. Every field is optional except Title; an
 // empty field leaves its tags out.
@@ -47,6 +72,15 @@ type Meta struct {
 	// Locale is the page's language and region in Open Graph form, such as
 	// "en_GB".
 	Locale string
+	// LocaleAlternates are the Open Graph locales of the page's other
+	// language versions, such as "es_MX". They are used only when Locale
+	// is set.
+	LocaleAlternates []string
+	// Alternates are the addresses of this page in every language the site
+	// offers, this page's own language included, and usually one for
+	// DefaultAlternate. The i18n package fills them in. They are left out
+	// of a page marked NoIndex, which search engines do not list anyway.
+	Alternates []Alternate
 	// TwitterSite is the site's handle, such as "@example".
 	TwitterSite string
 	// Published and Modified are when an article first appeared and last
@@ -85,6 +119,40 @@ func webAddress(u string) string {
 		return u
 	}
 	return ""
+}
+
+// alternates returns the language versions worth writing: none for a page
+// that is kept out of search engines, and otherwise the ones with a
+// well-formed language and an http or https address.
+func (m Meta) alternates() []Alternate {
+	if m.NoIndex {
+		return nil
+	}
+	var out []Alternate
+	for _, a := range m.Alternates {
+		if webAddress(a.URL) == "" {
+			continue
+		}
+		if a.Lang == DefaultAlternate || hreflangPattern.MatchString(a.Lang) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// localeAlternates returns the well-formed locales of the other language
+// versions. Without a locale of its own the page names none.
+func (m Meta) localeAlternates() []string {
+	if m.Locale == "" {
+		return nil
+	}
+	var out []string
+	for _, l := range m.LocaleAlternates {
+		if localePattern.MatchString(l) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // stamp formats a time for the article tags.
