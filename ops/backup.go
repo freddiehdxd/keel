@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freddiehdxd/keel/config"
@@ -38,6 +39,11 @@ var (
 	// ErrBusy means another backup, or another restore check, is running
 	// against this database right now. Only one of each runs at a time.
 	ErrBusy = errors.New("ops: another run is in progress")
+	// ErrNotMigrated means the table keel.backups does not exist yet. Apply
+	// this package's migrations first. They can be applied on their own,
+	// before the rest, which is what a deploy does so that it can take a
+	// backup before it migrates: db.Migrate(ctx, pool, ops.Migrations).
+	ErrNotMigrated = errors.New("ops: the table keel.backups does not exist; apply ops.Migrations first")
 	// ErrCorrupt means the stored copy of a backup is missing or is not the
 	// file that was uploaded: its size or its SHA-256 differs.
 	ErrCorrupt = errors.New("ops: the stored backup does not match what was uploaded")
@@ -248,6 +254,11 @@ func after(ctx context.Context, d time.Duration) (context.Context, context.Cance
 // A failure is recorded in keel.backups too, with the reason, and nothing
 // is left in the bucket. Only one backup runs at a time; a second call
 // returns ErrBusy. Errors and log lines never hold the password.
+//
+// A deploy that must back up before it migrates applies this package's
+// migrations on their own first (db.Migrate(ctx, pool, ops.Migrations)),
+// so the table the backup is recorded in exists; without it Run returns
+// ErrNotMigrated and touches nothing.
 func (b *Backups) Run(ctx context.Context) (Backup, error) {
 	bk, err := b.run(ctx)
 	if err != nil {
@@ -280,6 +291,10 @@ func (b *Backups) run(ctx context.Context) (Backup, error) {
 	// that died.
 	if _, err := b.pool.Exec(ctx, `update keel.backups set status = $1, finished_at = now(), error = $2 where status = $3`,
 		StatusFailed, "the backup did not finish", StatusRunning); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return Backup{}, ErrNotMigrated
+		}
 		return Backup{}, fmt.Errorf("ops: recording unfinished backups: %w", err)
 	}
 
@@ -339,7 +354,10 @@ type scrubbed struct {
 	err error
 }
 
+// Error returns the text with secrets removed.
 func (e scrubbed) Error() string { return e.msg }
+
+// Unwrap returns the original error.
 func (e scrubbed) Unwrap() error { return e.err }
 
 // remove deletes an object, logging a failure. It runs even when ctx has

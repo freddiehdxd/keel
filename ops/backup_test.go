@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/storage/s3fake"
@@ -828,5 +829,30 @@ func TestBackupsRefuseAnAddressTheyCannotUse(t *testing.T) {
 	b, err := NewBackups(pool, d, "postgres://u:p@localhost/My_Shop", nil, BackupOptions{})
 	if err != nil || b.site != "my-shop" {
 		t.Fatalf("site = %v, %v; want the database's name made safe", b, err)
+	}
+}
+
+func TestABackupBeforeTheTableExistsSaysWhatToDo(t *testing.T) {
+	pool := keeltest.NewDB(t) // no migrations applied
+	f := &fixture{pool: pool, dbURL: keeltest.DatabaseURL(t, pool), tempDir: t.TempDir()}
+	f.log, f.logs = newLog()
+	newFixtureDriver(t, f)
+	b := f.open(t, f.dbURL, BackupOptions{TempDir: f.tempDir, HTTPClient: f.srv.Client()})
+	ctx := context.Background()
+	if _, err := b.Run(ctx); !errors.Is(err, ErrNotMigrated) || !strings.Contains(err.Error(), "ops.Migrations") {
+		t.Fatalf("Run without the table: %v, want ErrNotMigrated", err)
+	}
+	if reqs := f.srv.Requests(); len(reqs) != 0 {
+		t.Errorf("the bucket was contacted: %v", reqs)
+	}
+
+	// The package's migrations can be applied on their own, which is how a
+	// deploy backs up before it migrates the rest.
+	needPGTools(t)
+	if _, err := db.Migrate(ctx, pool, Migrations); err != nil {
+		t.Fatal(err)
+	}
+	if bk, err := b.Run(ctx); err != nil || bk.Status != StatusOK {
+		t.Fatalf("Run after applying only this package's migrations: %+v, %v", bk, err)
 	}
 }
