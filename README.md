@@ -204,7 +204,7 @@ for avatars.
    settings:
 
    ```powershell
-   go run ./cmd/server check-storage
+   go run ./cmd/dev check-storage
    ```
 
 4. In the bucket's settings, add an object lifecycle rule that aborts

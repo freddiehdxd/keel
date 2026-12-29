@@ -80,7 +80,7 @@ func (s *Service) Begin(ctx context.Context, owner int64, in BeginInput) (*Uploa
 	if int64(len(head)) < min(in.Size, HeadSize) {
 		return nil, &Refusal{Code: RefusedType}
 	}
-	contentType := Detect(head)
+	contentType := detect(head, in.Size)
 	if contentType == "" || !slices.Contains(k.Types, contentType) {
 		return nil, &Refusal{Code: RefusedType}
 	}
@@ -94,7 +94,9 @@ func (s *Service) Begin(ctx context.Context, owner int64, in BeginInput) (*Uploa
 			return nil, &Refusal{Code: RefusedNotAllowed}
 		}
 	}
-	name := cleanName(in.Name)
+	// The name ends in an extension that matches the real type, so that a
+	// download can never be saved as something the file is not.
+	name := fitName(cleanName(in.Name), contentType)
 	resume := resumeKey(in.Resume, name, in.Size)
 
 	for attempt := 0; attempt < 3; attempt++ {

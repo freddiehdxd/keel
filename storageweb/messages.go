@@ -90,15 +90,6 @@ var typeNames = map[string]string{
 	"application/zip":  "ZIP",
 }
 
-// extraExtensions are file extensions, besides the main one, that commonly
-// name a type. They only feed the file picker's filter and the browser's
-// first, friendly check; the server never looks at a file's name.
-var extraExtensions = map[string][]string{
-	"image/jpeg":      {".jpeg"},
-	"video/mp4":       {".m4v"},
-	"video/quicktime": {".qt"},
-}
-
 // typeList writes a kind's types the way a sentence lists them: "JPEG, PNG
 // or WebP".
 func typeList(ctx context.Context, types []string) string {
@@ -117,14 +108,13 @@ func typeList(ctx context.Context, types []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " " + ui.T(ctx, "upload.or") + " " + names[len(names)-1]
 }
 
-// extensionsOf lists every file extension that names one of the types.
+// extensionsOf lists every file extension that names one of the types. They
+// feed the file picker's filter and the browser's first, friendly check; the
+// server never judges a file by its name.
 func extensionsOf(types []string) []string {
 	var out []string
 	for _, t := range types {
-		if e := storage.Extension(t); e != "" {
-			out = append(out, e)
-		}
-		out = append(out, extraExtensions[t]...)
+		out = append(out, storage.Extensions(t)...)
 	}
 	return out
 }

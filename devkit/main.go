@@ -69,6 +69,7 @@ Commands:
   test       Run go vet and the tests (extra arguments go to "go test")
   migrate    Apply database migrations
   seed       Load development data
+  check-storage  Try the configured file storage, and its CORS rule, end to end
   generate   Regenerate templ code and CSS
   doctor     Check that this machine is ready and say how to fix what is not
   vuln       Check the code and its dependencies for known vulnerabilities
@@ -112,6 +113,10 @@ func mainSite(ctx context.Context, site Site, args []string) int {
 		err = r.serverCommand(ctx, "migrate")
 	case "seed":
 		err = r.serverCommand(ctx, "seed")
+	case "check-storage":
+		// For sites that use Keel's storage package: the site's server
+		// binary does the check, with the settings from .env.
+		err = r.serverCommand(ctx, "check-storage")
 	case "generate":
 		err = r.generate(ctx, false)
 	case "doctor":

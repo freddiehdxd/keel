@@ -133,7 +133,9 @@
     row = await until(() => rowOf(many, 'pause.pdf'));
     await until(() => state(row) === 'uploading' && row.getAttribute('data-id') && bar(row).value > 0);
     const pausedId = row.getAttribute('data-id');
+    button(row, 'pause').focus();
     button(row, 'pause').click();
+    check('focus stays in the row when the pause button goes away', document.activeElement === button(row, 'resume'), document.activeElement && document.activeElement.outerHTML.slice(0, 60));
     check('pause shows the paused state', state(row) === 'paused' && detail(row).startsWith('Paused'), state(row) + ': ' + detail(row));
     check('a paused row offers resume, not pause', !button(row, 'resume').hidden && button(row, 'pause').hidden);
     await sleep(500);
@@ -145,6 +147,20 @@
     await done(row, 30000);
     check('a resumed upload finishes', state(row) === 'done', state(row) + ': ' + detail(row));
     check('resuming carries on the same upload', row.getAttribute('data-id') === pausedId, row.getAttribute('data-id') + ' vs ' + pausedId);
+
+    // Pause and resume in one breath, before the paused requests have wound
+    // down: a quick double click, since Resume appears where Pause was.
+    pick(many, [pdf('quick.pdf', 6 * PART - 300, 31)]);
+    row = await until(() => rowOf(many, 'quick.pdf'));
+    await until(() => state(row) === 'uploading' && row.getAttribute('data-id'));
+    const quick = new Set();
+    new MutationObserver(() => quick.add(state(row))).observe(row, { attributes: true, attributeFilter: ['data-state'] });
+    button(row, 'pause').click();
+    button(row, 'resume').focus();
+    button(row, 'resume').click();
+    check('focus stays in the row when the resume button goes away', row.contains(document.activeElement) && !document.activeElement.hidden, document.activeElement && document.activeElement.tagName);
+    await done(row, 30000);
+    check('pausing and resuming at once still finishes', state(row) === 'done' && !quick.has('failed'), state(row) + ' via ' + Array.from(quick).join('>'));
 
     // Cancel.
     pick(many, [pdf('cancel.pdf', 4 * PART, 4)]);

@@ -297,9 +297,16 @@
         queued: ['remove'], starting: ['pause', 'remove'], uploading: ['pause', 'remove'], paused: ['resume', 'remove'],
         checking: [], done: ['remove'], offline: ['retry', 'remove'], failed: ['retry', 'remove'], refused: ['remove'],
       }[item.state] || [];
+      // A button that is pressed often disappears: Pause gives way to
+      // Resume. Keyboard focus must not fall out of the row when it does.
+      const focused = row.contains(document.activeElement) ? document.activeElement : null;
       row.querySelectorAll('button[data-action]').forEach((button) => {
         button.hidden = !visible.includes(button.dataset.action);
       });
+      if (focused && focused.hidden) {
+        const next = row.querySelector('button[data-action]:not([hidden])');
+        if (next) next.focus();
+      }
       row.setAttribute('data-state', item.state);
       row.setAttribute('data-id', item.id);
     }
@@ -339,7 +346,10 @@
 
     // settle shows why an upload stopped.
     settle(item, err) {
-      if (item.removed || item.state === 'paused') return;
+      // A run that was stopped on purpose (paused, removed, or paused and
+      // resumed again before it had wound down) has nothing to report: the
+      // row already shows what the visitor chose.
+      if (err.kind === 'aborted' || item.removed || item.state === 'paused') return;
       if (err.kind === 'refused') {
         item.shown = err.shown;
         this.setState(item, 'refused');

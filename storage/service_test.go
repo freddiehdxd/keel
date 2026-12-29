@@ -109,6 +109,8 @@ func newHarness(t *testing.T, change ...func(*Options)) *harness {
 	h.s.Register(Kind{Name: "avatar", MaxSize: 1 << 20, Types: Images, Variants: []Variant{small}, DropOriginal: true, Public: true})
 	h.s.Register(Kind{Name: "pub", MaxSize: 1 << 20, Types: PDF, Public: true})
 	h.s.Register(Kind{Name: "tiny", MaxSize: 1 << 20, Types: Images, Variants: []Variant{small}, MaxPixels: 100})
+	h.s.Register(Kind{Name: "tinyface", MaxSize: 1 << 20, Types: Images, Variants: []Variant{small}, MaxPixels: 100, DropOriginal: true})
+	h.s.Register(Kind{Name: "vid", MaxSize: 1 << 20, Types: Video})
 	return h
 }
 
@@ -354,12 +356,13 @@ func TestNameIsCleanedAndNeverUsedAsKey(t *testing.T) {
 	long := strings.Repeat("ä", 300) + ".pdf"
 	for in, want := range map[string]string{
 		`..\..\windows\system32\evil.pdf`: "evil.pdf",
-		"/etc/passwd":                     "passwd",
+		"/etc/passwd":                     "passwd.pdf",
 		"a\x00b\r\nc.pdf":                 "abc.pdf",
 		"  spaced out .pdf  ":             "spaced out .pdf",
-		"":                                "file",
-		"...":                             "file",
-		long:                              strings.Repeat("ä", 200),
+		"":                                "file.pdf",
+		"...":                             "file.pdf",
+		long:                              strings.Repeat("ä", 196) + ".pdf",
+		"setup.exe":                       "setup.exe.pdf",
 	} {
 		res, _ := h.store(7, "doc", in, pdf(300, in))
 		if res.File == nil || res.File.Name != want {
@@ -593,17 +596,63 @@ func TestPublicFilesArePublishedOnlyAfterTheChecks(t *testing.T) {
 	}
 }
 
-func TestPicturesOverThePixelLimitAndBrokenPicturesAreRefused(t *testing.T) {
+func TestPicturesThatCannotBeResized(t *testing.T) {
 	h := newHarness(t)
-	res, _ := h.store(7, "tiny", "big.png", picture(20, 20)) // 400 pixels against a limit of 100
-	if res.State != StateRefused || res.Reason != RefusedPixels {
-		t.Errorf("over the pixel limit: %+v", res)
-	}
+	big := picture(20, 20) // 400 pixels against a limit of 100
 	broken := picture(30, 30)
 	broken = broken[:len(broken)-40]
-	res, _ = h.store(7, "pic", "broken.png", broken)
+
+	// A kind that keeps only the resized copies has nothing to keep when
+	// they cannot be made, so the upload is refused.
+	res, _ := h.store(7, "tinyface", "big.png", big)
+	if res.State != StateRefused || res.Reason != RefusedPixels {
+		t.Errorf("over the pixel limit, variants only: %+v", res)
+	}
+	res, _ = h.store(7, "avatar", "broken.png", broken)
 	if res.State != StateRefused || res.Reason != RefusedPicture {
-		t.Errorf("a truncated picture: %+v", res)
+		t.Errorf("a truncated picture, variants only: %+v", res)
+	}
+	if n := countFiles(h.d.dir + "/objects"); n != 0 {
+		t.Errorf("%d object(s) left by refused pictures", n)
+	}
+
+	// A kind that keeps the uploaded file keeps it: the visitor's photo is
+	// stored as it is, without the variants.
+	for name, c := range map[string]struct {
+		kind string
+		data []byte
+	}{"over the pixel limit": {"tiny", big}, "a truncated picture": {"pic", broken}} {
+		res, _ := h.store(7, c.kind, "photo.png", c.data)
+		if res.State != StateReady || res.File == nil || !res.File.OriginalKept || len(res.File.Variants) != 0 {
+			t.Errorf("%s, original kept: %+v", name, res)
+			continue
+		}
+		link, _ := h.s.URL(res.File, URLOptions{})
+		if _, _, body := h.fetch(link); !bytes.Equal(body, c.data) {
+			t.Errorf("%s: the stored file differs from what was sent", name)
+		}
+		if _, err := h.s.URL(res.File, URLOptions{Variant: "small"}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: a variant that was never made has a link: %v", name, err)
+		}
+	}
+}
+
+func TestAProgramThatPassesForAVideoIsNeverDownloadedAsAProgram(t *testing.T) {
+	h := newHarness(t)
+	// A real video header, under a name that claims to be a program.
+	data := append([]byte("\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41"), make([]byte, 400)...)
+	res, _ := h.store(7, "vid", "setup.exe", data)
+	if res.State != StateReady || res.File.Name != "setup.exe.mp4" {
+		t.Fatalf("result = %+v", res)
+	}
+	link, _ := h.s.URL(res.File, URLOptions{Download: true})
+	if _, cd, _ := h.fetch(link); !strings.Contains(cd, `filename="setup.exe.mp4"`) || strings.Contains(cd, `.exe"`) {
+		t.Errorf("download name: %q", cd)
+	}
+	// A program with the right letters in its header is not a video at all.
+	exe := append([]byte("MZ\x90\x00ftypisom"), make([]byte, 400)...)
+	if _, err := h.s.Begin(context.Background(), 7, input("vid", "setup.exe", exe)); refusal(err) != RefusedType {
+		t.Errorf("a program with ftyp in its header: %v", err)
 	}
 }
 

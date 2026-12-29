@@ -282,15 +282,26 @@ func (s *Service) checkRow(ctx context.Context, job *run, r *row, k Kind) error 
 		}
 		// The same question as when the upload started, asked of what is
 		// really stored.
-		if Detect(head) != r.contentType {
+		if detect(head, r.size) != r.contentType {
 			return &Refusal{Code: RefusedType}
 		}
 		made := false
 		if len(k.Variants) > 0 && isPicture(r.contentType) {
-			if err := s.makeVariants(ctx, r, k); err != nil {
+			err := s.makeVariants(ctx, r, k)
+			var cannot *Refusal
+			switch {
+			case err == nil:
+				made = true
+			case errors.As(err, &cannot) && !k.DropOriginal:
+				// The picture has too many pixels to resize, or cannot be
+				// read. This kind keeps the uploaded file, so the visitor's
+				// file is kept as it is, without the resized copies. A kind
+				// that keeps only the copies has nothing to keep, and
+				// refuses it.
+				s.log.Info("storage: a picture was stored without its resized copies", "kind", r.kind, "owner", r.owner, "reason", cannot.Code)
+			default:
 				return err
 			}
-			made = true
 		}
 		switch {
 		case k.DropOriginal && made:

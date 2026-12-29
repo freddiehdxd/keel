@@ -1,6 +1,13 @@
 package storage
 
-import "bytes"
+import (
+	"bytes"
+	"encoding/binary"
+	"path"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
 
 // HeadSize is how many of a file's first bytes are looked at to work out
 // its type.
@@ -45,6 +52,40 @@ var extensions = map[string]string{
 // its dot, or "" for any other type.
 func Extension(contentType string) string { return extensions[contentType] }
 
+// otherExtensions are extensions, besides the main one, that commonly name
+// a type.
+var otherExtensions = map[string][]string{
+	"image/jpeg":      {".jpeg"},
+	"video/mp4":       {".m4v"},
+	"video/quicktime": {".qt"},
+}
+
+// Extensions returns every file extension that names a type Detect can
+// return, the main one first.
+func Extensions(contentType string) []string {
+	main := extensions[contentType]
+	if main == "" {
+		return nil
+	}
+	return append([]string{main}, otherExtensions[contentType]...)
+}
+
+// fitName makes a file's name end in an extension that matches its real
+// type, by adding the right one when it does not. The name is what a
+// download is saved as, so a program that passed for a video must not keep
+// a name ending in ".exe": it becomes "setup.exe.mp4", which opens in a
+// video player and does nothing.
+func fitName(name, contentType string) string {
+	if slices.Contains(Extensions(contentType), strings.ToLower(path.Ext(name))) {
+		return name
+	}
+	suffix := Extension(contentType)
+	if keep := 200 - utf8.RuneCountInString(suffix); utf8.RuneCountInString(name) > keep {
+		name = strings.TrimSpace(string([]rune(name)[:keep]))
+	}
+	return name + suffix
+}
+
 // Detect works out a file's type from its first bytes (HeadSize of them is
 // plenty). It returns "" when it does not recognise the file. Only formats
 // with a fixed signature can be recognised, so plain text formats such as
@@ -53,7 +94,20 @@ func Extension(contentType string) string { return extensions[contentType] }
 // The standard library's http.DetectContentType is not used because it does
 // not know QuickTime, and because it guesses text types, which Keel must
 // never accept on a guess.
-func Detect(head []byte) string {
+func Detect(head []byte) string { return detect(head, -1) }
+
+// detect is Detect for a file whose length is known (size > 0). The length
+// lets it turn down a "video" whose first box claims to be larger than the
+// whole file.
+func detect(head []byte, size int64) string {
+	// first is the length the file's first box states for itself.
+	var first int64 = -1
+	if len(head) >= 8 {
+		first = int64(binary.BigEndian.Uint32(head))
+	}
+	fits := func(least, most int64) bool {
+		return first >= least && first <= most && (size <= 0 || first <= size)
+	}
 	has := func(offset int, sig string) bool {
 		return len(head) >= offset+len(sig) && string(head[offset:offset+len(sig)]) == sig
 	}
@@ -89,7 +143,13 @@ func Detect(head []byte) string {
 		}
 		return ""
 	case has(4, "ftyp") && len(head) >= 12:
-		// The MP4 family: the brand after "ftyp" says which member.
+		// The MP4 family: the brand after "ftyp" says which member. The box
+		// is a short list of brands; anything else at this spot is another
+		// kind of file that happens to hold these four letters, which a
+		// Windows program can.
+		if !fits(16, 4096) {
+			return ""
+		}
 		switch brand := string(head[8:12]); {
 		case brand == "qt  ":
 			return "video/quicktime"
@@ -104,9 +164,16 @@ func Detect(head []byte) string {
 		default:
 			return "video/mp4"
 		}
-	case has(4, "moov"), has(4, "mdat"), has(4, "wide"), has(4, "free"), has(4, "skip"), has(4, "pnot"):
+	case has(4, "wide") && fits(8, 8),
+		(has(4, "free") || has(4, "skip") || has(4, "pnot")) && fits(8, 1<<20),
+		has(4, "moov") && fits(8, 256<<20),
+		has(4, "mdat") && (fits(8, 1<<62) || (first == 1 && len(head) >= 16)):
 		// QuickTime files from before the "ftyp" box existed start
-		// straight with one of these.
+		// straight with one of these boxes. Each must state a length such a
+		// box can have: text that merely spells one of the names (a comment
+		// in a script or a page) states a length of hundreds of megabytes.
+		// A media box of length 1 carries its real length in the next eight
+		// bytes.
 		return "video/quicktime"
 	}
 	return ""
