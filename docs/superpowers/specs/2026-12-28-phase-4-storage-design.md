@@ -1,7 +1,8 @@
 # Keel phase 4: file storage and the upload dropzone
 
-Status: waiting for the owner's approval. Two choices are the owner's
-(sections "Choice 1" and "Choice 2"); each has a recommendation. A fresh
+Status: approved by the owner on 2026-12-28 with choice 1A (Keel's own R2 client)
+and choice 2A (the disk driver in development builds and tests only). The two
+choices are kept below for the record. A fresh
 reviewer has read this design; what changed because of that is listed at the
 end.
 
