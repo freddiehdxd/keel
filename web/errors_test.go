@@ -129,10 +129,30 @@ func TestErrorOnAnHTMXRequestWithoutPagesUsesTheDefaultText(t *testing.T) {
 	}
 }
 
-// A boosted link or form replaces the whole page, so it gets the page.
-func TestErrorOnABoostedRequestIsThePage(t *testing.T) {
+// htmx marks a link that replaces one part of the page (hx-boost with
+// hx-select) exactly like a boosted page load. A full error page sent to it
+// would be searched for that part, not found, and the part would vanish. So
+// every htmx request gets the toast, and is told to change nothing: not the
+// page, and not the address.
+func TestErrorOnABoostedRequestIsAToastToo(t *testing.T) {
 	p := errorPages()
-	rec := serveError(&p, http.StatusNotFound, map[string]string{"HX-Request": "true", "HX-Boosted": "true"})
+	rec := serveError(&p, http.StatusInternalServerError, map[string]string{"HX-Request": "true", "HX-Boosted": "true", "HX-Request-Type": "full"})
+	if strings.Contains(rec.Body.String(), "PAGE") {
+		t.Fatalf("the page was sent: %q", rec.Body.String())
+	}
+	if rec.Header().Get("HX-Reswap") != "none" || rec.Header().Get("HX-Push-Url") != "false" {
+		t.Errorf("HX-Reswap %q, HX-Push-Url %q", rec.Header().Get("HX-Reswap"), rec.Header().Get("HX-Push-Url"))
+	}
+	if msgs := toastFrom(t, rec.Header().Get("HX-Trigger")); len(msgs) != 1 || msgs[0].Kind != KindError {
+		t.Errorf("toast = %+v", msgs)
+	}
+}
+
+// Restoring a page from history replaces the whole document, so that request
+// gets the page.
+func TestErrorOnAHistoryRestoreIsThePage(t *testing.T) {
+	p := errorPages()
+	rec := serveError(&p, http.StatusNotFound, map[string]string{"HX-Request": "true", "HX-History-Restore-Request": "true"})
 	if rec.Body.String() != "<h1>PAGE</h1>" || rec.Header().Get("HX-Trigger") != "" {
 		t.Errorf("got %q trigger %q", rec.Body.String(), rec.Header().Get("HX-Trigger"))
 	}

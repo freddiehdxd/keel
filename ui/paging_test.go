@@ -136,6 +136,28 @@ func TestURLWith(t *testing.T) {
 	if got := URLWith(httptest.NewRequest("GET", "/videos?page=2", nil), "page", ""); got != "/videos" {
 		t.Errorf("removing the only parameter: %q", got)
 	}
+	// The link is built from the path as the browser sent it. A decoded
+	// path would turn an encoded "#" or "?" into a real one, and a path
+	// that starts with two slashes would be read as another site.
+	for target, want := range map[string]string{
+		"/tags/c%23?page=1":        "/tags/c%23?page=2",
+		"/a%3Fb?x=1":               "/a%3Fb?page=2&x=1",
+		"/100%25/x":                "/100%25/x?page=2",
+		"/caf%C3%A9":               "/caf%C3%A9?page=2",
+		"/%2F%2Fevil.test/members": "/%2F%2Fevil.test/members?page=2",
+		"//evil.test/x?sort=name":  "/evil.test/x?page=2&sort=name",
+		"///evil.test/x":           "/evil.test/x?page=2",
+		"/\\evil.test/x":           "/%5Cevil.test/x?page=2",
+	} {
+		r := httptest.NewRequest("GET", "http://example.com"+target, nil)
+		got := URLWith(r, "page", "2")
+		if got != want {
+			t.Errorf("URLWith on %s = %q, want %q", target, got, want)
+		}
+		if strings.HasPrefix(got, "//") || strings.HasPrefix(got, "/\\") {
+			t.Errorf("URLWith on %s gave a link to another site: %q", target, got)
+		}
+	}
 }
 
 func TestTableMarkup(t *testing.T) {

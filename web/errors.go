@@ -66,10 +66,17 @@ func ErrorText(status int) string {
 // not to be stored.
 //
 // An ordinary request gets the site's error page (see Errors), or a plain
-// sentence when there is none. An htmx request that is not a boosted page
-// load gets no page: htmx would swap it into whatever part of the page the
-// request was aimed at. It gets the status, an instruction not to swap, and a
-// toast with one sentence, so the page the visitor was on stays intact.
+// sentence when there is none. An htmx request gets no page: htmx would swap
+// it into whatever part of the page the request was aimed at, or, when the
+// request selects one part of the answer (hx-select), find that part missing
+// and empty the target. It gets the status, an instruction to change nothing,
+// and a toast with one sentence, so the page the visitor was on stays intact.
+//
+// That includes boosted links and forms. htmx marks a boosted page load and
+// a boosted link that replaces one part of the page in the same way, so the
+// server cannot tell them apart; a toast is right for both. The one htmx
+// request that gets the page is a restore from history, which replaces the
+// whole document.
 //
 // A panic inside the site's page or text function is contained: the visitor
 // still gets the status and the plain sentence.
@@ -85,8 +92,10 @@ func Error(w http.ResponseWriter, r *http.Request, status int) {
 		}
 	}
 
-	if IsHTMX(r) && !IsBoosted(r) {
+	if IsHTMX(r) && !IsHistoryRestore(r) {
+		// Change nothing: not the page, and not the address in the bar.
 		h.Set("HX-Reswap", "none")
+		h.Set("HX-Push-Url", "false")
 		h.Set("HX-Trigger", toastHeader(h.Get("HX-Trigger"), []Message{{Kind: KindError, Text: text}}))
 		plainError(w, status, text)
 		return

@@ -146,14 +146,76 @@ func TestFlashOnAnHTMXRequestThatNavigatesUsesTheCookie(t *testing.T) {
 	}
 }
 
-// A boosted request replaces the whole page, and that page reads the cookie.
-func TestFlashOnABoostedRequestUsesTheCookie(t *testing.T) {
+// htmx sends the same headers for a boosted page load and for a link that
+// replaces one part of the page (hx-boost with hx-select), so the server
+// cannot tell them apart. Every htmx request that stays on the page gets the
+// toast; it works in both cases.
+func TestFlashOnABoostedRequestIsAToast(t *testing.T) {
 	rec := flashRun(true, map[string]string{"HX-Request": "true", "HX-Boosted": "true"}, nil, func(w http.ResponseWriter, r *http.Request) {
+		Notify(w, r, KindSuccess, "Saved.")
+		w.WriteHeader(http.StatusOK)
+	})
+	if setFlashCookie(rec) != nil || len(toastFrom(t, rec.Header().Get("HX-Trigger"))) != 1 {
+		t.Errorf("cookie %v, trigger %q", setFlashCookie(rec), rec.Header().Get("HX-Trigger"))
+	}
+}
+
+// When htmx restores a page from history it replaces everything, and the new
+// page reads the cookie.
+func TestFlashOnAHistoryRestoreUsesTheCookie(t *testing.T) {
+	rec := flashRun(true, map[string]string{"HX-Request": "true", "HX-History-Restore-Request": "true"}, nil, func(w http.ResponseWriter, r *http.Request) {
 		Notify(w, r, KindSuccess, "Saved.")
 		w.WriteHeader(http.StatusOK)
 	})
 	if setFlashCookie(rec) == nil || rec.Header().Get("HX-Trigger") != "" {
 		t.Errorf("cookie %v, trigger %q", setFlashCookie(rec), rec.Header().Get("HX-Trigger"))
+	}
+}
+
+// A response that carries one visitor's message must never be stored for
+// everyone, even when the handler marked the page as public. The flash is
+// decided after the handler's headers are set, so it has the last word.
+func TestAResponseWithAOneTimeMessageIsNeverPubliclyCacheable(t *testing.T) {
+	public := func(w http.ResponseWriter) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("CDN-Cache-Control", "max-age=3600")
+	}
+	check := func(name string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", name, cc)
+		}
+		if cdn := rec.Header().Get("CDN-Cache-Control"); cdn != "" {
+			t.Errorf("%s: CDN-Cache-Control = %q, want none", name, cdn)
+		}
+	}
+	// The message leaves in a cookie.
+	check("cookie", flashRun(true, nil, nil, func(w http.ResponseWriter, r *http.Request) {
+		Notify(w, r, KindSuccess, "Saved.")
+		public(w)
+		_, _ = w.Write([]byte("page"))
+	}))
+	// The message is in the page body.
+	check("taken", flashRun(true, nil, nil, func(w http.ResponseWriter, r *http.Request) {
+		Notify(w, r, KindSuccess, "Saved.")
+		_ = TakeFlash(w, r)
+		public(w)
+		_, _ = w.Write([]byte("page with the message"))
+	}))
+	// The message is in a header of an htmx response.
+	check("toast", flashRun(true, map[string]string{"HX-Request": "true"}, nil, func(w http.ResponseWriter, r *http.Request) {
+		Notify(w, r, KindSuccess, "Saved.")
+		public(w)
+		_, _ = w.Write([]byte("fragment"))
+	}))
+	// A request with nothing to say leaves the handler's choice alone.
+	rec := flashRun(true, nil, nil, func(w http.ResponseWriter, r *http.Request) {
+		_ = TakeFlash(w, r)
+		public(w)
+		_, _ = w.Write([]byte("public page"))
+	})
+	if rec.Header().Get("Cache-Control") != "public, max-age=60" || rec.Header().Get("CDN-Cache-Control") != "max-age=3600" {
+		t.Errorf("a page with no message lost its caching: %q", rec.Header().Get("Cache-Control"))
 	}
 }
 

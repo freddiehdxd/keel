@@ -27,6 +27,9 @@ type flashState struct {
 	cookieTaken bool
 	// decided is set once the response has started.
 	decided bool
+	// personal is set once the response carries something meant for this
+	// visitor alone: a message in the page, in a header or in a cookie.
+	personal bool
 }
 
 // flashKey is the context key under which Flash keeps its state.
@@ -43,9 +46,13 @@ type flashKey struct{}
 //
 //   - a redirect, or an htmx instruction to go elsewhere (HX-Redirect,
 //     HX-Location, HX-Refresh): a short-lived cookie, read by the next page;
-//   - any other htmx request that is not a boosted page load: a toast now,
-//     through the HX-Trigger header, merged with the handler's own events;
-//   - anything else: the cookie.
+//   - any other htmx request, boosted or not: a toast now, through the
+//     HX-Trigger header, merged with the handler's own events;
+//   - anything else, and an htmx restore from history: the cookie.
+//
+// A response that carries a message, in the page, in a header or in the
+// cookie, is marked no-store when it starts, whatever caching headers the
+// handler set: one visitor's message must never be stored for everyone.
 //
 // The cookie is HttpOnly and SameSite=Lax, lives five minutes, and carries
 // the __Host- prefix on HTTPS so another subdomain cannot plant one. It is
@@ -100,15 +107,22 @@ func TakeFlash(w http.ResponseWriter, r *http.Request) []Message {
 		if c, err := r.Cookie(flashCookieName(st.secure)); err == nil {
 			msgs = decodeFlash(c.Value)
 			http.SetCookie(w, flashCookie(st.secure, "", -1))
-			w.Header().Set("Cache-Control", "no-store")
+			st.personal = true
 		}
 	}
 	msgs = append(msgs, st.pending...)
 	st.pending = nil
+	if len(msgs) > 0 {
+		st.personal = true
+	}
+	if st.personal {
+		// Also enforced when the response starts, in case the handler sets
+		// its own caching headers after this.
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if len(msgs) == 0 {
 		return nil
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	return msgs
 }
 
@@ -197,33 +211,40 @@ type flashWriter struct {
 }
 
 // decide delivers the pending messages, once, for a response with status.
+// It runs when the response starts, after the handler has set its headers,
+// so it also has the last word on caching: a response that carries one
+// visitor's message is never left marked as storable for everyone.
 func (w *flashWriter) decide(status int) {
 	st := w.st
 	if st.decided {
 		return
 	}
 	st.decided = true
-	if len(st.pending) == 0 {
-		return
-	}
 	h := w.Header()
-	leaving := (status >= 300 && status < 400) ||
-		h.Get("HX-Redirect") != "" || h.Get("HX-Location") != "" || h.Get("HX-Refresh") != ""
-	if IsHTMX(st.request) && !IsBoosted(st.request) && !leaving {
-		h.Set("HX-Trigger", toastHeader(h.Get("HX-Trigger"), st.pending))
-		st.pending = nil
-		return
-	}
-	msgs := st.pending
-	if !st.cookieTaken {
-		// Keep what an earlier request left and this one did not show.
-		if c, err := st.request.Cookie(flashCookieName(st.secure)); err == nil {
-			msgs = append(decodeFlash(c.Value), msgs...)
+	if len(st.pending) > 0 {
+		st.personal = true
+		leaving := (status >= 300 && status < 400) ||
+			h.Get("HX-Redirect") != "" || h.Get("HX-Location") != "" || h.Get("HX-Refresh") != ""
+		if IsHTMX(st.request) && !IsHistoryRestore(st.request) && !leaving {
+			h.Set("HX-Trigger", toastHeader(h.Get("HX-Trigger"), st.pending))
+		} else {
+			msgs := st.pending
+			if !st.cookieTaken {
+				// Keep what an earlier request left and this one did not show.
+				if c, err := st.request.Cookie(flashCookieName(st.secure)); err == nil {
+					msgs = append(decodeFlash(c.Value), msgs...)
+				}
+			}
+			if value := encodeFlash(msgs); value != "" {
+				http.SetCookie(w.ResponseWriter, flashCookie(st.secure, value, flashMaxAge))
+			}
 		}
+		st.pending = nil
 	}
-	st.pending = nil
-	if value := encodeFlash(msgs); value != "" {
-		http.SetCookie(w.ResponseWriter, flashCookie(st.secure, value, flashMaxAge))
+	if st.personal {
+		h.Set("Cache-Control", "no-store")
+		h.Del("CDN-Cache-Control")
+		h.Del("Cloudflare-CDN-Cache-Control")
 	}
 }
 

@@ -3,6 +3,7 @@ package ui
 import (
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // SwapOut is the hx-swap value for content that should fade out before it is
@@ -197,6 +198,10 @@ func (p Pager) Window() []int {
 // value, and every other parameter kept. An empty value removes the
 // parameter. Use it for the links of a table: its sort headings and its
 // pages.
+//
+// The path is used as the browser sent it, still encoded, so an encoded "#"
+// or "?" in it stays encoded. Slashes at its start are reduced to one: a
+// link that starts with two is read by browsers as another site.
 func URLWith(r *http.Request, key, value string) string {
 	q := r.URL.Query()
 	if value == "" {
@@ -204,10 +209,11 @@ func URLWith(r *http.Request, key, value string) string {
 	} else {
 		q.Set(key, value)
 	}
+	path := "/" + strings.TrimLeft(r.URL.EscapedPath(), "/")
 	if len(q) == 0 {
-		return r.URL.Path
+		return path
 	}
-	return r.URL.Path + "?" + q.Encode()
+	return path + "?" + q.Encode()
 }
 
 const (
