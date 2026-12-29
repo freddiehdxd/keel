@@ -132,14 +132,99 @@ phase 10, run sites on your own machine only.
 
 | Protection | What it does | Where |
 |------------|--------------|-------|
-| A job cannot be lost or run by two workers at once | A job is a row. Workers claim rows with `FOR UPDATE SKIP LOCKED`. A job written inside a transaction exists only if the transaction commits. | `jobs/worker.go` (`claim`), `jobs/jobs.go` (`Enqueue`, `In`) |
-| A crash is recovered from | A job still marked running after its time limit plus a minute is taken over by another worker, or given up if that was its last attempt. A server that stops puts its running jobs back. | `jobs/worker.go` (`rescue`, `execute`) |
+| Two workers never claim the same job | A job is a row. Workers claim rows with `FOR UPDATE SKIP LOCKED`. A job written inside a transaction exists only if the transaction commits. A job can still run twice after a takeover (below); handlers must be safe to run again. | `jobs/worker.go` (`claim`), `jobs/jobs.go` (`Enqueue`, `In`) |
+| A crash is recovered from | A job still marked running after its time limit plus a minute is taken over by another worker, or given up if that was its last attempt. An attempt never runs longer than the limit stored with the job, and a late attempt's result names its attempt, so it cannot overwrite the newer one. A server that stops puts its running jobs back, for handlers that return when their context ends. | `jobs/worker.go` (`rescue`, `execute`, `record`) |
 | One bad job cannot take the server down | A panic in a handler is caught and counted as a failure. Every attempt has a time limit. | `jobs/worker.go` (`call`, `execute`) |
 | Private payloads are wiped | A kind marked `Forget` has its payload emptied when the job ends or is given up, and such a job cannot be run again by hand. Queued mail uses it. | `jobs/worker.go`, `mail/outbox/outbox.go` |
 | Queued mail leaves little behind | The mail log holds the recipient, the subject and the outcome, never the text. The reason stored for a failed delivery is one of a few fixed phrases, never the mail server's own words, which can repeat the address. | `mail/outbox/outbox.go` (`deliver`), `mail/queue.go` (`Reason`) |
-| ffmpeg reads only what Keel hands it | Every ffmpeg run names the container Keel detected from the file's own bytes instead of letting ffmpeg guess, allows local files only (no network, no playlists that point elsewhere, no QuickTime references to other files), reads no keyboard input, has a deadline, and is started directly with no shell. Inputs are temp files with names the server chose. | `media/media.go` (`input`, `run`) |
-| Copies carry no tags | The MP4 copy and the poster are written without the original's metadata, such as where it was filmed. | `media/media.go` (`Transcode`, `Poster`) |
+| ffmpeg reads only what Keel hands it | Every ffmpeg run names the container Keel detected from the file's own bytes instead of letting ffmpeg guess, allows local files only (no network, no playlists that point elsewhere, no QuickTime references to other files), reads no keyboard input, is stopped when the caller's context ends (the job's time limit), and is started directly with no shell. It is given a minimal environment, not the server's, which holds the database address and keys. Inputs are temp files with names the server chose. | `media/media.go` (`input`, `run`, `childEnv`) |
+| Copies carry no tags | The MP4 copy and the poster are written without the original's metadata, such as where it was filmed, and without the lines that name the server's ffmpeg version. | `media/media.go` (`Transcode`, `Poster`) |
+| A video's stated length is not trusted | The example's video job cuts the copy off just past the site's limit, so a file that states no length, or a false one, cannot hold the media worker. | `example/internal/site/videos.go` |
 | Old account records are removed | Used and expired single-use links go after a week, browsers not seen for 180 days are forgotten, and security events are kept for a year. | `auth/cleanup.go` |
+
+## Payments
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Card details never reach the site | Payment happens on the provider's page. The site stores what was bought, never how it was paid. | `payments/stripe/stripe.go` |
+| Webhooks are verified | The body is capped at 1 MiB, and the signature and a five-minute tolerance are checked before the body is parsed. A refused webhook changes nothing and is answered with a fixed sentence. | `payments/stripe/webhook.go` |
+| The provider is the truth | For every handled event the object is read from Stripe again; the event's own snapshot is never used. | `payments/stripe/webhook.go` |
+| Safe to receive twice | Each event is applied in one transaction that first records its id; a second delivery finds the record and does nothing. Applying is also idempotent on the provider's own ids, so a replay under a new id changes nothing. | `payments/apply.go` |
+| An event cannot name someone else's account | An event is believed only when it names a customer this site created, for the account it was created for. The id a browser could set at checkout is never read. | `payments/apply.go` (`account`) |
+| Late news does not undo newer news | An older reading of a subscription never replaces a newer one. | `payments/apply.go` |
+| Live keys stay out of development | A live Stripe key is refused unless this is a production build running as production. Keys never appear in errors or logs. | `payments/stripe/stripe.go` (`checkKey`) |
+| Deleting an account ends its subscriptions | The account's Stripe customer is deleted with the account, or the deletion fails. | `payments/checkout.go` (`DeleteOwner`) |
+| Checkout and the portal | Both need a login, are limited per account, and refuse when the limiter cannot be reached. The page shown after checkout grants nothing; it only reads what the webhook wrote. Provider errors are never shown to visitors. | `paymentsweb/paymentsweb.go`, `paymentsweb/handlers.go` |
+| Reminders go out once | A reminder about access that is ending is marked as sent before it is handed over, by an update that names the stage it replaces, so two servers cannot both send it. | `payments/reminders.go` |
+
+## Two-step login
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| No session before the second step | After the password (or Google) is accepted, a five-minute pending token is all that exists, stored hashed in Redis and held in its own cookie. It opens nothing. The session, with a new id, is created when the code is accepted. | `auth/twofactor.go`, `auth/middleware.go` |
+| Codes work once | TOTP per RFC 6238, one step either side. An accepted code, and any older one, is refused afterwards by one atomic update. | `auth/totp.go`, `auth/twofactor.go` |
+| Secrets are encrypted at rest | AES-256-GCM under `AUTH_SECRET_KEY`, bound to the account's id. Without the key two-step login is not offered. | `auth/totp.go` |
+| Recovery codes | Ten, random, shown once, stored as SHA-256, compared in constant time, single use. Using one emails the owner. | `auth/twofactor.go` |
+| Attempts are limited | Counted per account before the code is looked at, with pauses that double up to fifteen minutes. A browser the account has used before has its own count, so a stranger cannot lock the owner out. | `auth/twofactor.go` |
+| Nothing leaks before the password is right | Whether an account has two-step login cannot be seen until its password is correct. | `auth/twofactor.go` |
+| Changes end other sessions | Switching two-step login on or off ends the account's other sessions, writes a security event and emails the owner. | `auth/twofactor.go` |
+| The QR code | Drawn on the server as SVG, with no script and no inline style. | `auth/internal/qr`, `authweb` |
+
+## The admin panel
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Admins only | A visitor who is not logged in is sent to log in; a logged-in account that is not an admin gets the same answer as for a page that does not exist. | `admin/admin.go` (`guard`) |
+| Two-step login is required | The panel opens only for a session that passed two-step login. `admin.New` refuses to start without the key for it unless the site sets `PasswordOnly`, which the example does in development builds only. | `admin/admin.go`, `auth/middleware.go` (`RequireTwoFactor`) |
+| A short, fresh session | The session must have started within twelve hours and the password must have been confirmed within thirty minutes. | `auth/middleware.go` (`RequireFresh`) |
+| Everything is audited | Every request that changes something leaves a line in `keel.admin_audit`: who, what, on what, from where, and whether it worked. The panel writes it itself, also for a site's own sections, and for a handler that records nothing. | `admin/audit.go` |
+| Operator actions name their admin | Changing a role, suspending, deleting, sending a reset: each goes through `auth`, which refuses without an admin behind the request, writes a security event on the account naming the admin, and will not let an admin demote, suspend or delete themselves. | `auth/operator.go`, `admin/users.go` |
+| Using the site as an account | Needs a reason, lasts thirty minutes at most, is a separate marked session, shows a bar on every page, and is recorded on both accounts. While it lasts the admin cannot change the account's password, email or two-step login, delete it, make access tokens, or open the panel. It is never possible on another admin. | `auth/acting.go`, `admin/acting.go` |
+| Nothing from a request becomes SQL | A table's search text and filter values are parameters. A sort or filter key only chooses between expressions the site wrote; a value that is not one of a filter's options is ignored. | `admin/sql.go`, `admin/resource.go` (`query`) |
+| Exports cannot run in a spreadsheet | A CSV cell that starts with `=`, `+`, `-` or `@` gets a leading apostrophe. Every export is audited. | `admin/resource.go` (`csvSafe`) |
+| Private job details stay private | The payload of a job kind marked private (queued mail) is never shown. | `admin/standard.go` (`jobs`) |
+| Maintenance mode | Answers 503 to everyone but admins; logging in, the panel, health checks and payment webhooks stay up. A database hiccup never flips the switch: the last known value is kept. | `settings/settings.go` |
+
+## Access tokens and the JSON API
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Tokens are stored as hashes | `kpat_` and 32 random bytes; only the SHA-256 is stored. The token is shown once, in the answer to the request that made it, never in a cookie, an address or a log. | `api/tokens.go`, `apiweb/apiweb.go` |
+| One answer for every bad token | Missing, malformed, unknown, revoked, expired and suspended-account tokens get the same 401. A database failure is a 503, never a 401. | `api/middleware.go` |
+| Bearer only | A session cookie never opens a route behind the bearer check, so there is nothing for another site to forge. A token is read from the `Authorization` header only. | `api/middleware.go`, `auth/withuser.go` |
+| Scopes and limits | A token can only be given scopes the site offers. Requests are limited per token and, before a token is known, per address. | `api/middleware.go` |
+| Strict JSON | The content type is checked, the size is capped, and unknown fields, trailing data and wrong types are refused. Errors never repeat a value that was sent. | `api/json.go` |
+| Making a token | Needs a recent login. A token cannot make or list tokens, and neither can an admin using the site as the account. | `apiweb/apiweb.go` |
+
+## Languages and the cookie banner
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| A language redirect cannot leave the site | Only paths that start with exactly one slash are touched, and every redirect is written with one leading slash. Only listed languages are prefixes. | `i18n/localize.go` |
+| No redirect by browser language | A visitor is only ever redirected to a language they chose themselves. | `i18n/localize.go` |
+| Nothing optional loads before consent | `legal.Script` and `legal.When` render nothing until the category is allowed. The consent cookie's parser refuses malformed, oversized, old and future-dated values. Refusing is as easy as accepting. | `legal/legal.go`, `legal/banner.templ` |
+
+## Backups, alerts and metrics
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| The database password never reaches a command line | `pg_dump` and `pg_restore` get the connection through their environment. The password is scrubbed from errors, logs and the backup record. | `ops/pgtools.go` |
+| Backups go to the private bucket | Using the public bucket is refused at start-up. The dump file on disk is owner-only and removed afterwards. | `ops/backupconfig.go`, `ops/backup.go` |
+| A backup is proven, not assumed | The restore test checks the stored copy's size and SHA-256, restores it into a scratch database whose name can never be a real one, checks it and drops it. A missed backup raises an alert. | `ops/restore.go` |
+| Alerts hold nothing a visitor sent | A panic alert names the route's pattern, never the address, and carries no query string, header, cookie or body. The webhook is HTTPS only outside development and signed. | `ops/alert.go` |
+| Metrics are for the server itself | `/metrics` answers this machine only; anyone else needs `METRICS_TOKEN`, compared in constant time. A request that came through the proxy is never treated as local. Routes are named by their pattern, never by the address asked for. | `ops/metrics.go` |
+
+## Deployment
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Loopback only, however it is started | The server opens its port on 127.0.0.1, or takes a socket from systemd and refuses it unless it is a TCP socket on 127.0.0.1. | `web/server.go` |
+| The visitor's address cannot be forged | Nginx sets `X-Real-IP` on every request and takes the address from Cloudflare's header only for connections from Cloudflare's published ranges. The list is fetched by a command that refuses anything that is not a narrow address range. | `example/deploy/nginx/`, `devkit/cloudflare.go` |
+| Tokens stay out of the access log | The Nginx log format leaves out the query string, where emailed links carry their token. | `example/deploy/nginx/keel-http.conf` |
+| A backup before every migration | The deploy takes a database backup with the new binary before it migrates, and stops if the backup fails. Skipping it has to be asked for. | `devkit/deploy.go` |
+| The deploy login is narrow | It may run two things as root: the site's binary as the site's own user (to back up and migrate), and a restart of the site's service. Every value put into a command on the server is checked against a strict pattern first. | `example/deploy/sudoers`, `devkit/deploy.go` |
+| The service is boxed in | The systemd unit runs as its own user with no new privileges, a private `/tmp`, a read-only file system and no capabilities. | `example/deploy/systemd/site.service` |
+| A restart drops no request | systemd holds the listening socket; the server stops accepting, answers what it already accepted, and only then shuts down. | `web/server.go` (`serve`), `example/deploy/systemd/site.socket` |
 
 ## Google login
 
@@ -288,6 +373,72 @@ and `auth/sessions.go`.
 - A kind that accepts video accepts any file whose first bytes are a valid
   video header, whatever follows. It is stored and served as that video
   type, from the storage service's address.
+
+### Payments
+
+- The webhook endpoint has no rate limit; an unsigned request costs one HMAC.
+- A receipt is sent after the payment is committed, so a crash between the
+  two loses that receipt. A reminder that fails to send is not tried again.
+- A one-time payment that arrives for an account deleted meanwhile (from a
+  checkout left open) cannot be undone from here; it is logged for someone
+  to refund.
+- Refunding one of two stacked prepaid periods does not pull the later one's
+  end back. Only a full refund ends access.
+- Two subscriptions can result if a customer pays two checkouts opened at
+  the same moment. A chargeback that is later won does not restore access.
+- Account deletion calls Stripe inside the deletion: while Stripe cannot be
+  reached, an account with a Stripe customer cannot be deleted.
+
+### Two-step login and the admin panel
+
+- There is no way yet to change `AUTH_SECRET_KEY` without accounts setting
+  two-step login up again.
+- Someone who has an account's password can keep its second step locked for
+  browsers the account has never used.
+- Confirming identity (before a sensitive action, and in the admin panel
+  after thirty minutes) asks for the password only, not a code.
+- A development build of the example opens the admin panel on a password
+  alone.
+- The admin can open members' private uploads through the review queue.
+  Looking is not audited; approving and removing are.
+- Bulk actions ask one general question before running, and there is no
+  "select all".
+- The audit log has no retention yet; it grows.
+
+### API, languages, ops, deployment
+
+- Access tokens survive a password change; revoke them on the token page.
+  Creating or revoking a token writes no security event.
+- Pages that render differently by consent or language must not be kept by a
+  shared cache.
+- Backups are not encrypted by Keel before upload; they rely on the private
+  bucket and its key. The restore test needs a database role that may create
+  databases.
+- Another process on the same server can still connect to a site's port
+  directly. A Unix socket with file permissions would close that.
+- The deploy login can run any program it uploads as the site's user. That
+  is what deploying is; guard its key.
+
+## Not yet proven against the real thing
+
+Everything here is tested against a stand-in that checks what the real
+service checks, and not yet against the service itself:
+
+- **Cloudflare R2**: uploads, signed links and backups ran against Keel's
+  own S3 stand-in. Run the real-bucket test with the `KEEL_TEST_R2_*`
+  settings, and `go run ./cmd/dev check-storage`.
+- **Stripe**: checkout, the portal and webhooks ran against Keel's Stripe
+  stand-in. Run `TestAgainstStripeTestMode` with `KEEL_TEST_STRIPE_KEY`, and
+  the steps in `example/.env.example` with the Stripe CLI.
+- **A server**: the Nginx and systemd files have not been loaded by a real
+  Nginx or systemd, and the deploy has only run against a stand-in for SSH.
+  The restart without dropped requests is tested on Linux, in a container.
+- **Authenticator apps**: the QR code was decoded by a library (OpenCV), not
+  scanned with a phone.
+- **Browsers**: the browser tests ran in Chrome. Safari and Firefox were not
+  driven.
+- **Spanish**: the translations were not read by a native speaker.
+- **CI**: the workflows have never run on GitHub.
 
 ## Reporting a problem
 
