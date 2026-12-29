@@ -4,9 +4,104 @@ All notable changes to Keel are recorded here. Keel follows semantic
 versioning. Because many sites depend on it, breaking changes are listed under
 their own **Breaking** heading in the release that makes them.
 
-Until `v0.1.0` is tagged at the end of phase 10, anything may change.
+## v0.1.0 (2026-12-29)
 
-## Unreleased
+The first release: all ten phases. Sites should require this version, not a
+commit.
+
+### Breaking, for anything built on the phase 1 to 4 code
+
+- `auth.Notifier` has four more methods (`TwoFactorEnabled`,
+  `TwoFactorDisabled`, `RecoveryCodesRegenerated`, `RecoveryCodeUsed`). A
+  site with its own notifier must add them. `authweb.NewNotifier` has them.
+- `auth.Session.Pending` is gone: there is no session before the second
+  login step. `auth.LoginResult` has `PendingToken` for that step.
+- `web.Run` now stops in a different order (it stops accepting, answers what
+  it accepted, then shuts down) and uses a socket handed over by systemd
+  when there is one. No change is needed in a site.
+- The example site's `site.New` no longer starts background work; call
+  `App.Start`. `site.Build` returns an error as well. `App.Queue` is gone
+  (`App.Mail`, `App.Jobs`).
+
+### Added (phase 10: deployment and the starter)
+
+- `web.Run`: systemd socket activation (a TCP socket on 127.0.0.1 only), and
+  a stop that drops no request it accepted.
+- Dev runner: `deploy` (build, upload, back up, migrate, switch, restart,
+  check, roll back), `deploy-files`, `cloudflare-ips`, and, in Keel's own
+  repository, `starter`, which exports `example/` as the standalone
+  `keel-starter` site.
+- Example site: `deploy/` with the Nginx files, the systemd service and
+  socket units, the sudoers file and the server guide; a README for starting
+  a new site; a CI workflow for the starter.
+
+### Added (phase 9: ops, languages, legal, API)
+
+- `ops`: `Backups` (`Run`, `RestoreCheck`, `Latest`, `List`, `Age`),
+  `CheckBackupAge`, `Alerter`, `Metrics`, `PoolGauges`, `BackupGauges`.
+  Table `keel.backups` (migration source `keel/ops`). `web.RecoverWith`.
+- `i18n`: `Bundle` (`Localize`, `PathFor`, `Alternates`, `Page`, `Sitemap`,
+  `Suggest`), `Path`, `Switcher`, `Hint`, and formatting (`Date`, `Number`,
+  `Money`, `Duration`). `seo.Meta.Alternates`. Spanish catalogs for `ui`,
+  `authweb`, `storageweb`, `apiweb`, `paymentsweb` and `legal`.
+- `legal`: `Consents` (`Banner`, `Middleware`, `Handler`), `Allowed`,
+  `Script`, `When`, `SettingsLink`, `LastUpdated`, and the `<keel-consent>`
+  script.
+- `api`: `Service` (`Create`, `List`, `Revoke`, `RevokeAll`, `Cleanup`,
+  `Authenticate`, `Limit`), `RequireScope`, `TokenFrom`, the JSON helpers
+  and `ErrorPages`. Table `keel.api_tokens` (migration source `keel/api`).
+  `apiweb`: the token page. `auth.WithUser`.
+  `storageweb.Config.NoDisk`.
+- Settings: `BACKUP_R2_BUCKET` and the other `BACKUP_` settings,
+  `PG_DUMP_PATH`, `PG_RESTORE_PATH`, `ALERT_EMAIL`, `ALERT_WEBHOOK_URL`,
+  `ALERT_WEBHOOK_SECRET`, `METRICS_TOKEN`.
+
+### Added (phase 8: access for a fixed time)
+
+- `payments.Service.Reminders` and `paymentsweb.SendReminders`: reminder
+  emails a week before, a day before and after the end of access that was
+  bought for a fixed time. There is no second payment provider; the
+  `Provider` interface is where one would plug in.
+
+### Added (phase 7: two-step login and the admin panel)
+
+- `auth`: two-step login (`SetUpTwoFactor`, `ConfirmTwoFactor`,
+  `TurnOffTwoFactor`, `NewRecoveryCodes`, `CompleteLogin`), the operator
+  functions (`UserByID`, `SetRole`, `Suspend`, `Unsuspend`, `DeleteUser`,
+  `SendPasswordReset`, `SessionsOf`, `EndSessionsOf`, `DisableTwoFactor`,
+  `GrantAdmin`, `AsOperator`), acting as an account (`StartActing`,
+  `StopActing`, `IsActing`, `RefuseActing`), and the middleware
+  `RequireTwoFactor` and `RequireFresh`. Tables `keel.two_factor` and
+  `keel.recovery_codes`. Setting `AUTH_SECRET_KEY`.
+- `authweb`: the second login step and the two-step section of the account
+  page.
+- `settings`: `Store` and `Maintenance`. Table `keel.settings`.
+- `admin`: `Admin` (`Add`, `AddPage`, `AddStandard`, `Mount`, `Record`,
+  `Acting`), `Resource`, `Table`, `SQL`, `SQLRecord`, `Chart`, `Stats`,
+  `ActingBar`. Tables `keel.admin_audit` and `keel.upload_reviews`
+  (migration source `keel/admin`).
+
+### Added (phase 6: payments)
+
+- `payments`: `Plan`, `Price`, `Provider`, the neutral events, and `Service`
+  (`Entitled`, `Entitlements`, `Subscription`, `Payments`, `Standings`,
+  `Checkout`, `Portal`, `HandleWebhook`, `Apply`, `Grant`, `Revoke`,
+  `DeleteOwner`, `PruneEvents`). Migration source `keel/payments`.
+- `payments/stripe`: the Stripe provider, and `stripefake`, a stand-in for
+  Stripe's API for tests. New dependency: `github.com/stripe/stripe-go/v87`.
+- `paymentsweb`: `Mount`, `Pricing`, `PricingFor`, and receipts.
+- Settings: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
+
+### Changed (after the review of phase 5)
+
+- `jobs`: an attempt's result names its attempt, an attempt never outlives
+  the time limit stored with its job, failure text is always storable,
+  `Drain` claims one job at a time, `Retry` returns `ErrKeyTaken` when the
+  job's key is in use, and `Wake` exists for jobs written in a transaction.
+- `mail/outbox`: the log knows its job and corrects itself when a job ends
+  without delivering (a second migration adds `keel.mail_log.job_id`).
+- `media`: `Find` reports an ffmpeg build without the needed encoders; only
+  the input's fault is `ErrUnreadable`; ffmpeg gets a minimal environment.
 
 ### Added (phase 5: background jobs, queued mail and video)
 
