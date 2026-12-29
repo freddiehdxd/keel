@@ -18,13 +18,10 @@ import (
 	"testing/fstest"
 
 	"github.com/freddiehdxd/keel/auth"
-	"github.com/freddiehdxd/keel/authweb"
 	"github.com/freddiehdxd/keel/cloudflare"
 	"github.com/freddiehdxd/keel/config"
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/mail"
-	"github.com/freddiehdxd/keel/ratelimit"
-	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
@@ -35,6 +32,12 @@ import (
 
 func newApp(t *testing.T) (*site.App, http.Handler) {
 	t.Helper()
+	return newAppWith(t, nil)
+}
+
+// newAppWith is newApp with a chance to change the parts first.
+func newAppWith(t *testing.T, change func(*site.Parts)) (*site.App, http.Handler) {
+	t.Helper()
 	pool := keeltest.NewDB(t, site.Migrations()...)
 	assets, err := web.NewAssets(ui.Assets, storageweb.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
 	if err != nil {
@@ -44,33 +47,29 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	redis := keeltest.NewRedis(t)
-	limiter := ratelimit.New(redis)
-	siteCfg := web.SiteConfig{URL: siteURL}
 	// Files are kept in a folder that goes away with the test.
 	disk, err := storage.NewDisk(t.TempDir(), storage.DiskPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := site.NewFiles(pool, disk, log)
-	t.Cleanup(files.Wait)
-	app := &site.App{
-		Files:     files,
+	parts := site.Parts{
 		Pool:      pool,
-		Redis:     redis,
+		Redis:     keeltest.NewRedis(t),
 		Assets:    assets,
-		Site:      siteCfg,
-		SEO:       seo.Site{Name: site.Name, URL: siteURL, Locale: "en_GB"},
+		Site:      web.SiteConfig{URL: siteURL},
 		Env:       config.Test,
-		Log:       log,
-		Limiter:   limiter,
-		Turnstile: cloudflare.NewTurnstile(cloudflare.TurnstileConfig{Disabled: true}, "127.0.0.1", nil),
-		Auth: auth.New(pool, redis, limiter, authweb.NewNotifier(discardMail{}, siteCfg, site.Name, log), log, auth.Options{
-			Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
-		}),
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Sender:    discardMail{},
+		Driver:    disk,
+		Turnstile: cloudflare.TurnstileConfig{Disabled: true},
+		Auth:      auth.Options{Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2}},
 	}
-	app.Auth.OnDelete(files.DeleteOwner)
+	if change != nil {
+		change(&parts)
+	}
+	// Background jobs are not started: a test runs them with app.Jobs.Drain.
+	app := site.Build(parts)
+	t.Cleanup(app.Files.Wait)
 	return app, app.Routes()
 }
 
@@ -666,4 +665,12 @@ func TestProfilePictureIsResizedAndReplaced(t *testing.T) {
 	if rec := do(h, "GET", "/files/"+second+"/download", map[string]string{"Cookie": cookie}); rec.Code != http.StatusNotFound {
 		t.Errorf("downloading an avatar through the files route: %d", rec.Code)
 	}
+}
+
+// recordMail is a mail sender that notes who each message was for.
+type recordMail struct{ to *[]string }
+
+func (r recordMail) Send(_ context.Context, m mail.Message) error {
+	*r.to = append(*r.to, m.To)
+	return nil
 }

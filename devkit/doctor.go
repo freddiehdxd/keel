@@ -108,6 +108,19 @@ func (r *runner) cmdDoctor(ctx context.Context) error {
 		ok("generated templ code matches the templ version in go.mod")
 	}
 
+	// Optional tools. Missing ones are noted, not counted as problems: a
+	// site that has no use for them runs without them.
+	note := func(format string, args ...any) { fmt.Fprintf(r.stdout, "  note  "+format+"\n", args...) }
+	ffmpegPath := firstSet(os.Getenv("FFMPEG_PATH"), dotenv["FFMPEG_PATH"], "ffmpeg")
+	ffprobePath := firstSet(os.Getenv("FFPROBE_PATH"), dotenv["FFPROBE_PATH"], "ffprobe")
+	_, ffmpegErr := exec.LookPath(ffmpegPath)
+	_, ffprobeErr := exec.LookPath(ffprobePath)
+	if ffmpegErr != nil || ffprobeErr != nil {
+		note("ffmpeg and ffprobe were not found; only video processing needs them\n        Windows: winget install Gyan.FFmpeg   Debian or Ubuntu: sudo apt install ffmpeg")
+	} else {
+		ok("ffmpeg and ffprobe are installed (used for video processing)")
+	}
+
 	if problems > 0 {
 		return fmt.Errorf("%d problem(s) found", problems)
 	}
@@ -129,4 +142,14 @@ func postgresAddr(raw string) (hostPort string, err error) {
 		port = "5432"
 	}
 	return net.JoinHostPort(u.Hostname(), port), nil
+}
+
+// firstSet returns the first value that is not empty.
+func firstSet(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

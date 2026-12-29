@@ -147,8 +147,9 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		// After the server stops accepting requests, send any queued mail.
+		// After the server stops accepting requests, let running jobs finish.
 		defer app.Close()
+		app.Start()
 		if err := web.Run(ctx, cfg.Web, app.Routes(), log); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

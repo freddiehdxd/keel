@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -23,8 +24,11 @@ import (
 	"github.com/freddiehdxd/keel/config"
 	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/devmode"
+	"github.com/freddiehdxd/keel/jobs"
 	"github.com/freddiehdxd/keel/kredis"
 	"github.com/freddiehdxd/keel/mail"
+	"github.com/freddiehdxd/keel/mail/outbox"
+	"github.com/freddiehdxd/keel/media"
 	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/storage"
@@ -52,6 +56,8 @@ func Migrations() []db.Source {
 	return []db.Source{
 		auth.Migrations,
 		storage.Migrations,
+		jobs.Migrations,
+		outbox.Migrations,
 		{Name: "site", FS: migrations.FS},
 	}
 }
@@ -70,6 +76,7 @@ type Config struct {
 	Google     *auth.GoogleConfig
 	SEO        seo.Config
 	Storage    storage.Config
+	Media      media.Options
 	ReloadFile string
 }
 
@@ -88,6 +95,7 @@ func LoadConfig(l *config.Loader) Config {
 	// The disk driver is for a developer's machine: a production build
 	// reports STORAGE_DRIVER=disk as a problem instead of starting with it.
 	cfg.Storage = storage.LoadConfig(l, devmode.Enabled(cfg.Env))
+	cfg.Media = media.LoadOptions(l)
 	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
 	cfg.Google = auth.LoadGoogleConfig(l)
 	if devmode.Enabled(cfg.Env) {
@@ -138,86 +146,196 @@ type App struct {
 	// Capture holds the mail a development build would have sent. Nil
 	// outside development.
 	Capture *mail.Capture
-	// Queue sends mail in the background.
-	Queue *mail.Queue
+	// Jobs is the background job queue.
+	Jobs *jobs.Queue
+	// Mail sends email through the job queue and keeps the mail log.
+	Mail *outbox.Outbox
 	// Files takes uploads and keeps the record of stored files.
 	Files *storage.Service
-	// stopFiles ends the storage cleanup pass.
-	stopFiles context.CancelFunc
+	// Media says where ffmpeg is, for the video job.
+	Media media.Options
 	// ReloadFile is the file the dev runner touches to reload browsers. It is
 	// only used in development.
 	ReloadFile string
+
+	// stop ends the background workers; stopped is closed when they have
+	// finished.
+	stop    context.CancelFunc
+	stopped chan struct{}
+	once    sync.Once
 }
 
 // mailDir is where captured mail is kept in development, relative to the
 // site's folder.
 var mailDir = filepath.Join(".keel", "mail")
 
-// New connects everything the site needs and returns the App. Call Close
-// when the server has stopped.
-func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) (*App, error) {
-	a := &App{Pool: pool, Site: cfg.Site, Env: cfg.Env, Log: log, ReloadFile: cfg.ReloadFile}
-	a.SEO = seo.Site{Name: Name, URL: cfg.Site.URL, Locale: Locale, NoIndex: cfg.SEO.NoIndex}
+// Parts is what Build puts a site together from: the connections and
+// outside services, already opened. New fills it in from the settings; a
+// test fills it in with stand-ins.
+type Parts struct {
+	// Pool is the database, with Migrations applied.
+	Pool *pgxpool.Pool
+	// Redis holds sessions and rate limits.
+	Redis *kredis.Client
+	// Assets are the site's static files.
+	Assets *web.Assets
+	// Site is the site's public address.
+	Site web.SiteConfig
+	// Env is the mode the site runs in.
+	Env config.Env
+	// Log is the site's logger.
+	Log *slog.Logger
+	// Sender delivers email: SMTP, the development capture, or a stand-in.
+	Sender mail.Sender
+	// Driver is where uploaded files are kept.
+	Driver storage.Driver
+	// Turnstile is the bot check's settings.
+	Turnstile cloudflare.TurnstileConfig
+	// Google is the Google login's settings, or nil.
+	Google *auth.GoogleConfig
+	// Auth are the account settings.
+	Auth auth.Options
+	// Media says where ffmpeg is.
+	Media media.Options
+	// NoIndex keeps the site out of search engines.
+	NoIndex bool
+}
 
+// New opens everything the settings name and returns the App. Call Start to
+// begin background work, and Close when the server has stopped.
+func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) (*App, error) {
+	p := Parts{
+		Pool: pool, Site: cfg.Site, Env: cfg.Env, Log: log,
+		Turnstile: cfg.Turnstile, Google: cfg.Google, Media: cfg.Media, NoIndex: cfg.SEO.NoIndex,
+		// Plain-HTTP cookies exist only in a development build on loopback.
+		Auth: auth.Options{Insecure: devmode.Enabled(cfg.Env)},
+	}
 	var err error
-	if a.Redis, err = kredis.Open(ctx, cfg.Redis); err != nil {
+	if p.Redis, err = kredis.Open(ctx, cfg.Redis); err != nil {
 		return nil, err
 	}
-	a.Limiter = ratelimit.New(a.Redis)
-	a.Turnstile = cloudflare.NewTurnstile(cfg.Turnstile, cfg.Site.URL.Hostname(), nil)
 
 	// Mail: captured to disk in development, sent by SMTP everywhere else.
-	// Either way it goes through a queue, so a request never waits for it.
-	var sender mail.Sender
+	var capture *mail.Capture
 	if devmode.Enabled(cfg.Env) {
-		if a.Capture, err = mail.NewCapture(mailDir, cfg.MailFrom); err != nil {
+		if capture, err = mail.NewCapture(mailDir, cfg.MailFrom); err != nil {
 			return nil, err
 		}
-		sender = a.Capture
-	} else if sender, err = mail.NewSMTP(*cfg.SMTP); err != nil {
+		p.Sender = capture
+	} else if p.Sender, err = mail.NewSMTP(*cfg.SMTP); err != nil {
 		return nil, err
 	}
-	a.Queue = mail.NewQueue(sender, log)
 
-	a.Auth = auth.New(pool, a.Redis, a.Limiter, authweb.NewNotifier(a.Queue, cfg.Site, Name, log), log, auth.Options{
-		// Plain-HTTP cookies exist only in a development build on loopback.
-		Insecure: devmode.Enabled(cfg.Env),
-	})
-	a.Auth.EnableGoogle(cfg.Google, cfg.Site.Abs(authweb.GoogleCallbackPath))
-
-	// Files: Cloudflare R2, or a folder in development. The cleanup pass
-	// runs in the background until Close.
-	driver, err := storage.Open(cfg.Storage)
-	if err != nil {
+	// Files: Cloudflare R2, or a folder in development.
+	if p.Driver, err = storage.Open(cfg.Storage); err != nil {
 		return nil, err
 	}
-	a.Files = NewFiles(pool, driver, log)
-	// Deleting an account marks its files for deletion in the same
-	// transaction.
-	a.Auth.OnDelete(a.Files.DeleteOwner)
-	var filesCtx context.Context
-	filesCtx, a.stopFiles = context.WithCancel(context.Background())
-	go a.Files.Run(filesCtx)
 
 	// In development the site's files are read from disk on every request,
 	// so a rebuilt stylesheet shows without recompiling; otherwise they come
 	// from the binary.
 	if devmode.Enabled(cfg.Env) {
-		a.Assets, err = web.NewLiveAssets(ui.Assets, storageweb.Assets, fs.FS(os.DirFS("assets/static")))
+		p.Assets, err = web.NewLiveAssets(ui.Assets, storageweb.Assets, fs.FS(os.DirFS("assets/static")))
 	} else {
-		a.Assets, err = web.NewAssets(ui.Assets, storageweb.Assets, assets.Static)
+		p.Assets, err = web.NewAssets(ui.Assets, storageweb.Assets, assets.Static)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return a, CheckAssets(a.Assets)
+	if err := CheckAssets(p.Assets); err != nil {
+		return nil, err
+	}
+
+	a := Build(p)
+	a.Capture = capture
+	a.ReloadFile = cfg.ReloadFile
+	return a, nil
 }
 
-// NewFiles returns the storage service with the kinds of upload this site
+// The queues background jobs run on, and how many of each run at once.
+// Mail and media have workers of their own so that a long video cannot hold
+// up a password reset email.
+var pools = jobs.Pools{jobs.DefaultQueue: 2, outbox.JobQueue: 2, queueMedia: 1}
+
+// queueMedia is the queue video processing runs on.
+const queueMedia = "media"
+
+// Build puts the site together from its parts. Nothing runs in the
+// background until Start.
+func Build(p Parts) *App {
+	a := &App{
+		Pool: p.Pool, Redis: p.Redis, Assets: p.Assets, Site: p.Site, Env: p.Env, Log: p.Log, Media: p.Media,
+		SEO: seo.Site{Name: Name, URL: p.Site.URL, Locale: Locale, NoIndex: p.NoIndex},
+	}
+	a.Limiter = ratelimit.New(a.Redis)
+	a.Turnstile = cloudflare.NewTurnstile(p.Turnstile, p.Site.URL.Hostname(), nil)
+
+	// Background jobs. A job that is given up is logged by the queue; the
+	// video job also tells the member on their page.
+	a.Jobs = jobs.New(a.Pool, a.Log, jobs.Options{OnGiveUp: a.jobGivenUp})
+
+	// Mail goes through the job queue, so a request never waits for it and
+	// waiting mail survives a restart.
+	a.Mail = outbox.New(a.Pool, a.Jobs, p.Sender, a.Log, outbox.Options{})
+
+	a.Auth = auth.New(a.Pool, a.Redis, a.Limiter, authweb.NewNotifier(a.Mail, p.Site, Name, a.Log), a.Log, p.Auth)
+	a.Auth.EnableGoogle(p.Google, p.Site.Abs(authweb.GoogleCallbackPath))
+
+	a.Files = a.newFiles(p.Driver)
+	// Deleting an account marks its files for deletion and removes its
+	// videos in the same transaction.
+	a.Auth.OnDelete(a.Files.DeleteOwner)
+	a.Auth.OnDelete(deleteVideosOf)
+
+	a.registerJobs()
+	return a
+}
+
+// registerJobs names the site's background work and when the repeating
+// parts of it run.
+func (a *App) registerJobs() {
+	q := a.Jobs
+	// Remove abandoned uploads and finish deletions storage could not take.
+	q.Register("storage.sweep", func(ctx context.Context, _ *jobs.Job) error {
+		return a.Files.Sweep(ctx)
+	}, jobs.Kind{Timeout: 10 * time.Minute, MaxAttempts: 1})
+	q.Schedule("storage-cleanup", jobs.Every(10*time.Minute), "storage.sweep", nil)
+
+	// Remove used links, forgotten browsers and old security events.
+	q.Register("auth.cleanup", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Auth.Cleanup(ctx, 0)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("account-cleanup", jobs.Daily(3, 15), "auth.cleanup", nil)
+
+	// Remove old rows of the mail log.
+	q.Register("mail.cleanup", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Mail.Clean(ctx)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("mail-log-cleanup", jobs.Daily(3, 30), "mail.cleanup", nil)
+
+	// Make a poster and a web-ready copy of an uploaded video.
+	q.Register(jobVideo, a.processVideo, jobs.Kind{Queue: queueMedia, Timeout: 30 * time.Minute, MaxAttempts: 3})
+}
+
+// Start begins the background work: the job workers. Call it once, when
+// the site starts serving.
+func (a *App) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stop, a.stopped = cancel, make(chan struct{})
+	go func() {
+		defer close(a.stopped)
+		a.Jobs.Run(ctx, pools)
+	}()
+}
+
+// newFiles returns the storage service with the kinds of upload this site
 // accepts. Everything about a kind is decided here; the browser only names
 // it.
-func NewFiles(pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger) *storage.Service {
-	files := storage.New(pool, driver, log, storage.Options{})
+func (a *App) newFiles(driver storage.Driver) *storage.Service {
+	log := a.Log
+	files := storage.New(a.Pool, driver, log, storage.Options{})
 	// A profile picture: only two small re-encoded copies are kept, so
 	// nothing of the original photo's metadata (such as where it was taken)
 	// is stored. A new one replaces the old.
@@ -257,6 +375,14 @@ func NewFiles(pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger) *stor
 		Types:    append(append(append([]string{}, storage.Images...), storage.Video...), storage.PDF...),
 		Variants: []storage.Variant{{Name: "thumb", Width: 160, Height: 160, Fit: storage.Cover}},
 	})
+	// A video for the videos page. When the upload has passed its checks,
+	// the video is recorded and a job is written to process it.
+	files.Register(storage.Kind{
+		Name:       KindVideo,
+		MaxSize:    2 << 30,
+		Types:      storage.Video,
+		OnComplete: a.videoUploaded,
+	})
 	return files
 }
 
@@ -266,41 +392,40 @@ const (
 	KindAvatar = "avatar"
 	// KindFile is a file in a member's own list.
 	KindFile = "file"
+	// KindVideo is a video on a member's videos page.
+	KindVideo = "video"
 )
 
-// Close stops the storage cleanup pass, lets running file checks finish
-// for up to ten seconds, sends any mail still queued for up to ten more, and
-// closes Redis. Call it after the HTTP server has stopped.
+// Close stops the job workers, giving running jobs their time to finish,
+// lets running file checks finish for up to ten seconds, and closes Redis.
+// Call it after the HTTP server has stopped. Mail that has not gone out yet
+// stays in the database and is sent after the next start.
 func (a *App) Close() {
-	if a.stopFiles != nil {
-		a.stopFiles()
-	}
-	if a.Files != nil {
-		// Give file checks that are running ten seconds to finish, then
-		// end them. One that is cut short decides nothing: its upload can
-		// be completed again after the restart.
-		checks := make(chan struct{})
-		go func() {
-			a.Files.Wait()
-			close(checks)
-		}()
-		select {
-		case <-checks:
-		case <-time.After(10 * time.Second):
-			a.Files.Stop()
-			<-checks
+	a.once.Do(func() {
+		if a.stop != nil {
+			a.stop()
+			<-a.stopped
 		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if a.Queue != nil {
-		if err := a.Queue.Close(ctx); err != nil {
-			a.Log.Error("mail queue did not drain", "error", err.Error())
+		if a.Files != nil {
+			// Give file checks that are running ten seconds to finish, then
+			// end them. One that is cut short decides nothing: its upload can
+			// be completed again after the restart.
+			checks := make(chan struct{})
+			go func() {
+				a.Files.Wait()
+				close(checks)
+			}()
+			select {
+			case <-checks:
+			case <-time.After(10 * time.Second):
+				a.Files.Stop()
+				<-checks
+			}
 		}
-	}
-	if a.Redis != nil {
-		_ = a.Redis.Close()
-	}
+		if a.Redis != nil {
+			_ = a.Redis.Close()
+		}
+	})
 }
 
 // Routes returns the site's HTTP handler.
@@ -380,6 +505,8 @@ func (a *App) Routes() http.Handler {
 			r.Get("/files", a.files)
 			r.Get("/files/{id}/download", a.downloadFile)
 			r.Post("/files/{id}/delete", a.deleteFile)
+			r.Get("/videos", a.videos)
+			r.Post("/videos/{id}/delete", a.deleteVideo)
 		})
 
 		// Development only. In a production build these calls do nothing:
@@ -420,6 +547,7 @@ func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.C
 		{Label: "About", Href: "/about"},
 		{Label: "Members", Href: "/members"},
 		{Label: "Files", Href: "/files"},
+		{Label: "Videos", Href: "/videos"},
 	}
 	for i := range links {
 		links[i].Current = links[i].Href == r.URL.Path

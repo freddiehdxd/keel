@@ -1,0 +1,94 @@
+package site
+
+import (
+	"github.com/freddiehdxd/keel/storageweb"
+	"github.com/freddiehdxd/keel/ui"
+)
+
+// videosPage is the member's videos: a dropzone and a list. The list
+// reloads itself when an upload finishes and, while a video is being
+// processed, every few seconds; the dropzone is left alone, so uploads in
+// progress carry on.
+templ videosPage(a *App, d videosData) {
+	<div class="mx-auto flex max-w-3xl flex-col gap-8">
+		@ui.PageHeader("Your videos", "A video goes straight from your browser to storage. A background job then makes a poster and a copy every browser can play.")
+		@ui.Card() {
+			@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindVideo, Assets: a.Assets, Multiple: true, Label: "Choose videos"})
+		}
+		<div
+			id="video-list"
+			hx-get="/videos"
+			if d.Processing {
+				hx-trigger="keel:uploaded from:body, every 3s"
+			} else {
+				hx-trigger="keel:uploaded from:body"
+			}
+			hx-select="#video-list"
+			hx-target="this"
+			hx-swap="outerHTML"
+		>
+			if len(d.Rows) == 0 {
+				@ui.EmptyState(ui.EmptyProps{Title: "No videos yet", Body: "Add an MP4, MOV or WebM file above. It will show here while it is processed and play when it is ready."})
+			} else {
+				<ul class="flex flex-col gap-6">
+					for _, v := range d.Rows {
+						<li>
+							@ui.Card() {
+								<div class="flex flex-col gap-4">
+									if v.Status == "ready" && v.Play != "" {
+										<video
+											controls
+											preload="none"
+											playsinline
+											poster={ v.Poster }
+											class="aspect-video w-full rounded-control bg-black"
+										>
+											<source src={ v.Play } type="video/mp4"/>
+											Your browser cannot play this video.
+										</video>
+									}
+									<div class="flex items-start gap-3">
+										<div class="min-w-0 flex-1">
+											<p class="truncate font-medium text-ink">{ v.Title }</p>
+											<p class="text-sm text-ink-muted">
+												if v.Length != "" {
+													{ v.Length } ·
+												}
+												added { v.Added.Format("2 January 2006") }
+											</p>
+										</div>
+										switch v.Status {
+											case "processing":
+												<span class="flex items-center gap-2 text-sm text-ink-muted" role="status">
+													@ui.Spinner()
+													Processing
+												</span>
+											case "failed":
+												@ui.Badge(ui.BadgeDanger) {
+													Failed
+												}
+											default:
+												@ui.Badge(ui.BadgeSuccess) {
+													Ready
+												}
+										}
+										<form method="post" action={ templ.URL("/videos/" + v.FileID + "/delete") } { ui.Confirm("Delete " + v.Title + "? This cannot be undone.")... }>
+											@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
+												Delete
+											}
+										</form>
+									</div>
+									if v.Status == "failed" {
+										@ui.Alert(ui.AlertError) {
+											{ v.Error }
+										}
+									}
+								</div>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	</div>
+}
