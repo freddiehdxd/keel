@@ -19,6 +19,11 @@
 
   var THEME_KEY = 'keel-theme';
   var LEAVE_MS = 220;
+  // For this long after a dialog opens, pointer clicks on its backdrop and
+  // on the confirm dialog's buttons are ignored. The second click of a
+  // double-click lands a few milliseconds after the first; without this it
+  // would close a modal that just opened, or answer a question unread.
+  var GUARD_MS = 400;
   var TOAST_MS = 6000;
   var MAX_TOASTS = 5;
 
@@ -45,17 +50,32 @@
 
   var openers = new WeakMap();
 
+  var openedAt = new WeakMap();
+
   function openDialog(dialog, opener) {
     if (dialog instanceof HTMLDialogElement && !dialog.open) {
       if (opener) {
         openers.set(dialog, opener);
       }
+      openedAt.set(dialog, performance.now());
       dialog.showModal();
+      settleToasts();
     }
+  }
+
+  // justOpened reports whether a pointer click arrived so soon after the
+  // dialog opened that it must be the tail of the click that opened it.
+  // Keyboard activation (event.detail is 0) is never ignored.
+  function justOpened(dialog, event) {
+    return event.detail > 0 && performance.now() - (openedAt.get(dialog) || 0) < GUARD_MS;
   }
 
   // "close" does not bubble, so it is caught on the way down.
   document.addEventListener('close', function (event) {
+    if (!(event.target instanceof HTMLDialogElement)) {
+      return;
+    }
+    settleToasts();
     var opener = openers.get(event.target);
     if (opener) {
       openers.delete(event.target);
@@ -90,7 +110,7 @@
       var box = dialog.getBoundingClientRect();
       var inside = event.clientX >= box.left && event.clientX <= box.right &&
         event.clientY >= box.top && event.clientY <= box.bottom;
-      if (!inside) {
+      if (!inside && !justOpened(dialog, event)) {
         dialog.close();
       }
     }
@@ -143,6 +163,9 @@
       this.confirmed = new WeakSet();
 
       this.dialog.addEventListener('click', function (event) {
+        if (justOpened(self.dialog, event)) {
+          return;
+        }
         if (closest(event.target, '[data-keel-accept]')) {
           self.finish(true);
         } else if (closest(event.target, '[data-keel-cancel]')) {
@@ -150,8 +173,14 @@
         }
       });
       // Escape and the backdrop close the dialog without a button: that is
-      // a "no".
+      // a "no". A close this element caused itself has been answered
+      // already; its event arrives a moment later and must not cancel a
+      // question asked in between.
       this.dialog.addEventListener('close', function () {
+        if (self.closedHere) {
+          self.closedHere = false;
+          return;
+        }
         self.finish(false);
       });
 
@@ -175,15 +204,25 @@
           return;
         }
         if (self.confirmed.has(form)) {
-          self.confirmed.delete(form);
           return;
         }
+        // Nothing else may see this submit: htmx would send the form now,
+        // before the question is answered.
         event.preventDefault();
+        event.stopPropagation();
         var submitter = event.submitter;
         self.ask(form.getAttribute('data-keel-confirm'), function (yes) {
-          if (yes) {
-            self.confirmed.add(form);
-            form.requestSubmit(submitter || undefined);
+          if (!yes || !form.isConnected) {
+            return;
+          }
+          // The answer covers exactly one submit. The button that was
+          // pressed is passed on if it is still part of the form.
+          var button = submitter && submitter.isConnected && submitter.form === form ? submitter : undefined;
+          self.confirmed.add(form);
+          try {
+            form.requestSubmit(button);
+          } finally {
+            self.confirmed.delete(form);
           }
         });
       };
@@ -208,6 +247,7 @@
       var done = this.pending;
       this.pending = null;
       if (this.dialog.open) {
+        this.closedHere = true;
         this.dialog.close();
       }
       if (done) {
@@ -469,28 +509,31 @@
   // through the "keel:toast" event, which htmx raises from an HX-Trigger
   // response header: {"keel:toast": {"messages": [{"k": "success", "t": "Saved."}]}}.
   // A toast leaves by itself after a few seconds unless it is an error, or
-  // the pointer or the keyboard focus is on it.
+  // the pointer or the keyboard focus is on it. While a modal is open, toasts
+  // are shown inside it (see toastHome).
 
   class KeelToast extends HTMLElement {
     connectedCallback() {
       var self = this;
-      if (this.keelReady) {
-        return;
-      }
-      this.keelReady = true;
-      this.addEventListener('click', function (event) {
-        if (closest(event.target, '[data-keel-dismiss]')) {
-          self.dismiss();
+      if (!this.keelReady) {
+        this.keelReady = true;
+        this.addEventListener('click', function (event) {
+          if (closest(event.target, '[data-keel-dismiss]')) {
+            self.dismiss();
+          }
+        });
+        if (this.getAttribute('data-kind') !== 'error') {
+          this.addEventListener('mouseenter', function () { self.hold(); });
+          this.addEventListener('focusin', function () { self.hold(); });
+          this.addEventListener('mouseleave', function () { self.wait(); });
+          this.addEventListener('focusout', function () { self.wait(); });
         }
-      });
-      if (this.getAttribute('data-kind') === 'error') {
-        return;
       }
-      this.addEventListener('mouseenter', function () { self.hold(); });
-      this.addEventListener('focusin', function () { self.hold(); });
-      this.addEventListener('mouseleave', function () { self.wait(); });
-      this.addEventListener('focusout', function () { self.wait(); });
-      this.wait();
+      // A toast that is moved (into an open modal, or back) starts its
+      // wait again.
+      if (this.getAttribute('data-kind') !== 'error' && !this.leaving) {
+        this.wait();
+      }
     }
 
     disconnectedCallback() {
@@ -519,6 +562,57 @@
     }
   }
 
+  // toastHome returns where toasts belong right now: the toast region, or,
+  // while a modal is open, a copy of the region inside the topmost modal.
+  // Everything outside an open modal is inert: a toast left in the page
+  // could be seen but not clicked, focused or read out.
+  function toastHome(toaster) {
+    var modals = list(document.querySelectorAll('dialog[open]')).filter(function (dialog) {
+      return dialog.matches(':modal');
+    });
+    if (!modals.length) {
+      return toaster;
+    }
+    var dialog = modals[modals.length - 1];
+    var home = list(dialog.children).filter(function (child) {
+      return child.hasAttribute('data-keel-toasts');
+    })[0];
+    if (!home) {
+      home = document.createElement('div');
+      home.setAttribute('data-keel-toasts', '');
+      home.setAttribute('role', 'region');
+      home.setAttribute('aria-live', 'polite');
+      home.setAttribute('aria-label', toaster.getAttribute('aria-label') || '');
+      home.className = toaster.className;
+      dialog.appendChild(home);
+    }
+    return home;
+  }
+
+  // settleToasts moves the toasts on show to where they belong now. It runs
+  // whenever a modal opens or closes.
+  function settleToasts() {
+    var toaster = document.querySelector('keel-toaster');
+    if (!toaster) {
+      return;
+    }
+    var home = toastHome(toaster);
+    var copies = list(document.querySelectorAll('[data-keel-toasts]'));
+    [toaster].concat(copies).forEach(function (region) {
+      if (region === home) {
+        return;
+      }
+      list(region.children).forEach(function (child) {
+        if (child.localName === 'keel-toast') {
+          home.appendChild(child);
+        }
+      });
+      if (region !== toaster) {
+        region.remove();
+      }
+    });
+  }
+
   class KeelToaster extends HTMLElement {
     connectedCallback() {
       var self = this;
@@ -529,6 +623,27 @@
         }
       };
       document.addEventListener('keel:toast', this.onToast);
+
+      // Messages that were in the page when it loaded are put into the
+      // region again once the page has loaded. A screen reader announces
+      // what is added to a live region, not what was already in it.
+      if (!this.keelAnnounced) {
+        this.keelAnnounced = true;
+        var again = function () {
+          window.setTimeout(function () {
+            list(self.children).forEach(function (child) {
+              if (child.localName === 'keel-toast') {
+                toastHome(self).appendChild(child);
+              }
+            });
+          }, 250);
+        };
+        if (document.readyState === 'complete') {
+          again();
+        } else {
+          window.addEventListener('load', again, { once: true });
+        }
+      }
     }
 
     disconnectedCallback() {
@@ -552,8 +667,9 @@
         // Text, never markup: a message cannot inject HTML.
         text.textContent = message.t;
       }
-      this.appendChild(toast);
-      var shown = list(this.children).filter(function (child) {
+      var home = toastHome(this);
+      home.appendChild(toast);
+      var shown = list(home.children).filter(function (child) {
         return child.localName === 'keel-toast';
       });
       while (shown.length > MAX_TOASTS) {

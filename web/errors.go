@@ -25,8 +25,15 @@ type ErrorPages struct {
 type errorPagesKey struct{}
 
 // Errors makes p the way Error answers for every request that passes through
-// it. Mount it outermost, before Recover, so that a panic anywhere below is
-// answered with the site's page.
+// it. Mount it outermost, so that every refusal below is answered with the
+// site's page.
+//
+// The order of the rest matters for the page a panic produces: SecureHeaders
+// must come before Recover. Recover answers with the request it was given;
+// if SecureHeaders ran after it, the error page would be rendered without
+// the nonce that the policy on the same response demands, and its scripts
+// would be blocked. The order a site should use is Errors, RequestID,
+// ClientIP, LogRequests, SecureHeaders, Recover, CSRF, RequireHost, Flash.
 func Errors(p ErrorPages) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

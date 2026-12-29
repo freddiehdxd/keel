@@ -326,6 +326,13 @@ templ overlays() {
 				}
 			</div>
 		}
+		@example("Confirm on a plain form", "A form without htmx asks through the same dialog. Without scripts it is sent without asking, so anything that must not happen by one click needs a server-side step too.") {
+			<form id="sink-plain-form" method="post" action={ templ.URL(Path + "/toast?kind=notice") } { ui.Confirm("Archive this project?")... }>
+				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary, Name: "action", Value: "archive", Attrs: templ.Attributes{"id": "st-plain-submit"}}) {
+					Archive project
+				}
+			</form>
+		}
 		@example("Confirm before a destructive action", "Remove asks first. Cancel keeps the row; Continue sends the request and the row fades out.") {
 			<ul id="sink-people" class="flex max-w-md flex-col divide-y divide-line rounded-card border border-line bg-surface-raised">
 				for _, m := range members[:3] {

@@ -7,8 +7,30 @@
 (function () {
   'use strict';
 
+  // The test runs in two page loads. The second one only checks that the
+  // theme chosen in the first survived the reload.
+  var STAGE = /[?&]stage=2\b/.test(window.location.search) ? 2 : 1;
+  var KEEP = 'keel-selftest';
+
   var results = [];
   var violations = [];
+  var announced = [];
+
+  // A message that is in the page when it loads must be put into the toast
+  // region again after load, or a screen reader never announces it. Watch
+  // for that from the start.
+  var region = document.querySelector('keel-toaster');
+  if (region && window.MutationObserver) {
+    new MutationObserver(function (records) {
+      records.forEach(function (record) {
+        Array.prototype.forEach.call(record.addedNodes, function (node) {
+          if (node.localName === 'keel-toast') {
+            announced.push(node.textContent.trim());
+          }
+        });
+      });
+    }).observe(region, { childList: true });
+  }
 
   document.addEventListener('securitypolicyviolation', function (event) {
     violations.push(event.violatedDirective + ' blocked ' + (event.blockedURI || 'inline'));
@@ -60,12 +82,60 @@
 
   function one(selector) { return document.querySelector(selector); }
   function all(selector) { return Array.prototype.slice.call(document.querySelectorAll(selector)); }
-  function toasts() { return all('keel-toaster > keel-toast'); }
+  function toasts() { return all('keel-toaster > keel-toast, [data-keel-toasts] > keel-toast'); }
+  // clearToasts removes every toast on show, so that a step which counts
+  // new ones is not thrown off by the limit on how many show at once.
+  function clearToasts() {
+    toasts().forEach(function (toast) { toast.remove(); });
+  }
   function key(target, name) {
     target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   }
 
+  // click sends a click as a pointer would: event.detail is 1, where a
+  // keyboard activation and element.click() give 0.
+  function pointerClick(target, x, y) {
+    target.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, cancelable: true, detail: 1, clientX: x || 0, clientY: y || 0
+    }));
+  }
+
+  // stageTwo runs after the reload: the theme chosen before it must already
+  // be on <html>, put there by theme.js before the page was painted.
+  async function stageTwo() {
+    try {
+      results = JSON.parse(window.sessionStorage.getItem(KEEP) || '[]');
+    } catch (e) {
+      results = [];
+    }
+    window.sessionStorage.removeItem(KEEP);
+    check('the first page load handed its results over', results.length > 40, results.length);
+    check('the chosen theme survives a reload', document.documentElement.getAttribute('data-theme') === 'dark',
+      document.documentElement.getAttribute('data-theme'));
+    check('the switch shows the stored choice after a reload',
+      one('keel-theme [data-keel-theme-value="dark"]').getAttribute('aria-pressed') === 'true');
+    one('keel-theme [data-keel-theme-value="system"]').click();
+    check('choosing system forgets the stored theme', window.localStorage.getItem('keel-theme') === null &&
+      !document.documentElement.hasAttribute('data-theme'));
+  }
+
   async function run() {
+    if (STAGE === 2) {
+      return stageTwo();
+    }
+
+    // --- a message that was in the page when it loaded ---
+    var early = await until(function () {
+      return announced.filter(function (t) { return t.indexOf('in the page when it loaded') >= 0; }).length;
+    }, 2500);
+    check('a message already in the page is put into the live region again after load', early > 0, announced.join(' | '));
+    var fromPage = toasts().filter(function (t) { return t.textContent.indexOf('in the page when it loaded') >= 0; });
+    check('that message is shown once', fromPage.length === 1, fromPage.length);
+    if (fromPage[0]) {
+      fromPage[0].querySelector('[data-keel-dismiss]').click();
+      await until(function () { return !fromPage[0].isConnected; }, 1000);
+    }
+
     // --- the page itself ---
     check('htmx loaded', typeof window.htmx === 'object' || typeof window.htmx === 'function');
     ['keel-modal', 'keel-confirm', 'keel-menu', 'keel-tabs', 'keel-toast', 'keel-toaster', 'keel-theme'].forEach(function (name) {
@@ -99,8 +169,47 @@
     one('#st-modal-open').click();
     check('the opener opens the modal', modal.open);
     check('focus moved into the modal', modal.contains(document.activeElement));
+    // A toast raised while a modal is open must be usable: everything
+    // outside an open modal is inert, so the region moves into it.
+    var toaster = one('keel-toaster');
+    await wait(300);
+    document.body.dispatchEvent(new CustomEvent('keel:toast', {
+      bubbles: true, detail: { messages: [{ k: 'error', t: 'Raised inside a modal' }] }
+    }));
+    var inModal = toasts().filter(function (t) { return t.textContent.indexOf('Raised inside a modal') >= 0; })[0];
+    check('a toast raised while a modal is open lands inside the modal', !!inModal && modal.contains(inModal));
+    if (inModal) {
+      var dismiss = inModal.querySelector('[data-keel-dismiss]');
+      var at = dismiss.getBoundingClientRect();
+      var hit = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+      check('that toast can be reached with the pointer', !!hit && inModal.contains(hit), hit && hit.localName);
+      pointerClick(dismiss, at.left + 2, at.top + 2);
+      await until(function () { return !inModal.isConnected; }, 1000);
+      check('dismissing it removes the toast and leaves the modal open', !inModal.isConnected && modal.open);
+    }
+    // A toast still showing when the modal closes goes back to the page.
+    document.body.dispatchEvent(new CustomEvent('keel:toast', {
+      bubbles: true, detail: { messages: [{ k: 'error', t: 'Still showing at close' }] }
+    }));
     modal.querySelector('[data-keel-close]').click();
     check('the close button closes the modal', !modal.open);
+    var stay = await until(function () {
+      return all('keel-toaster > keel-toast').filter(function (t) { return t.textContent.indexOf('Still showing at close') >= 0; })[0];
+    }, 1000);
+    check('a toast still showing returns to the page when the modal closes', !!stay && !one('[data-keel-toasts]'));
+    if (stay) {
+      stay.querySelector('[data-keel-dismiss]').click();
+      await until(function () { return !stay.isConnected; }, 1000);
+    }
+
+    // A click on the backdrop closes a modal, but not in the instant it
+    // opens: the second click of a double-click lands there.
+    one('#st-modal-open').click();
+    pointerClick(modal, 3, 3);
+    check('a click on the backdrop right after opening is ignored', modal.open);
+    await wait(500);
+    pointerClick(modal, 3, 3);
+    check('a later click on the backdrop closes the modal', !modal.open);
     await until(function () { return document.activeElement === one('#st-modal-open'); }, 1000);
     check('focus returned to the opener', document.activeElement === one('#st-modal-open'),
       document.activeElement && document.activeElement.id);
@@ -188,6 +297,13 @@
     check('hx-confirm opens the confirm dialog', confirm.open);
     check('the dialog asks the question', one('[data-keel-confirm-text]').textContent.indexOf('Remove') === 0,
       one('[data-keel-confirm-text]').textContent);
+    // The second click of a double-click arrives a few milliseconds after
+    // the dialog opens. It must not answer the question.
+    pointerClick(one('keel-confirm [data-keel-accept]'));
+    check('a click on Continue in the instant the dialog opens is ignored', confirm.open && rows[0].isConnected);
+    pointerClick(confirm, 2, 2);
+    check('a click on the backdrop in that instant is ignored too', confirm.open);
+    await wait(500);
     one('keel-confirm [data-keel-cancel]').click();
     await frame();
     await wait(300);
@@ -198,6 +314,84 @@
     one('keel-confirm [data-keel-accept]').click();
     await until(function () { return !rows[1].isConnected; }, 3000);
     check('Continue sends the request and the row goes', !rows[1].isConnected && rows[0].isConnected && rows[2].isConnected);
+
+    // Closing the dialog without a button (Escape) is a "no".
+    rows[2].querySelector('[data-st-delete]').click();
+    await until(function () { return confirm.open; }, 1000);
+    if (confirm.requestClose) {
+      confirm.requestClose();
+    } else {
+      confirm.close();
+    }
+    await until(function () { return !confirm.open; }, 1000);
+    await frame();
+    await wait(300);
+    check('closing the dialog without a button sends nothing', !confirm.open && rows[2].isConnected);
+
+    // --- confirm on a plain form ---
+    var plain = document.getElementById('sink-plain-form');
+    var plainButton = document.getElementById('st-plain-submit');
+    var sent = [];
+    plain.addEventListener('submit', function (event) {
+      // Reached only by a submit the confirm let through. Record it, then
+      // stop the browser from really leaving the page.
+      sent.push(event.submitter);
+      event.preventDefault();
+    });
+    plainButton.click();
+    await until(function () { return confirm.open; }, 1000);
+    check('a plain form marked with Confirm asks first', confirm.open && sent.length === 0 &&
+      one('[data-keel-confirm-text]').textContent === 'Archive this project?', sent.length);
+    await wait(500);
+    one('keel-confirm [data-keel-cancel]').click();
+    await frame();
+    await wait(100);
+    check('Cancel does not send the plain form', sent.length === 0);
+    plainButton.click();
+    await until(function () { return confirm.open; }, 1000);
+    await wait(500);
+    one('keel-confirm [data-keel-accept]').click();
+    await until(function () { return sent.length > 0; }, 1000);
+    check('Continue sends the plain form with the button that was pressed', sent.length === 1 && sent[0] === plainButton,
+      sent.length);
+    // The answer covers one submit only: the next one asks again.
+    plainButton.click();
+    await until(function () { return confirm.open; }, 1000);
+    check('the next submit asks again', confirm.open && sent.length === 1, sent.length);
+    // If the button disappears while the dialog is open, the form is still
+    // sent, and the submit after that still asks.
+    plainButton.remove();
+    await wait(500);
+    one('keel-confirm [data-keel-accept]').click();
+    await until(function () { return sent.length > 1; }, 1000);
+    check('a form whose button went away is still sent', sent.length === 2, sent.length);
+    plain.requestSubmit();
+    await until(function () { return confirm.open; }, 1000);
+    check('and the submit after that asks again', confirm.open && sent.length === 2, sent.length);
+    await wait(500);
+    one('keel-confirm [data-keel-cancel]').click();
+    await frame();
+    await wait(100);
+
+    // An htmx form marked with Confirm (the wrong attribute for htmx, but
+    // an easy mistake) must not be sent before the question is answered.
+    var mixed = document.createElement('form');
+    mixed.setAttribute('hx-post', '/kitchen-sink/toast?kind=warning');
+    mixed.setAttribute('hx-swap', 'none');
+    mixed.setAttribute('data-keel-confirm', 'Send the mixed form?');
+    document.body.appendChild(mixed);
+    window.htmx.process(mixed);
+    clearToasts();
+    before = toasts().length;
+    mixed.requestSubmit();
+    await until(function () { return confirm.open; }, 1000);
+    await wait(600);
+    check('an htmx form marked with Confirm is not sent before the answer', confirm.open && toasts().length === before,
+      toasts().length - before);
+    one('keel-confirm [data-keel-accept]').click();
+    await until(function () { return toasts().length > before; }, 3000);
+    check('and is sent once after Continue', toasts().length === before + 1, toasts().length - before);
+    mixed.remove();
 
     // --- htmx: a form answered with 422 shows its errors in place ---
     var form = document.getElementById('sink-form');
@@ -226,6 +420,25 @@
     check('a page link replaces the table through htmx', document.getElementById('sink-table') !== sortedTable &&
       one('#sink-table [aria-current="page"]').textContent.trim() === '2');
 
+    // --- htmx: an error on a link that replaces part of the page ---
+    // The table's links are boosted and select the table from the answer.
+    // An error page has no table in it; the table must not vanish.
+    var tableNow = document.getElementById('sink-table');
+    var titleNow = document.title;
+    var addressNow = window.location.href;
+    clearToasts();
+    before = toasts().length;
+    var broken = one('#sink-table thead a');
+    broken.setAttribute('href', '/kitchen-sink/error?status=500');
+    broken.click();
+    await until(function () { return toasts().length > before; }, 3000);
+    await wait(200);
+    check('an error on a boosted table link shows a toast', toasts().length === before + 1 &&
+      toasts()[0].getAttribute('data-kind') === 'error', toasts().length - before);
+    check('and leaves the table, the title and the address alone',
+      document.getElementById('sink-table') === tableNow && document.title === titleNow && window.location.href === addressNow,
+      document.title + ' ' + window.location.href);
+
     // --- htmx: a modal loaded from the server opens when it arrives ---
     one('#st-modal-load').click();
     var loaded = await until(function () { return document.getElementById('sink-modal-loaded'); }, 3000);
@@ -235,6 +448,12 @@
       await until(function () { return !document.getElementById('sink-modal-loaded'); }, 1500);
       check('closing a loaded modal removes it', !document.getElementById('sink-modal-loaded'));
     }
+
+    // --- the theme survives a reload ---
+    one('keel-theme [data-keel-theme-value="dark"]').click();
+    window.sessionStorage.setItem(KEEP, JSON.stringify(results));
+    window.location.replace(window.location.pathname + '?stage=2');
+    return 'reloading';
   }
 
   // finish shows the results on the page, for a person running the
@@ -260,7 +479,12 @@
     }).catch(function () {});
   }
 
-  run().catch(function (error) {
+  run().then(function (state) {
+    if (state !== 'reloading') {
+      finish();
+    }
+  }, function (error) {
     check('the self-test ran to the end', false, error && error.stack ? error.stack : error);
-  }).then(finish);
+    finish();
+  });
 })();

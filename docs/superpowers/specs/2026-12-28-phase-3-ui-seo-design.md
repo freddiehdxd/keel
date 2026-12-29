@@ -409,8 +409,8 @@ through `ui.T`. Existing components keep their names and props.
 - The middleware's response wrapper has `Unwrap`, so flushing (server-sent
   events) keeps working through it.
 - The flash cookie is `HttpOnly`, `SameSite=Lax`, five minutes, at most four
-  messages and one kilobyte, named with the `__Host-` prefix when the site is
-  HTTPS. It is not signed: the text is always escaped when shown, only the
+  messages of 200 characters and 3,800 bytes, named with the `__Host-` prefix
+  when the site is HTTPS. It is not signed: the text is always escaped when shown, only the
   visitor's own browser can set it, and `__Host-` stops another subdomain from
   planting one.
 
@@ -563,6 +563,39 @@ setting).
 - **The sortable table example keeps ordinary links** and uses htmx 4's
   inherited attributes to replace only the table; without scripts it reloads
   the page.
+
+## Changes after the independent review
+
+A fresh reviewer found no critical defect and seven important ones, each
+confirmed by running code. All seven were fixed, each with a test that failed
+first, along with two holes in the confirm dialog graded minor by the
+reviewer.
+
+- **Every failed htmx request gets a toast, boosted ones too.** htmx marks a
+  boosted link that replaces one part of the page (`hx-select`) exactly like
+  a boosted page load. The full error page sent to it was searched for that
+  part, and the part vanished. Only a restore from history gets a page now.
+  The same rule decides how a one-time message travels.
+- **Toasts are shown inside an open modal.** Left in the page they were
+  inert: visible but impossible to click, and a click on one closed the
+  modal.
+- **A dialog ignores pointer clicks for 0.4 seconds after it opens.** The
+  second click of a double-click used to close a modal that had just opened,
+  or answer the confirm dialog unread.
+- **A form marked to ask is held back from htmx until the answer**, an
+  answer covers exactly one submit, and a submit button that has gone away
+  no longer lets the next submit through unasked.
+- **Table links are built from the encoded path** and never start with two
+  slashes, which a browser reads as another site.
+- **A response with a one-time message is forced to `no-store`** when it
+  starts, so `cloudflare.CachePublic` on the same page cannot cache one
+  visitor's message for everyone.
+- **Messages in the page at load are put into the live region again after
+  load**, so a screen reader announces them. This was not tested with a
+  screen reader.
+- **The browser test grew from 52 to 77 checks**: the plain-form confirm the
+  account screens use, the theme surviving a reload, a click on the
+  backdrop, and each case above.
 
 ## The brief's list, for the builder
 

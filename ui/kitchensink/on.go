@@ -84,6 +84,11 @@ func (h *handler) document(w http.ResponseWriter, r *http.Request, selfTest bool
 	p := h.page(r, "Kitchen sink")
 	p.NoIndex = true
 	p.Messages = web.TakeFlash(w, r)
+	if selfTest && r.URL.Query().Get("stage") == "" {
+		// One message that is already in the page when it loads, as after
+		// a plain form and a redirect.
+		p.Messages = append(p.Messages, web.Message{Kind: web.KindSuccess, Text: "A message that was in the page when it loaded."})
+	}
 	render(w, r, http.StatusOK, document(p, v))
 }
 
@@ -125,6 +130,11 @@ func (h *handler) toast(w http.ResponseWriter, r *http.Request) {
 		kind, text = web.KindNotice, texts[web.KindNotice]
 	}
 	web.Notify(w, r, kind, text)
+	if !web.IsHTMX(r) {
+		// A plain form: go back to the page, where the message shows.
+		http.Redirect(w, r, Path+"#overlays", http.StatusSeeOther)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

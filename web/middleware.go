@@ -115,7 +115,8 @@ func LogRequests(log *slog.Logger) func(http.Handler) http.Handler {
 
 // Recover turns a panic in a handler into a logged error and a 500 response,
 // written through Error, so the visitor sees the site's error page when
-// Errors is mounted above this middleware. The log line carries the stack and
+// Errors is mounted above this middleware. Mount it after SecureHeaders, so
+// that page carries the nonce its scripts need (see Errors). The log line carries the stack and
 // the request ID. If the response had already started, nothing more is
 // written. http.ErrAbortHandler is passed through, as net/http expects.
 func Recover(log *slog.Logger) func(http.Handler) http.Handler {

@@ -94,7 +94,7 @@ func TestPageRendersEveryPartWithoutInlineCode(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<keel-modal>", "<keel-menu", "<keel-tabs", "<keel-theme", "<keel-toaster", "<keel-confirm>",
-		`id="sink-form"`, `id="sink-table"`, `hx-confirm="Remove Ana Okafor from the team?"`,
+		`id="sink-form"`, `id="sink-table"`, `id="sink-plain-form"`, `data-keel-confirm="Archive this project?"`, `hx-confirm="Remove Ana Okafor from the team?"`,
 		`hx-post="/kitchen-sink/delete?name=Ana+Okafor"`, `hx-boost:inherited="true"`,
 		`<meta name="robots" content="noindex">`,
 	} {
@@ -185,6 +185,10 @@ func TestExampleRoutes(t *testing.T) {
 	h := site(t, config.Development)
 	if rec := get(t, h, "POST", Path+"/toast?kind=error", nil, true); rec.Code != 204 || !strings.Contains(rec.Header().Get("HX-Trigger"), `"k":"error"`) {
 		t.Errorf("toast: %d %q", rec.Code, rec.Header().Get("HX-Trigger"))
+	}
+	// A plain form goes back to the page, and the message travels with it.
+	if rec := get(t, h, "POST", Path+"/toast?kind=notice", nil, false); rec.Code != 303 || rec.Header().Get("Location") != Path+"#overlays" || !strings.Contains(rec.Header().Get("Set-Cookie"), "keel_flash=") {
+		t.Errorf("plain toast: %d -> %q, cookie %q", rec.Code, rec.Header().Get("Location"), rec.Header().Get("Set-Cookie"))
 	}
 	if rec := get(t, h, "POST", Path+"/delete?name=Ana", nil, true); rec.Code != 200 || rec.Body.Len() != 0 || !strings.Contains(rec.Header().Get("HX-Trigger"), "Ana was removed.") {
 		t.Errorf("delete: %d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("HX-Trigger"))
@@ -336,7 +340,7 @@ func TestComponentsInARealBrowser(t *testing.T) {
 	if err := json.Unmarshal(body, &results); err != nil {
 		t.Fatalf("unreadable self-test report: %v\n%.1000s", err, body)
 	}
-	if len(results) < 45 {
+	if len(results) < 75 {
 		t.Errorf("only %d checks ran; the self-test stopped early", len(results))
 	}
 	for _, r := range results {

@@ -44,12 +44,22 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
   cookie; the `?notice=` parameter is gone. `authweb.Mount` wraps its routes
   in `web.Flash`; a site mounts `web.Flash` itself to show messages on its
   own pages.
-- **Breaking:** `/dev/looks` and `authweb.MountLooks` are removed; use
-  `kitchensink.Mount`.
+- **Breaking:** `/dev/looks`, `authweb.MountLooks` and `authweb.LooksPath`
+  are removed; use `kitchensink.Mount` and `kitchensink.Path`.
+- **Breaking:** the middleware order changed. Mount `web.Errors` first and
+  `web.SecureHeaders` before `web.Recover`: Errors, RequestID, ClientIP,
+  LogRequests, SecureHeaders, Recover, CSRF, RequireHost, Flash. With Recover
+  outside SecureHeaders the page a panic produces has no nonce and its
+  scripts are blocked.
 - **Breaking for themes:** tokens are `light-dark(light, dark)` values, so a
   theme overrides a colour once instead of in two blocks. Inputs and
   secondary buttons use the new `control-line` token (3:1 against the page).
   The light value of `ink-faint` is darker.
+- Every htmx request that fails gets a toast and no swap, boosted requests
+  included; `web.Notify` on any htmx request that stays on the page is a
+  toast. Only a restore from history gets a page.
+- A response that carries a one-time message is forced to `no-store`, even if
+  the handler called `cloudflare.CachePublic`.
 - Refusals from the cross-origin check, the host check, the rate limiter, the
   role check and panic recovery now share one sentence per status; with
   `web.Errors` mounted they are pages in the site's look.

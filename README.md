@@ -171,7 +171,7 @@ Tests use a real Postgres and a real Redis, never mocks.
 - Email: tests send through a small mail server they start themselves.
 - Browser: Keel's component script is tested in a real browser. One test
   starts an installed Chrome or Edge without a window, loads the kitchen
-  sink behind the real security headers, and runs about fifty checks. It
+  sink behind the real security headers, and runs 77 checks. It
   uses no library and downloads nothing. It is skipped when neither browser
   is found; set `KEEL_TEST_BROWSER` to a browser's path to point it at one.
 
