@@ -3,6 +3,7 @@ package authweb
 import (
 	"context"
 	"encoding/json"
+	"github.com/a-h/templ"
 	"io"
 	"log/slog"
 	"net/http"
@@ -99,6 +100,8 @@ type site struct {
 }
 
 type siteOptions struct {
+	// layout is the site frame for the account screen; nil uses the plain one.
+	layout    func(r *http.Request, p ui.Page, content templ.Component) templ.Component
 	turnstile *cloudflare.Turnstile
 	secure    bool
 }
@@ -131,7 +134,8 @@ func newSite(t *testing.T, o siteOptions) *site {
 		Page: func(r *http.Request, title string) ui.Page {
 			return ui.Page{Meta: seo.Meta{Title: title}, Assets: assets}
 		},
-		Log: log,
+		Log:    log,
+		Layout: o.layout,
 	})
 	m.Handle("GET /members", s.auth.RequireLogin(LoginPath)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "members area for "+auth.CurrentUser(r.Context()).Email)
@@ -260,7 +264,7 @@ func TestTheWholeJourney(t *testing.T) {
 		t.Fatalf("weak password on the verify page: %d\n%s", r.status, r.body)
 	}
 	r = s.post(pathVerify, url.Values{"token": {token}, "password": {password}})
-	if r.status != 303 || r.location != "/login?notice=verified" {
+	if r.status != 303 || r.location != "/login" {
 		t.Fatalf("verify: %d -> %q", r.status, r.location)
 	}
 	if r := s.post(pathVerify, url.Values{"token": {token}, "password": {password}}); r.status != http.StatusGone || !strings.Contains(r.body, "does not work any more") {
@@ -299,7 +303,7 @@ func TestTheWholeJourney(t *testing.T) {
 		t.Fatalf("weak password: %d", r.status)
 	}
 	r = s.post(pathAccountPassword, url.Values{"password": {"a brand new password"}})
-	if r.status != 303 || r.location != "/account?notice=password-changed" {
+	if r.status != 303 || r.location != "/account" {
 		t.Fatalf("change password: %d -> %q\n%s", r.status, r.location, r.body)
 	}
 	if got := s.mail.last(t, "Ana@Example.com"); !strings.Contains(got.Subject, "password was changed") {
@@ -314,7 +318,7 @@ func TestTheWholeJourney(t *testing.T) {
 		t.Fatalf("GET /logout: %d; logging out must need a POST", r.status)
 	}
 	r = s.post(pathLogout, url.Values{})
-	if r.status != 303 || r.location != "/login?notice=logged-out" {
+	if r.status != 303 || r.location != "/login" {
 		t.Fatalf("logout: %d -> %q", r.status, r.location)
 	}
 	if r := s.get(pathAccount); r.status != 303 || r.location != "/login?next=%2Faccount" {
@@ -335,7 +339,7 @@ func TestTheWholeJourney(t *testing.T) {
 		t.Fatalf("weak password on reset: %d\n%s", r.status, r.body)
 	}
 	r = s.post(pathReset, url.Values{"token": {resetToken}, "password": {"the third password"}})
-	if r.status != 303 || r.location != "/login?notice=reset" {
+	if r.status != 303 || r.location != "/login" {
 		t.Fatalf("reset: %d -> %q", r.status, r.location)
 	}
 	if r := s.logIn(s.client, "ana@example.com", "the third password"); r.status != 303 {
@@ -348,7 +352,7 @@ func TestTheWholeJourney(t *testing.T) {
 		t.Fatalf("delete without the exact word: %d", r.status)
 	}
 	r = s.post(pathAccountDelete, url.Values{"confirm": {"DELETE"}})
-	if r.status != 303 || r.location != "/login?notice=deleted" {
+	if r.status != 303 || r.location != "/login" {
 		t.Fatalf("delete: %d -> %q\n%s", r.status, r.location, r.body)
 	}
 	if r := s.logIn(s.newClient(), "ana@example.com", "the third password"); r.status != 401 {
@@ -619,11 +623,11 @@ func TestSensitiveActionsAskToConfirmAfterTenMinutes(t *testing.T) {
 		t.Fatalf("wrong password on confirm: %d", r.status)
 	}
 	r := s.post(pathConfirm, url.Values{"password": {password}, "next": {"https://evil.example/"}})
-	if r.status != 303 || r.location != "/account?notice=confirmed" {
+	if r.status != 303 || r.location != "/account" {
 		t.Fatalf("confirm: %d -> %q", r.status, r.location)
 	}
 	// Now the change goes through, and the email flow completes.
-	if r := s.post(pathAccountEmail, url.Values{"email": {"new@example.com"}}); r.status != 303 || r.location != "/account?notice=email-sent" {
+	if r := s.post(pathAccountEmail, url.Values{"email": {"new@example.com"}}); r.status != 303 || r.location != "/account" {
 		t.Fatalf("email change after confirming: %d -> %q", r.status, r.location)
 	}
 	confirm := link(t, s.mail.last(t, "new@example.com"), pathEmailConfirm)
@@ -640,7 +644,7 @@ func TestSensitiveActionsAskToConfirmAfterTenMinutes(t *testing.T) {
 	if p := s.get(confirmPath); p.status != 200 || p.header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("email confirm page: %d", p.status)
 	}
-	if r := s.post(pathEmailConfirm, url.Values{"token": {confirm.Query().Get("token")}}); r.status != 303 || r.location != "/account?notice=email-changed" {
+	if r := s.post(pathEmailConfirm, url.Values{"token": {confirm.Query().Get("token")}}); r.status != 303 || r.location != "/account" {
 		t.Fatalf("email confirm: %d -> %q", r.status, r.location)
 	}
 	if !strings.Contains(s.get(pathAccount).body, "You log in as new@example.com.") {
@@ -670,7 +674,7 @@ func TestSessionsCanBeEnded(t *testing.T) {
 		t.Fatalf("the ended session still works: %d", r.status)
 	}
 	s.logIn(other, "p@example.com", password)
-	if r := s.post(pathSessionEndOthers, url.Values{}); r.status != 303 || r.location != "/account?notice=others-ended" {
+	if r := s.post(pathSessionEndOthers, url.Values{}); r.status != 303 || r.location != "/account" {
 		t.Fatalf("end others: %d -> %q", r.status, r.location)
 	}
 	if r := s.do(other, "GET", pathAccount, nil); r.status != 303 {
@@ -796,5 +800,90 @@ func TestEveryMessageExistsAndIsUsed(t *testing.T) {
 		if strings.HasPrefix(key, "auth.") && !used[key] {
 			t.Errorf("message %q is in the catalog but nothing uses it", key)
 		}
+	}
+}
+
+// What happened after an action is told through the flash cookie: it shows on
+// the next page once, the address stays clean, and a link cannot make the
+// site say it.
+func TestNoticesShowOnceAndCannotBeForged(t *testing.T) {
+	s := newSite(t, siteOptions{})
+	s.register("ana@example.com")
+	const loggedOut = "You are logged out"
+
+	if r := s.get(pathLogin + "?notice=logged-out"); r.status != 200 || strings.Contains(r.body, loggedOut) {
+		t.Fatalf("a notice named in the address was shown: %d", r.status)
+	}
+	if r := s.logIn(s.client, "ana@example.com", password); r.status != 303 {
+		t.Fatalf("login: %d", r.status)
+	}
+	r := s.post(pathLogout, url.Values{})
+	if r.status != 303 || r.location != pathLogin {
+		t.Fatalf("logout: %d -> %q", r.status, r.location)
+	}
+	if c := r.header.Get("Set-Cookie"); !strings.Contains(strings.Join(r.header.Values("Set-Cookie"), ";"), "keel_flash=") {
+		t.Fatalf("logout set no flash cookie: %q", c)
+	}
+	first := s.get(pathLogin)
+	if !strings.Contains(first.body, loggedOut) {
+		t.Fatalf("the next page does not say what happened:\n%s", first.body)
+	}
+	if first.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("a page with a one-time message may be stored: %q", first.header.Get("Cache-Control"))
+	}
+	if second := s.get(pathLogin); strings.Contains(second.body, loggedOut) {
+		t.Error("the message showed a second time")
+	}
+}
+
+// A site can put the account screen inside its own frame. The centred
+// screens keep theirs.
+func TestAccountScreenUsesTheSiteLayout(t *testing.T) {
+	s := newSite(t, siteOptions{layout: func(_ *http.Request, p ui.Page, content templ.Component) templ.Component {
+		return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+			if _, err := io.WriteString(w, "<site-frame data-title=\""+p.Title+"\">"); err != nil {
+				return err
+			}
+			if err := content.Render(ctx, w); err != nil {
+				return err
+			}
+			_, err := io.WriteString(w, "</site-frame>")
+			return err
+		})
+	}})
+	s.register("ana@example.com")
+	if r := s.get(pathLogin); strings.Contains(r.body, "<site-frame") {
+		t.Error("the log-in screen was put in the site frame")
+	}
+	s.logIn(s.client, "ana@example.com", password)
+	r := s.get(pathAccount)
+	if r.status != 200 || !strings.Contains(r.body, `<site-frame data-title="Your account · Test Site">`) || !strings.Contains(r.body, "ana@example.com") {
+		t.Fatalf("account page: %d\n%.600s", r.status, r.body)
+	}
+	if strings.Count(r.body, "<site-frame") != 1 || !strings.HasSuffix(strings.TrimSpace(r.body), "</site-frame>") {
+		t.Errorf("the frame does not wrap the page exactly once")
+	}
+}
+
+// Ending a session asks first, through the shared confirm dialog. Deleting
+// the account keeps its typed word instead, which also works without
+// scripts.
+func TestSessionFormsAskFirst(t *testing.T) {
+	s := newSite(t, siteOptions{})
+	s.register("ana@example.com")
+	s.logIn(s.client, "ana@example.com", password)
+	s.logIn(s.newClient(), "ana@example.com", password)
+	body := s.get(pathAccount).body
+	if got := strings.Count(body, "data-keel-confirm="); got != 2 {
+		t.Fatalf("%d forms ask first, want the other session and \"everywhere else\":\n%s", got, body)
+	}
+	i := strings.Index(body, `action="`+pathAccountDelete+`"`)
+	if i < 0 {
+		t.Fatal("no delete form")
+	}
+	tag := body[strings.LastIndex(body[:i], "<form"):]
+	tag = tag[:strings.Index(tag, ">")]
+	if strings.Contains(tag, "data-keel-confirm") || !strings.Contains(body, `name="confirm"`) {
+		t.Errorf("the delete form should ask for its typed word, not a dialog: %s", tag)
 	}
 }

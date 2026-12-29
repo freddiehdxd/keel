@@ -520,7 +520,7 @@ func TestAccountJourneyOnTheProductionBinary(t *testing.T) {
 	if status, _, body, _ := b.do("GET", "/verify?token="+url.QueryEscape(token), nil); status != 200 || !strings.Contains(body, "Choose a password") || !strings.Contains(body, email) {
 		t.Fatalf("verify page: %d", status)
 	}
-	if status, loc, _, _ := b.do("POST", "/verify", url.Values{"token": {token}, "password": {password}}); status != 303 || loc != "/login?notice=verified" {
+	if status, loc, _, _ := b.do("POST", "/verify", url.Values{"token": {token}, "password": {password}}); status != 303 || loc != "/login" {
 		t.Fatalf("verify: %d -> %q", status, loc)
 	}
 
@@ -545,7 +545,7 @@ func TestAccountJourneyOnTheProductionBinary(t *testing.T) {
 		t.Fatalf("account page: %d, Cache-Control %q", status, header.Get("Cache-Control"))
 	}
 
-	if status, loc, _, _ := b.do("POST", "/logout", url.Values{}); status != 303 || loc != "/login?notice=logged-out" {
+	if status, loc, _, _ := b.do("POST", "/logout", url.Values{}); status != 303 || loc != "/login" {
 		t.Fatalf("logout: %d -> %q", status, loc)
 	}
 	if status, loc, _, _ := b.do("GET", "/members", nil); status != 303 || loc != "/login?next=%2Fmembers" {

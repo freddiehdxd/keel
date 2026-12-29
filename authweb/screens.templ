@@ -1,6 +1,9 @@
 package authweb
 
-import "github.com/freddiehdxd/keel/ui"
+import (
+	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/web"
+)
 
 // shell is the frame of the logged-out screens: the site's name above one
 // centred column.
@@ -25,12 +28,8 @@ templ wideShell(p ui.Page, siteName, home string) {
 }
 
 // flash shows a notice or a form-level error, if there is one.
-templ flash(n *notice, formError string) {
-	if n != nil {
-		@ui.Alert(n.Kind) {
-			{ n.Text }
-		}
-	}
+templ flash(messages []web.Message, formError string) {
+	@ui.Flashes(messages)
 	if formError != "" {
 		@ui.Alert(ui.AlertError) {
 			{ formError }
@@ -56,7 +55,7 @@ templ signupScreen(v formView) {
 	@ui.Card() {
 		<div class="flex flex-col gap-6">
 			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.signup.title") }</h1>
-			@flash(v.Notice, v.Error)
+			@flash(v.Messages, v.Error)
 			@googleChoice(v.Google)
 			<form method="post" action={ templ.URL(pathSignup) } class="flex flex-col gap-5">
 				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: v.Autofocus})
@@ -123,7 +122,7 @@ templ setPasswordScreen(v formView) {
 				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.verify.title") }</h1>
 				<p class="text-ink-muted">{ ui.T(ctx, "auth.verify.body", v.Email) }</p>
 			</div>
-			@flash(v.Notice, v.Error)
+			@flash(v.Messages, v.Error)
 			<form method="post" action={ templ.URL(pathVerify) } class="flex flex-col gap-5">
 				<input type="hidden" name="token" value={ v.Token }/>
 				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true, Autofocus: v.Autofocus})
@@ -139,7 +138,7 @@ templ loginScreen(v formView) {
 	@ui.Card() {
 		<div class="flex flex-col gap-6">
 			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.login.title") }</h1>
-			@flash(v.Notice, v.Error)
+			@flash(v.Messages, v.Error)
 			@googleChoice(v.Google)
 			<form method="post" action={ templ.URL(pathLogin) } class="flex flex-col gap-5">
 				if v.Next != "" {
@@ -178,7 +177,7 @@ templ forgotScreen(v formView) {
 				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.forgot.title") }</h1>
 				<p class="text-ink-muted">{ ui.T(ctx, "auth.forgot.body") }</p>
 			</div>
-			@flash(v.Notice, v.Error)
+			@flash(v.Messages, v.Error)
 			<form method="post" action={ templ.URL(pathForgot) } class="flex flex-col gap-5">
 				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: v.Autofocus})
 				@ui.Turnstile(v.SiteKey)
@@ -199,7 +198,7 @@ templ resetScreen(v formView) {
 	@ui.Card() {
 		<div class="flex flex-col gap-6">
 			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.reset.title") }</h1>
-			@flash(v.Notice, v.Error)
+			@flash(v.Messages, v.Error)
 			<form method="post" action={ templ.URL(pathReset) } class="flex flex-col gap-5">
 				<input type="hidden" name="token" value={ v.Token }/>
 				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.new_password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true, Autofocus: v.Autofocus})
@@ -222,7 +221,7 @@ templ confirmIdentityScreen(v formView, hasPassword bool) {
 					<p class="text-ink-muted">{ ui.T(ctx, "auth.confirm.body_google") }</p>
 				}
 			</div>
-			@flash(v.Notice, v.Error)
+			@flash(v.Messages, v.Error)
 			if hasPassword {
 				<form method="post" action={ templ.URL(pathConfirm) } class="flex flex-col gap-5">
 					<input type="hidden" name="next" value={ v.Next }/>
@@ -257,7 +256,7 @@ templ accountScreen(v accountView) {
 			}
 		</form>
 	</div>
-	@flash(v.Notice, v.Error)
+	@flash(v.Messages, v.Error)
 	@section(ui.T(ctx, "auth.account.email.title")) {
 		<p class="text-ink-muted">{ ui.T(ctx, "auth.account.email.current", v.Email) }</p>
 		<form method="post" action={ templ.URL(pathAccountEmail) } class="flex max-w-md flex-col gap-4">
@@ -300,7 +299,7 @@ templ accountScreen(v accountView) {
 						<span class="text-sm text-ink-muted">{ ui.T(ctx, "auth.account.sessions.last", s.Last, s.IP) }</span>
 					</div>
 					if !s.Current {
-						<form method="post" action={ templ.URL(pathSessionEnd) }>
+						<form method="post" action={ templ.URL(pathSessionEnd) } { ui.Confirm(ui.T(ctx, "auth.account.sessions.confirm_end"))... }>
 							<input type="hidden" name="id" value={ s.ID }/>
 							@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
 								{ ui.T(ctx, "auth.account.sessions.end") }
@@ -311,7 +310,7 @@ templ accountScreen(v accountView) {
 			}
 		</ul>
 		if len(v.Sessions) > 1 {
-			<form method="post" action={ templ.URL(pathSessionEndOthers) }>
+			<form method="post" action={ templ.URL(pathSessionEndOthers) } { ui.Confirm(ui.T(ctx, "auth.account.sessions.confirm_others"))... }>
 				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
 					{ ui.T(ctx, "auth.account.sessions.others") }
 				}

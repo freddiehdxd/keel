@@ -9,6 +9,7 @@ import (
 
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/web"
 )
 
 // loggedIn sends a visitor who is already logged in away from a logged-out
@@ -22,8 +23,8 @@ func (h *handler) loggedIn(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // formDefaults returns the view every form screen starts from.
-func (h *handler) formDefaults(r *http.Request) formView {
-	return formView{Notice: noticeFrom(r), SiteKey: h.siteKey(), Google: h.Auth.GoogleEnabled(), Autofocus: true}
+func (h *handler) formDefaults(w http.ResponseWriter, r *http.Request) formView {
+	return formView{Messages: web.TakeFlash(w, r), SiteKey: h.siteKey(), Google: h.Auth.GoogleEnabled(), Autofocus: true}
 }
 
 // ---- sign up
@@ -32,14 +33,14 @@ func (h *handler) signupForm(w http.ResponseWriter, r *http.Request) {
 	if h.loggedIn(w, r) {
 		return
 	}
-	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.signup.title"), signupScreen(h.formDefaults(r)))
+	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.signup.title"), signupScreen(h.formDefaults(w, r)))
 }
 
 func (h *handler) signup(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	v := h.formDefaults(r)
+	v := h.formDefaults(w, r)
 	v.Email = strings.TrimSpace(r.PostFormValue("email"))
 	title := ui.T(r.Context(), "auth.signup.title")
 	if msg, status := h.botCheck(r); msg != "" {
@@ -113,7 +114,8 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.failure(w, r, err)
 	default:
-		redirect(w, r, withNotice(pathLogin, "verified"))
+		notify(w, r, "verified")
+		redirect(w, r, pathLogin)
 	}
 }
 
@@ -123,7 +125,7 @@ func (h *handler) loginForm(w http.ResponseWriter, r *http.Request) {
 	if h.loggedIn(w, r) {
 		return
 	}
-	v := h.formDefaults(r)
+	v := h.formDefaults(w, r)
 	v.Next = safeNext(r.URL.Query().Get("next"), "")
 	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.login.title"), loginScreen(v))
 }
@@ -133,7 +135,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	v := h.formDefaults(r)
+	v := h.formDefaults(w, r)
 	v.Email = strings.TrimSpace(r.PostFormValue("email"))
 	v.Next = safeNext(r.PostFormValue("next"), "")
 	title := ui.T(ctx, "auth.login.title")
@@ -187,20 +189,21 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Auth.ClearSession(w)
-	redirect(w, r, withNotice(pathLogin, "logged-out"))
+	notify(w, r, "logged-out")
+	redirect(w, r, pathLogin)
 }
 
 // ---- forgot and reset
 
 func (h *handler) forgotForm(w http.ResponseWriter, r *http.Request) {
-	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.forgot.title"), forgotScreen(h.formDefaults(r)))
+	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.forgot.title"), forgotScreen(h.formDefaults(w, r)))
 }
 
 func (h *handler) forgot(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	v := h.formDefaults(r)
+	v := h.formDefaults(w, r)
 	v.Email = strings.TrimSpace(r.PostFormValue("email"))
 	if msg, status := h.botCheck(r); msg != "" {
 		v.Error = msg
@@ -244,7 +247,8 @@ func (h *handler) reset(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, err)
 	default:
 		h.Auth.ClearSession(w)
-		redirect(w, r, withNotice(pathLogin, "reset"))
+		notify(w, r, "reset")
+		redirect(w, r, pathLogin)
 	}
 }
 
@@ -289,9 +293,9 @@ func deviceLabel(r *http.Request, ua string) string {
 }
 
 // accountData gathers what the account page shows.
-func (h *handler) accountData(r *http.Request) (accountView, error) {
+func (h *handler) accountData(w http.ResponseWriter, r *http.Request) (accountView, error) {
 	u := auth.CurrentUser(r.Context())
-	v := accountView{Notice: noticeFrom(r), Email: u.Email, HasPassword: u.HasPassword}
+	v := accountView{Messages: web.TakeFlash(w, r), Email: u.Email, HasPassword: u.HasPassword}
 	sessions, err := h.Auth.Sessions(r.Context(), u, h.Auth.SessionToken(r))
 	if err != nil {
 		return v, err
@@ -310,7 +314,7 @@ func (h *handler) accountData(r *http.Request) (accountView, error) {
 
 // showAccount renders the account page with the changes fn makes to it.
 func (h *handler) showAccount(w http.ResponseWriter, r *http.Request, status int, fn func(*accountView)) {
-	v, err := h.accountData(r)
+	v, err := h.accountData(w, r)
 	if h.failure(w, r, err) {
 		return
 	}
@@ -335,7 +339,7 @@ func (h *handler) needsConfirm(w http.ResponseWriter, r *http.Request, err error
 }
 
 func (h *handler) confirmForm(w http.ResponseWriter, r *http.Request) {
-	v := h.formDefaults(r)
+	v := h.formDefaults(w, r)
 	v.Next = safeNext(r.URL.Query().Get("next"), pathAccount)
 	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.confirm.title"), confirmIdentityScreen(v, auth.CurrentUser(r.Context()).HasPassword))
 }
@@ -345,7 +349,7 @@ func (h *handler) confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	v := h.formDefaults(r)
+	v := h.formDefaults(w, r)
 	v.Next = safeNext(r.PostFormValue("next"), pathAccount)
 	title := ui.T(ctx, "auth.confirm.title")
 	fresh, err := h.Auth.ConfirmIdentity(ctx, h.Auth.SessionToken(r), r.PostFormValue("password"), h.Auth.MetaFrom(r))
@@ -361,7 +365,8 @@ func (h *handler) confirm(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, err)
 	default:
 		h.Auth.SetSession(w, fresh)
-		redirect(w, r, withNotice(v.Next, "confirmed"))
+		notify(w, r, "confirmed")
+		redirect(w, r, v.Next)
 	}
 }
 
@@ -378,7 +383,8 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, err)
 	default:
 		h.Auth.SetSession(w, fresh)
-		redirect(w, r, withNotice(pathAccount, "password-changed"))
+		notify(w, r, "password-changed")
+		redirect(w, r, pathAccount)
 	}
 }
 
@@ -402,7 +408,8 @@ func (h *handler) changeEmail(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, err)
 	default:
 		// The same answer whether the new address is free or taken.
-		redirect(w, r, withNotice(pathAccount, "email-sent"))
+		notify(w, r, "email-sent")
+		redirect(w, r, pathAccount)
 	}
 }
 
@@ -427,7 +434,8 @@ func (h *handler) emailConfirm(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.failure(w, r, err)
 	default:
-		redirect(w, r, withNotice(pathAccount, "email-changed"))
+		notify(w, r, "email-changed")
+		redirect(w, r, pathAccount)
 	}
 }
 
@@ -438,14 +446,16 @@ func (h *handler) endSession(w http.ResponseWriter, r *http.Request) {
 	if err := h.Auth.EndSession(r.Context(), auth.CurrentUser(r.Context()), r.PostFormValue("id"), h.Auth.MetaFrom(r)); h.failure(w, r, err) {
 		return
 	}
-	redirect(w, r, withNotice(pathAccount, "session-ended"))
+	notify(w, r, "session-ended")
+	redirect(w, r, pathAccount)
 }
 
 func (h *handler) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 	if err := h.Auth.EndOtherSessions(r.Context(), auth.CurrentUser(r.Context()), h.Auth.SessionToken(r), h.Auth.MetaFrom(r)); h.failure(w, r, err) {
 		return
 	}
-	redirect(w, r, withNotice(pathAccount, "others-ended"))
+	notify(w, r, "others-ended")
+	redirect(w, r, pathAccount)
 }
 
 func (h *handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
@@ -465,7 +475,8 @@ func (h *handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, err)
 	default:
 		h.Auth.ClearSession(w)
-		redirect(w, r, withNotice(pathLogin, "deleted"))
+		notify(w, r, "deleted")
+		redirect(w, r, pathLogin)
 	}
 }
 
@@ -526,20 +537,25 @@ func (h *handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Auth.GoogleCallback(r.Context(), cookie, q.Get("state"), q.Get("code"), h.Auth.MetaFrom(r), h.Auth.SessionToken(r))
 	switch {
 	case errors.Is(err, auth.ErrGoogleUnverified):
-		redirect(w, r, withNotice(pathLogin, "google-unverified"))
+		notify(w, r, "google-unverified")
+		redirect(w, r, pathLogin)
 	case errors.Is(err, auth.ErrGoogleConflict):
-		redirect(w, r, withNotice(pathLogin, "google-existing"))
+		notify(w, r, "google-existing")
+		redirect(w, r, pathLogin)
 	case errors.Is(err, auth.ErrSuspended):
-		redirect(w, r, withNotice(pathLogin, "suspended"))
+		notify(w, r, "suspended")
+		redirect(w, r, pathLogin)
 	case errors.Is(err, auth.ErrInvalidToken):
-		redirect(w, r, withNotice(pathLogin, "google-failed"))
+		notify(w, r, "google-failed")
+		redirect(w, r, pathLogin)
 	case err != nil:
 		h.failure(w, r, err)
 	default:
 		h.startBrowserSession(w, r, res)
 		if wasLoggedIn && res.DeviceToken == "" {
 			// A "confirm it's you" round trip: back to the account page.
-			redirect(w, r, withNotice(pathAccount, "confirmed"))
+			notify(w, r, "confirmed")
+			redirect(w, r, pathAccount)
 			return
 		}
 		redirect(w, r, h.AfterLogin)

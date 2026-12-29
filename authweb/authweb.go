@@ -11,7 +11,9 @@
 package authweb
 
 import (
+	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -83,6 +85,12 @@ type Config struct {
 	// Home is where the site's name links to and where a visitor lands after
 	// logging out. Default "/".
 	Home string
+	// Layout puts the account screen inside the site's own frame, usually
+	// its ui.Shell, so the account page has the site's navigation. It
+	// returns the whole document for content. Nil means a plain page with
+	// the site's name on top. The centred screens (sign up, log in, reset)
+	// always use their own.
+	Layout func(r *http.Request, p ui.Page, content templ.Component) templ.Component
 }
 
 // handler serves the account screens.
@@ -100,8 +108,12 @@ func Mount(r Router, c Config) {
 		c.Home = "/"
 	}
 	h := &handler{Config: c}
-	get := func(pattern string, fn http.HandlerFunc) { r.Method(http.MethodGet, pattern, fn) }
-	post := func(pattern string, fn http.HandlerFunc) { r.Method(http.MethodPost, pattern, fn) }
+	// The screens tell the visitor what happened through one-time messages.
+	// The site normally mounts web.Flash for all its pages; wrapping these
+	// routes as well is harmless and lets them work without that.
+	flash := web.Flash(c.Auth.CookiesSecure())
+	get := func(pattern string, fn http.HandlerFunc) { r.Method(http.MethodGet, pattern, flash(fn)) }
+	post := func(pattern string, fn http.HandlerFunc) { r.Method(http.MethodPost, pattern, flash(fn)) }
 	// limited wraps a form handler with a per-IP limit.
 	limited := func(name string, limit int, window time.Duration, fn http.HandlerFunc) http.HandlerFunc {
 		return c.Limiter.ByIP(name, limit, window)(fn).ServeHTTP
@@ -145,15 +157,9 @@ func Mount(r Router, c Config) {
 	}
 }
 
-// notice is a message shown at the top of a screen.
-type notice struct {
-	Kind ui.AlertKind
-	Text string
-}
-
 // formView is what the logged-out form screens show.
 type formView struct {
-	Notice        *notice
+	Messages      []web.Message
 	Error         string
 	Email         string
 	EmailError    string
@@ -175,7 +181,7 @@ type sessionView struct {
 
 // accountView is what the account page shows.
 type accountView struct {
-	Notice        *notice
+	Messages      []web.Message
 	Error         string
 	Email         string
 	NewEmail      string
@@ -186,45 +192,35 @@ type accountView struct {
 	DeleteError   string
 }
 
-// notices maps the codes carried in a redirect's "notice" parameter to
-// messages. Only these fixed texts can be shown, so the parameter cannot be
-// used to put words in the site's mouth.
+// notices are the one-time messages the account screens show after an
+// action, by name.
 var notices = map[string]struct {
-	kind ui.AlertKind
+	kind web.MessageKind
 	key  string
 }{
-	"verified":          {ui.AlertSuccess, "auth.notice.verified"},
-	"reset":             {ui.AlertSuccess, "auth.notice.reset"},
-	"google-failed":     {ui.AlertError, "auth.notice.google_failed"},
-	"google-unverified": {ui.AlertError, "auth.notice.google_unverified"},
-	"google-existing":   {ui.AlertError, "auth.notice.google_existing"},
-	"logged-out":        {ui.AlertNotice, "auth.notice.logged_out"},
-	"deleted":           {ui.AlertNotice, "auth.notice.deleted"},
-	"email-sent":        {ui.AlertSuccess, "auth.notice.email_sent"},
-	"email-changed":     {ui.AlertSuccess, "auth.notice.email_changed"},
-	"password-changed":  {ui.AlertSuccess, "auth.notice.password_changed"},
-	"session-ended":     {ui.AlertSuccess, "auth.notice.session_ended"},
-	"others-ended":      {ui.AlertSuccess, "auth.notice.others_ended"},
-	"confirmed":         {ui.AlertSuccess, "auth.notice.confirmed"},
-	"suspended":         {ui.AlertError, "auth.login.suspended"},
+	"verified":          {web.KindSuccess, "auth.notice.verified"},
+	"reset":             {web.KindSuccess, "auth.notice.reset"},
+	"google-failed":     {web.KindError, "auth.notice.google_failed"},
+	"google-unverified": {web.KindError, "auth.notice.google_unverified"},
+	"google-existing":   {web.KindError, "auth.notice.google_existing"},
+	"logged-out":        {web.KindNotice, "auth.notice.logged_out"},
+	"deleted":           {web.KindNotice, "auth.notice.deleted"},
+	"email-sent":        {web.KindSuccess, "auth.notice.email_sent"},
+	"email-changed":     {web.KindSuccess, "auth.notice.email_changed"},
+	"password-changed":  {web.KindSuccess, "auth.notice.password_changed"},
+	"session-ended":     {web.KindSuccess, "auth.notice.session_ended"},
+	"others-ended":      {web.KindSuccess, "auth.notice.others_ended"},
+	"confirmed":         {web.KindSuccess, "auth.notice.confirmed"},
+	"suspended":         {web.KindError, "auth.login.suspended"},
 }
 
-// noticeFrom returns the notice named in the request's query, if any.
-func noticeFrom(r *http.Request) *notice {
-	n, ok := notices[r.URL.Query().Get("notice")]
-	if !ok {
-		return nil
+// notify queues one of the notices for the next page the visitor sees. It
+// travels in the flash cookie, not in the address, so it shows once and
+// nobody can make the site say it by sending a link.
+func notify(w http.ResponseWriter, r *http.Request, name string) {
+	if n, ok := notices[name]; ok {
+		web.Notify(w, r, n.kind, ui.T(r.Context(), n.key))
 	}
-	return &notice{Kind: n.kind, Text: ui.T(r.Context(), n.key)}
-}
-
-// withNotice adds a notice code to a path.
-func withNotice(path, code string) string {
-	sep := "?"
-	if strings.Contains(path, "?") {
-		sep = "&"
-	}
-	return path + sep + "notice=" + url.QueryEscape(code)
 }
 
 // safeNext returns next if it is a path on this site, and fallback
@@ -273,18 +269,30 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, status int, title
 func (h *handler) write(w http.ResponseWriter, r *http.Request, status int, title string, body templ.Component, wide bool) {
 	p := h.Page(r, title+" · "+h.SiteName)
 	p.NoIndex = true
-	frame := shell(p, h.SiteName, h.Home)
-	if wide {
-		frame = wideShell(p, h.SiteName, h.Home)
+	var doc templ.Component
+	switch {
+	case wide && h.Layout != nil:
+		doc = h.Layout(r, p, body)
+	case wide:
+		doc = within(wideShell(p, h.SiteName, h.Home), body)
+	default:
+		doc = within(shell(p, h.SiteName, h.Home), body)
 	}
 	hd := w.Header()
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	// Account screens are personal and carry single-use values.
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := frame.Render(templ.WithChildren(r.Context(), body), w); err != nil {
+	if err := doc.Render(r.Context(), w); err != nil {
 		h.Log.Error("render failed", "path", r.URL.Path, "error", err.Error())
 	}
+}
+
+// within returns frame with body as its children.
+func within(frame, body templ.Component) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		return frame.Render(templ.WithChildren(ctx, body), w)
+	})
 }
 
 // tokenPage marks a response as one reached through an emailed link: the
