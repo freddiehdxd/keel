@@ -1,0 +1,114 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"io/fs"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/a-h/templ"
+
+	"github.com/freddiehdxd/keel/web"
+)
+
+func TestVendoredHTMXChecksum(t *testing.T) {
+	data, err := fs.ReadFile(Assets, "vendor/htmx.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != HTMXSHA256 {
+		t.Fatalf("vendored htmx.min.js has SHA-256 %s, but %s is recorded.\nIf htmx was upgraded on purpose, update HTMXVersion, HTMXSource and HTMXSHA256 together.", got, HTMXSHA256)
+	}
+	if !strings.Contains(HTMXSource, "/v"+HTMXVersion+"/") {
+		t.Fatalf("HTMXSource %q does not point at version %s", HTMXSource, HTMXVersion)
+	}
+}
+
+func render(t *testing.T, p Page, body string) string {
+	t.Helper()
+	child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		_, err := w.Write([]byte(body))
+		return err
+	})
+	var buf bytes.Buffer
+	if err := Base(p).Render(templ.WithChildren(context.Background(), child), &buf); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+func testAssets(t *testing.T) *web.Assets {
+	t.Helper()
+	site := fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}}
+	a, err := web.NewAssets(Assets, site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestBaseRendersHashedAssets(t *testing.T) {
+	html := render(t, Page{Title: "Hello <b>", Description: `A "quoted" page`, Assets: testAssets(t)}, "<main>content</main>")
+
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`<link rel="stylesheet" href="/static/css/site\.[0-9a-f]{12}\.css"`),
+		regexp.MustCompile(`<script src="/static/vendor/htmx\.min\.[0-9a-f]{12}\.js" defer></script>`),
+		regexp.MustCompile(`<html lang="en">`),
+		regexp.MustCompile(`<main>content</main>`),
+	} {
+		if !want.MatchString(html) {
+			t.Errorf("output lacks %s:\n%s", want, html)
+		}
+	}
+	if !strings.Contains(html, "<title>Hello &lt;b&gt;</title>") {
+		t.Errorf("title is not escaped:\n%s", html)
+	}
+	if !strings.Contains(html, `content="A &#34;quoted&#34; page"`) {
+		t.Errorf("description is not escaped:\n%s", html)
+	}
+	if strings.Contains(html, "dev/reload") {
+		t.Errorf("the live-reload script is present without Dev:\n%s", html)
+	}
+}
+
+// A strict Content Security Policy arrives in phase 2. Pages must not depend
+// on inline code or inline styles.
+func TestBaseHasNoInlineCode(t *testing.T) {
+	html := render(t, Page{Title: "t", Assets: testAssets(t), Dev: true}, "")
+	if strings.Contains(html, "<style") {
+		t.Error("inline <style> element")
+	}
+	if regexp.MustCompile(`\sstyle=`).MatchString(html) {
+		t.Error("inline style attribute")
+	}
+	if regexp.MustCompile(`(?i)\son[a-z]+=`).MatchString(html) {
+		t.Error("inline event handler")
+	}
+	for _, tag := range regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1) {
+		if !strings.Contains(tag, "src=") {
+			t.Errorf("inline script: %s", tag)
+		}
+	}
+	if !strings.Contains(html, "/static/dev/reload") {
+		t.Errorf("Dev page lacks the live-reload script:\n%s", html)
+	}
+}
+
+func TestBaseLangAndStylesheetOverrides(t *testing.T) {
+	site := fstest.MapFS{"css/other.css": &fstest.MapFile{Data: []byte("x")}}
+	a, err := web.NewAssets(Assets, site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := render(t, Page{Title: "t", Lang: "es", Stylesheet: "css/other.css", Assets: a}, "")
+	if !strings.Contains(html, `<html lang="es">`) || !regexp.MustCompile(`/static/css/other\.[0-9a-f]{12}\.css`).MatchString(html) {
+		t.Fatalf("overrides were ignored:\n%s", html)
+	}
+}

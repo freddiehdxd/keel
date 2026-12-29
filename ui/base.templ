@@ -1,0 +1,26 @@
+package ui
+
+// Base is the HTML shell every page uses: the head with the site's hashed
+// stylesheet and the vendored htmx script, and the page content as children.
+templ Base(p Page) {
+	<!DOCTYPE html>
+	<html lang={ p.lang() }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<title>{ p.Title }</title>
+			if p.Description != "" {
+				<meta name="description" content={ p.Description }/>
+			}
+			<link rel="stylesheet" href={ p.Assets.Path(p.stylesheet()) }/>
+			<script src={ p.Assets.Path("vendor/htmx.min.js") } defer></script>
+			if p.Dev {
+				<script src={ p.Assets.Path("dev/reload.js") } defer></script>
+			}
+		</head>
+		<body class="min-h-dvh bg-surface font-sans text-ink antialiased">
+			{ children... }
+		</body>
+	</html>
+}
