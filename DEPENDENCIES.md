@@ -23,6 +23,7 @@ chi, templ, pgx v5, go-redis, AWS SDK for Go v2 (S3 client only), stripe-go,
 | `github.com/redis/go-redis/v9` | v9.24.1 | `kredis`, `ratelimit`, `auth`, `keeltest` | Redis client with a connection pool, for sessions and rate limits. | Write a small client for the handful of commands Keel uses. Feasible (the protocol is simple) but a pool and reconnects are easy to get wrong. It brings three indirect modules. |
 | `golang.org/x/crypto` | v0.62.0 | `auth` | argon2id password hashing. Cryptography is never hand-written. | None that is safe. The standard library has no argon2. |
 | `golang.org/x/oauth2` | v0.38.0 | `auth` | The OAuth exchange and PKCE for Google login. Only the core package is imported; Google's endpoints are written out, so the Google cloud module it can depend on is not linked. | Write the code exchange by hand: one POST and PKCE, about a hundred lines. Feasible. |
+| `golang.org/x/image` | v0.49.0 | `storage` | High-quality scaling (`draw`) for avatars and thumbnails, and reading WebP pictures (`webp`). The standard library can decode and encode JPEG, PNG and GIF but has only rough scaling and no WebP. No dependencies of its own that are linked. | Drop WebP uploads and write a scaler (about 150 lines for a good one). Feasible. |
 
 ### Example site (`github.com/freddiehdxd/keel-starter`)
 
