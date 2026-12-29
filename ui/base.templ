@@ -2,8 +2,11 @@ package ui
 
 import "github.com/freddiehdxd/keel/seo"
 
-// Base is the HTML shell every page uses: the head with the site's hashed
-// stylesheet and the vendored htmx script, and the page content as children.
+// Base is the HTML shell every page uses. The head holds the theme script
+// (which runs before the page is painted), the tags described by p.Meta, the
+// site's hashed stylesheet, the vendored htmx file and Keel's component
+// script. The body holds the page content (the children), then the toast
+// region and the confirm dialog that every page shares.
 templ Base(p Page) {
 	<!DOCTYPE html>
 	<html lang={ p.lang() }>
@@ -11,15 +14,19 @@ templ Base(p Page) {
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="color-scheme" content="light dark"/>
+			<script src={ p.Assets.Path("js/theme.js") } { nonceAttrs(ctx)... }></script>
 			@seo.Head(p.Meta)
 			<link rel="stylesheet" href={ p.Assets.Path(p.stylesheet()) }/>
 			<script src={ p.Assets.Path("vendor/htmx.min.js") } defer { nonceAttrs(ctx)... }></script>
+			<script src={ p.Assets.Path("js/keel.js") } defer { nonceAttrs(ctx)... }></script>
 			if p.Dev {
 				<script src={ p.Assets.Path("dev/reload.js") } defer { nonceAttrs(ctx)... }></script>
 			}
 		</head>
 		<body class="min-h-dvh bg-surface font-sans text-ink antialiased">
 			{ children... }
+			@toaster(p.Messages)
+			@confirmDialog()
 		</body>
 	</html>
 }

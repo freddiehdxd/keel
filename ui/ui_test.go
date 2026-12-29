@@ -134,8 +134,8 @@ func TestBaseScriptsCarryTheNonce(t *testing.T) {
 		t.Fatal("no nonce in the request context")
 	}
 	scripts := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
-	if len(scripts) != 2 {
-		t.Fatalf("found %d script tags, want 2:\n%s", len(scripts), html)
+	if len(scripts) != 4 {
+		t.Fatalf("found %d script tags, want 4:\n%s", len(scripts), html)
 	}
 	for _, tag := range scripts {
 		if !strings.Contains(tag, `nonce="`+nonce+`"`) {

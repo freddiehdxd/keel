@@ -1,0 +1,620 @@
+/*
+ * Keel components: the behaviour of the modal, confirm dialog, dropdown
+ * menu, tabs, toasts and theme switch.
+ *
+ * One file, no dependencies, no build step. The server renders all markup;
+ * this file only adds behaviour to it. Each element below wraps native HTML
+ * (<dialog>, [popover], links, buttons), so the page still makes sense when
+ * this file has not loaded.
+ *
+ * Rules, enforced by a test: no eval, no HTML built from strings, no network
+ * requests, and no storage except the one theme key.
+ */
+(function () {
+  'use strict';
+
+  if (!window.customElements) {
+    return;
+  }
+
+  var THEME_KEY = 'keel-theme';
+  var LEAVE_MS = 220;
+  var TOAST_MS = 6000;
+  var MAX_TOASTS = 5;
+
+  function list(nodes) {
+    return Array.prototype.slice.call(nodes);
+  }
+
+  // closest is e.target.closest() for targets that are not elements.
+  function closest(target, selector) {
+    return target instanceof Element ? target.closest(selector) : null;
+  }
+
+  // ---- Modal -------------------------------------------------------------
+  //
+  //   <keel-modal>
+  //     <dialog id="ID" class="keel-dialog" [data-keel-autoopen] [data-keel-remove]>…</dialog>
+  //   </keel-modal>
+  //
+  // Any element with data-keel-open="ID" opens it; any element inside it with
+  // data-keel-close closes it, as do Escape and a click on the backdrop. The
+  // browser traps focus inside an open <dialog> and returns it to the opener.
+
+  function openDialog(dialog) {
+    if (dialog instanceof HTMLDialogElement && !dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  document.addEventListener('click', function (event) {
+    var opener = closest(event.target, '[data-keel-open]');
+    if (opener) {
+      var target = document.getElementById(opener.getAttribute('data-keel-open'));
+      if (target instanceof HTMLDialogElement) {
+        event.preventDefault();
+        openDialog(target);
+      }
+      return;
+    }
+    var closer = closest(event.target, '[data-keel-close]');
+    if (closer) {
+      var parent = closer.closest('dialog');
+      if (parent) {
+        parent.close();
+      }
+      return;
+    }
+    // A click on the backdrop lands on the dialog element itself, outside
+    // its box.
+    var dialog = event.target;
+    if (dialog instanceof HTMLDialogElement && dialog.classList.contains('keel-dialog')) {
+      var box = dialog.getBoundingClientRect();
+      var inside = event.clientX >= box.left && event.clientX <= box.right &&
+        event.clientY >= box.top && event.clientY <= box.bottom;
+      if (!inside) {
+        dialog.close();
+      }
+    }
+  });
+
+  class KeelModal extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      var dialog = this.querySelector('dialog');
+      if (!dialog || this.keelReady) {
+        return;
+      }
+      this.keelReady = true;
+      // A modal that htmx loaded from the server opens as soon as it lands
+      // in the page, and takes itself out again when it is closed.
+      if (dialog.hasAttribute('data-keel-remove')) {
+        dialog.addEventListener('close', function () {
+          window.setTimeout(function () { self.remove(); }, LEAVE_MS);
+        });
+      }
+      if (dialog.hasAttribute('data-keel-autoopen')) {
+        openDialog(dialog);
+      }
+    }
+  }
+
+  // ---- Confirm -----------------------------------------------------------
+  //
+  //   <keel-confirm>
+  //     <dialog role="alertdialog">
+  //       <p data-keel-confirm-text></p>
+  //       <button data-keel-cancel>…</button> <button data-keel-accept>…</button>
+  //     </dialog>
+  //   </keel-confirm>
+  //
+  // One per page, rendered by the layout. It asks before an htmx request
+  // marked hx-confirm="…" and before a plain form marked data-keel-confirm="…"
+  // is sent, in place of the browser's own confirm box.
+
+  class KeelConfirm extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      this.dialog = this.querySelector('dialog');
+      this.text = this.querySelector('[data-keel-confirm-text]');
+      if (!this.dialog || !this.text || this.keelReady) {
+        return;
+      }
+      this.keelReady = true;
+      this.pending = null;
+      this.confirmed = new WeakSet();
+
+      this.dialog.addEventListener('click', function (event) {
+        if (closest(event.target, '[data-keel-accept]')) {
+          self.finish(true);
+        } else if (closest(event.target, '[data-keel-cancel]')) {
+          self.finish(false);
+        }
+      });
+      // Escape and the backdrop close the dialog without a button: that is
+      // a "no".
+      this.dialog.addEventListener('close', function () {
+        self.finish(false);
+      });
+
+      this.onHtmx = function (event) {
+        var detail = event.detail;
+        if (!detail || typeof detail.issueRequest !== 'function' || !detail.ctx) {
+          return;
+        }
+        event.preventDefault();
+        self.ask(String(detail.ctx.confirm), function (yes) {
+          if (yes) {
+            detail.issueRequest();
+          } else {
+            detail.dropRequest();
+          }
+        });
+      };
+      this.onSubmit = function (event) {
+        var form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-keel-confirm')) {
+          return;
+        }
+        if (self.confirmed.has(form)) {
+          self.confirmed.delete(form);
+          return;
+        }
+        event.preventDefault();
+        var submitter = event.submitter;
+        self.ask(form.getAttribute('data-keel-confirm'), function (yes) {
+          if (yes) {
+            self.confirmed.add(form);
+            form.requestSubmit(submitter || undefined);
+          }
+        });
+      };
+      document.addEventListener('htmx:confirm', this.onHtmx);
+      document.addEventListener('submit', this.onSubmit, true);
+    }
+
+    disconnectedCallback() {
+      document.removeEventListener('htmx:confirm', this.onHtmx);
+      document.removeEventListener('submit', this.onSubmit, true);
+      this.keelReady = false;
+    }
+
+    ask(question, done) {
+      this.finish(false);
+      this.pending = done;
+      this.text.textContent = question;
+      openDialog(this.dialog);
+    }
+
+    finish(yes) {
+      var done = this.pending;
+      this.pending = null;
+      if (this.dialog.open) {
+        this.dialog.close();
+      }
+      if (done) {
+        done(yes);
+      }
+    }
+  }
+
+  // ---- Menu --------------------------------------------------------------
+  //
+  //   <keel-menu [data-align="end"]>
+  //     <button popovertarget="ID" aria-expanded="false">…</button>
+  //     <div id="ID" popover role="menu"> <a role="menuitem">…</a> … </div>
+  //   </keel-menu>
+  //
+  // The browser opens and closes the list (popovertarget), also without this
+  // file. This element places the list under its button, keeps it on screen,
+  // and adds the arrow keys.
+
+  class KeelMenu extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      this.button = this.querySelector('[popovertarget]');
+      this.menu = this.querySelector('[popover]');
+      if (!this.button || !this.menu || this.keelReady) {
+        return;
+      }
+      this.keelReady = true;
+      this.onMove = function () { self.place(); };
+
+      this.menu.addEventListener('beforetoggle', function (event) {
+        if (event.newState === 'open') {
+          self.place();
+        }
+      });
+      this.menu.addEventListener('toggle', function (event) {
+        var open = event.newState === 'open';
+        self.button.setAttribute('aria-expanded', String(open));
+        if (open) {
+          self.place();
+          window.addEventListener('resize', self.onMove);
+          window.addEventListener('scroll', self.onMove, true);
+          var first = self.items()[0];
+          if (first) {
+            first.focus();
+          }
+        } else {
+          self.stopFollowing();
+        }
+      });
+      this.menu.addEventListener('keydown', function (event) {
+        var items = self.items();
+        var at = items.indexOf(document.activeElement);
+        var next = -1;
+        if (event.key === 'ArrowDown') {
+          next = at < items.length - 1 ? at + 1 : 0;
+        } else if (event.key === 'ArrowUp') {
+          next = at > 0 ? at - 1 : items.length - 1;
+        } else if (event.key === 'Home') {
+          next = 0;
+        } else if (event.key === 'End') {
+          next = items.length - 1;
+        }
+        if (next >= 0 && items[next]) {
+          event.preventDefault();
+          items[next].focus();
+        }
+      });
+      this.menu.addEventListener('click', function (event) {
+        if (closest(event.target, '[role="menuitem"]')) {
+          self.close();
+        }
+      });
+      this.menu.addEventListener('focusout', function (event) {
+        var to = event.relatedTarget;
+        if (to instanceof Node && !self.contains(to)) {
+          self.close();
+        }
+      });
+      this.button.addEventListener('keydown', function (event) {
+        if (event.key === 'ArrowDown' && !self.menu.matches(':popover-open')) {
+          event.preventDefault();
+          self.menu.showPopover();
+        }
+      });
+    }
+
+    disconnectedCallback() {
+      this.stopFollowing();
+      this.keelReady = false;
+    }
+
+    stopFollowing() {
+      window.removeEventListener('resize', this.onMove);
+      window.removeEventListener('scroll', this.onMove, true);
+    }
+
+    items() {
+      return list(this.menu.querySelectorAll('[role="menuitem"]:not([disabled])'));
+    }
+
+    close() {
+      if (this.menu.matches(':popover-open')) {
+        this.menu.hidePopover();
+      }
+    }
+
+    // place puts the list just under the button, or above it when there is
+    // no room below, and keeps it inside the window. It sets style
+    // properties, not a style attribute, which the Content Security Policy
+    // allows.
+    place() {
+      var gap = 6;
+      var edge = 8;
+      var button = this.button.getBoundingClientRect();
+      var style = this.menu.style;
+      style.position = 'fixed';
+      style.inset = 'auto';
+      style.margin = '0';
+      var atEnd = this.getAttribute('data-align') === 'end';
+      var width = this.menu.offsetWidth;
+      var height = this.menu.offsetHeight;
+      var top = button.bottom + gap;
+      if (!width) {
+        // Not shown yet, so its size is unknown: anchor it by the edge it
+        // is aligned to. The exact place is set once it is open.
+        style.top = Math.round(top) + 'px';
+        style.left = atEnd ? 'auto' : Math.round(button.left) + 'px';
+        style.right = atEnd ? Math.round(window.innerWidth - button.right) + 'px' : 'auto';
+        return;
+      }
+      var left = atEnd ? button.right - width : button.left;
+      left = Math.max(edge, Math.min(left, window.innerWidth - width - edge));
+      if (top + height > window.innerHeight - edge && button.top - gap - height >= edge) {
+        top = button.top - gap - height;
+      }
+      style.right = 'auto';
+      style.left = Math.round(left) + 'px';
+      style.top = Math.round(top) + 'px';
+    }
+  }
+
+  // ---- Tabs --------------------------------------------------------------
+  //
+  //   <keel-tabs>
+  //     <nav data-keel-tablist> <a href="#P1" data-keel-tab>…</a> … </nav>
+  //     <section id="P1" data-keel-panel> <h3 data-keel-panel-title>…</h3> … </section>
+  //   </keel-tabs>
+  //
+  // Without this file the links jump to the sections, which all show. With
+  // it, one section shows at a time and the links become ARIA tabs.
+
+  class KeelTabs extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      var tablist = this.querySelector('[data-keel-tablist]');
+      if (!tablist || this.keelReady) {
+        return;
+      }
+      this.tabs = [];
+      this.panels = [];
+      list(tablist.querySelectorAll('[data-keel-tab]')).forEach(function (tab) {
+        var id = (tab.getAttribute('href') || '').replace(/^#/, '');
+        var panel = id ? document.getElementById(id) : null;
+        if (panel && self.contains(panel)) {
+          self.tabs.push(tab);
+          self.panels.push(panel);
+        }
+      });
+      if (!this.tabs.length) {
+        return;
+      }
+      this.keelReady = true;
+
+      tablist.setAttribute('role', 'tablist');
+      this.tabs.forEach(function (tab, i) {
+        var panel = self.panels[i];
+        if (!tab.id) {
+          tab.id = panel.id + '-tab';
+        }
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        panel.setAttribute('tabindex', '0');
+        var title = panel.querySelector('[data-keel-panel-title]');
+        if (title) {
+          title.hidden = true;
+        }
+      });
+
+      tablist.addEventListener('click', function (event) {
+        var tab = closest(event.target, '[data-keel-tab]');
+        var at = self.tabs.indexOf(tab);
+        if (at >= 0) {
+          event.preventDefault();
+          self.select(at, false);
+        }
+      });
+      tablist.addEventListener('keydown', function (event) {
+        var at = self.tabs.indexOf(document.activeElement);
+        if (at < 0) {
+          return;
+        }
+        var last = self.tabs.length - 1;
+        var next = -1;
+        if (event.key === 'ArrowRight') {
+          next = at < last ? at + 1 : 0;
+        } else if (event.key === 'ArrowLeft') {
+          next = at > 0 ? at - 1 : last;
+        } else if (event.key === 'Home') {
+          next = 0;
+        } else if (event.key === 'End') {
+          next = last;
+        }
+        if (next >= 0) {
+          event.preventDefault();
+          self.select(next, true);
+        }
+      });
+
+      var start = 0;
+      this.tabs.forEach(function (tab, i) {
+        if (tab.getAttribute('href') === window.location.hash) {
+          start = i;
+        }
+      });
+      this.select(start, false);
+    }
+
+    disconnectedCallback() {
+      this.keelReady = false;
+    }
+
+    select(index, focus) {
+      var self = this;
+      this.tabs.forEach(function (tab, i) {
+        var on = i === index;
+        tab.setAttribute('aria-selected', String(on));
+        tab.setAttribute('tabindex', on ? '0' : '-1');
+        self.panels[i].hidden = !on;
+      });
+      if (focus) {
+        this.tabs[index].focus();
+      }
+    }
+  }
+
+  // ---- Toasts ------------------------------------------------------------
+  //
+  //   <keel-toaster>
+  //     <template data-kind="success"> <keel-toast …>…</keel-toast> </template>   one per kind
+  //     <keel-toast data-kind="success" role="status">
+  //       <p data-keel-toast-text>…</p> <button data-keel-dismiss>…</button>
+  //     </keel-toast>
+  //   </keel-toaster>
+  //
+  // Toasts the server rendered are already in the region. New ones arrive
+  // through the "keel:toast" event, which htmx raises from an HX-Trigger
+  // response header: {"keel:toast": {"messages": [{"k": "success", "t": "Saved."}]}}.
+  // A toast leaves by itself after a few seconds unless it is an error, or
+  // the pointer or the keyboard focus is on it.
+
+  class KeelToast extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      if (this.keelReady) {
+        return;
+      }
+      this.keelReady = true;
+      this.addEventListener('click', function (event) {
+        if (closest(event.target, '[data-keel-dismiss]')) {
+          self.dismiss();
+        }
+      });
+      if (this.getAttribute('data-kind') === 'error') {
+        return;
+      }
+      this.addEventListener('mouseenter', function () { self.hold(); });
+      this.addEventListener('focusin', function () { self.hold(); });
+      this.addEventListener('mouseleave', function () { self.wait(); });
+      this.addEventListener('focusout', function () { self.wait(); });
+      this.wait();
+    }
+
+    disconnectedCallback() {
+      this.hold();
+    }
+
+    wait() {
+      var self = this;
+      this.hold();
+      this.timer = window.setTimeout(function () { self.dismiss(); }, TOAST_MS);
+    }
+
+    hold() {
+      window.clearTimeout(this.timer);
+    }
+
+    dismiss() {
+      var self = this;
+      if (this.leaving) {
+        return;
+      }
+      this.leaving = true;
+      this.hold();
+      this.classList.add('keel-leaving');
+      window.setTimeout(function () { self.remove(); }, LEAVE_MS);
+    }
+  }
+
+  class KeelToaster extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      this.onToast = function (event) {
+        var messages = event.detail && event.detail.messages;
+        if (Array.isArray(messages)) {
+          messages.forEach(function (message) { self.show(message); });
+        }
+      };
+      document.addEventListener('keel:toast', this.onToast);
+    }
+
+    disconnectedCallback() {
+      document.removeEventListener('keel:toast', this.onToast);
+    }
+
+    show(message) {
+      if (!message || typeof message.t !== 'string' || !message.t) {
+        return;
+      }
+      var kinds = ['notice', 'success', 'warning', 'error'];
+      var kind = kinds.indexOf(message.k) >= 0 ? message.k : 'notice';
+      var template = this.querySelector('template[data-kind="' + kind + '"]');
+      var source = template && template.content.firstElementChild;
+      if (!source) {
+        return;
+      }
+      var toast = source.cloneNode(true);
+      var text = toast.querySelector('[data-keel-toast-text]');
+      if (text) {
+        // Text, never markup: a message cannot inject HTML.
+        text.textContent = message.t;
+      }
+      this.appendChild(toast);
+      var shown = list(this.children).filter(function (child) {
+        return child.localName === 'keel-toast';
+      });
+      while (shown.length > MAX_TOASTS) {
+        shown.shift().remove();
+      }
+    }
+  }
+
+  // ---- Theme switch ------------------------------------------------------
+  //
+  //   <keel-theme hidden>
+  //     <button data-keel-theme-value="system" aria-pressed="false">…</button>
+  //     <button data-keel-theme-value="light" …> <button data-keel-theme-value="dark" …>
+  //   </keel-theme>
+  //
+  // It is rendered hidden, because it does nothing without this file. The
+  // choice is kept in this browser (theme.js applies it before the page is
+  // painted); "system" forgets it.
+
+  function storedTheme() {
+    try {
+      var theme = localStorage.getItem(THEME_KEY);
+      return theme === 'light' || theme === 'dark' ? theme : 'system';
+    } catch (e) {
+      return 'system';
+    }
+  }
+
+  function applyTheme(theme) {
+    try {
+      if (theme === 'light' || theme === 'dark') {
+        localStorage.setItem(THEME_KEY, theme);
+      } else {
+        localStorage.removeItem(THEME_KEY);
+      }
+    } catch (e) {
+      // Storage is blocked: the choice lasts for this page only.
+    }
+    if (theme === 'light' || theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', theme);
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    list(document.querySelectorAll('keel-theme')).forEach(function (el) {
+      if (typeof el.sync === 'function') {
+        el.sync(theme);
+      }
+    });
+  }
+
+  class KeelTheme extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      if (!this.keelReady) {
+        this.keelReady = true;
+        this.addEventListener('click', function (event) {
+          var button = closest(event.target, '[data-keel-theme-value]');
+          if (button && self.contains(button)) {
+            applyTheme(button.getAttribute('data-keel-theme-value'));
+          }
+        });
+      }
+      this.hidden = false;
+      var current = document.documentElement.getAttribute('data-theme');
+      this.sync(current === 'light' || current === 'dark' ? current : storedTheme());
+    }
+
+    sync(theme) {
+      list(this.querySelectorAll('[data-keel-theme-value]')).forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.getAttribute('data-keel-theme-value') === theme));
+      });
+    }
+  }
+
+  customElements.define('keel-modal', KeelModal);
+  customElements.define('keel-confirm', KeelConfirm);
+  customElements.define('keel-menu', KeelMenu);
+  customElements.define('keel-tabs', KeelTabs);
+  customElements.define('keel-toast', KeelToast);
+  customElements.define('keel-toaster', KeelToaster);
+  customElements.define('keel-theme', KeelTheme);
+})();

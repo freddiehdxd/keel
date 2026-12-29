@@ -1,0 +1,20 @@
+package ui
+
+// Icon draws one of Keel's icons at the size of the text around it. It takes
+// the colour of that text and is hidden from screen readers, so always put
+// words next to it or an aria-label on its button. An unknown name draws
+// nothing.
+templ Icon(name IconName) {
+	if d, ok := iconPaths[name]; ok {
+		<svg class="size-[1.25em] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+			<path d={ d }></path>
+		</svg>
+	}
+}
+
+// Spinner is a small turning ring that says something is in progress.
+templ Spinner() {
+	<svg class="size-[1.25em] shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false">
+		<path d="M12 3a9 9 0 109 9" class="opacity-90"></path>
+	</svg>
+}

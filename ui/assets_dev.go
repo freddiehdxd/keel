@@ -7,5 +7,5 @@ import "embed"
 // embedded holds Keel's static files, including the dev-only live-reload
 // script, because this binary was built with the keeldev tag.
 //
-//go:embed assets/vendor assets/dev
+//go:embed assets/vendor assets/js assets/dev
 var embedded embed.FS
