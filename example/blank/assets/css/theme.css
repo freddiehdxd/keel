@@ -1,0 +1,28 @@
+/* The site's look. Every colour, radius, shadow and timing of Keel's
+   components is a --keel-* token; override the ones you want here and
+   nowhere else. Open /kitchen-sink to see every component follow.
+
+   A colour is written once for both themes: light-dark(light, dark). */
+
+/* Inter Latin, OFL, served by the site itself. */
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 100 900;
+  /* Keep the first layout if the preloaded font arrives late. */
+  font-display: optional;
+  src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+  --keel-font-sans: Inter, system-ui, sans-serif;
+
+  /* For example:
+  --keel-accent: light-dark(#6046e5, #b4a6ff);
+  --keel-accent-hover: light-dark(#5034ce, #c5baff);
+  --keel-radius-control: 0.625rem;
+  --keel-radius-card: 1rem;
+  */
+}
+
+/* The site's own styles go below. */

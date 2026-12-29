@@ -4,6 +4,10 @@ An [MIT-licensed](LICENSE) site built on [Keel](https://github.com/freddiehdxd/k
 templ, Tailwind and htmx, with no Node anywhere. Copy it once to start a new
 site, then make it yours.
 
+This starter comes with a demo site. To start from one page with everything
+connected and no demo to take out, export the blank starter from Keel's
+root instead: `go run ./cmd/dev starter --blank <folder>`.
+
 It comes with accounts (sign-up, log in, two-step login, Google), a pricing
 page with Stripe checkout and a billing page, file and video uploads that go
 straight to storage, background jobs, an admin panel, a JSON API with access
@@ -114,6 +118,7 @@ use `keel-reserve` with `hidden` to keep its space while it loads.
 | `assets/css/theme.css` | The site's look, as tokens. |
 | `deploy/` | Nginx, systemd and the deploy settings. `deploy/README.md` is the server guide. |
 | `.env.example` | Every setting, explained. |
+| `.claude/skills/keel/` | What an agent such as Claude is told about building on Keel. |
 
 ## What to change first
 

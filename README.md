@@ -56,6 +56,8 @@ See also [CHANGELOG.md](CHANGELOG.md) and [DEPENDENCIES.md](DEPENDENCIES.md).
 | `devkit` | The dev task runner every site's `cmd/dev` calls. |
 | `keeltest` | Helpers for tests that need a real Postgres, Redis or mail server. |
 | `example` | A working site built on Keel, and the development copy of the `keel-starter` template: `go run ./cmd/dev starter` exports it. Its own [README](example/README.md) is the "new site in ten minutes" guide, and [`example/deploy/README.md`](example/deploy/README.md) the server guide. |
+| `example/blank` | What the [blank starter](#the-blank-starter) has in place of the demo site: one page, with every package connected. `go run ./cmd/dev starter --blank` exports it. |
+| `example/.claude/skills/keel` | What an agent such as Claude is told about building a site on Keel. It is exported with both starters. |
 | `docs` | Design documents and build plans, one per phase. |
 
 ## Run the example site on Windows
@@ -189,7 +191,7 @@ In development nothing needs setting up: files are kept in the folder
 default there). Log in to the example site and open `/files`.
 
 A site declares each kind of upload it accepts in Go, as the example does in
-`internal/site/site.go` (`NewFiles`):
+`internal/site/site.go` (`newFiles`):
 
 ```go
 files.Register(storage.Kind{
@@ -439,6 +441,36 @@ Once `v0.1.1` is available, the standalone export from Keel's root is
 `go run ./cmd/dev starter --version v0.1.1 ../my-new-site`. Follow the
 [starter guide](example/README.md) in the exported folder. A source
 archive can run the example directly. Exporting requires Git's file list.
+
+### The blank starter
+
+The starter comes with a demo site: a pricing page, a member dashboard,
+file and video uploads. For a real site, or to move an existing site onto
+Keel and keep its design, export the blank starter instead:
+
+```powershell
+go run ./cmd/dev starter --blank ..\my-new-site
+```
+
+It takes the same `--version` and `--tidy=false`. Every Keel package is
+connected in it (accounts, the admin panel, jobs, storage, payments, the
+API, languages, backups, deployment) and there is one page. It sells
+nothing, accepts no uploads and has no tables of its own until the site
+adds them; its `internal/site/site.go` says where. Its own
+[README](example/blank/README.md) is the guide.
+
+The blank starter is made of the files it shares with the example
+(`blankShared` in `devkit/starter.go`) with the files of `example/blank`
+laid over them, at the same paths without the folder's name. That folder is
+part of the example's module, so `go run ./cmd/dev test` compiles and tests
+the blank site with everything else, and Keel's own tests build an export
+of it. A file added to the demo site does not reach the blank starter
+unless it is added to `blankShared`.
+
+Both starters carry `.claude/skills/keel/SKILL.md`, which tells an agent
+such as Claude how a Keel site is laid out and how to add a page, a table,
+an upload, a plan, a job or an admin section to it. Ask the agent to build
+on Keel from inside a site made from a starter and it follows that file.
 
 ## Optional link preloading
 

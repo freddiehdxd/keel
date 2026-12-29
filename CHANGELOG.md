@@ -8,6 +8,14 @@ their own **Breaking** heading in the release that makes them.
 
 ### Added
 
+- `go run ./cmd/dev starter --blank <folder>` exports a blank starter: every
+  Keel package connected, one page, no demo site. It sells nothing, accepts
+  no uploads and has no tables of its own until the site adds them. Its
+  files live in `example/blank` and are compiled and tested with the
+  example. The ordinary export is unchanged and leaves that folder out.
+- Both starters carry `.claude/skills/keel/SKILL.md`, which tells an agent
+  such as Claude how to build on Keel: starting a site, pages, forms,
+  tables, uploads, payments, jobs, the admin panel, tests and deploys.
 - Sites migrating existing accounts can opt into `auth.Options.VerifyLegacyPassword`.
   Prefix each imported hash with `$legacy$`. Keel passes the original encoding and
   submitted password to the site after login limits, then upgrades a match to

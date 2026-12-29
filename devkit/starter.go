@@ -1,6 +1,7 @@
 package devkit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -18,10 +19,44 @@ import (
 // files, with Keel required at a released version instead of taken from the
 // folder next door. The starter repository is made from that export at
 // every release, so the two cannot drift apart.
+//
+// "starter --blank" exports the blank starter instead: the same wiring with
+// one page and no demo site. It is made of the files the example shares with
+// it (blankShared) and, laid over them, the folder example/blank, which
+// holds what the blank starter has in place of the demo: its own
+// internal/site, theme, README and an empty migrations folder. That folder
+// is compiled and tested with the example, so it cannot fall behind Keel.
 
 // starterSkip lists what the export leaves out: local settings, build
 // output, and files only one machine should have.
 var starterSkip = []string{".env", ".env.local", ".keel", "bin", "deploy/out", "deploy/deploy.env", "assets/static/css/site.css"}
+
+// blankDir is the folder inside the example that holds what the blank
+// starter has in place of the demo site. Its files are exported at the same
+// paths without the folder's name; the ordinary export leaves it out.
+const blankDir = "blank"
+
+// blankShared lists what the blank starter takes from the example as it
+// is: files, and folders with everything in them. Anything else in the
+// example belongs to the demo site and stays behind, so a file added to
+// the demo later does not reach the blank starter by accident.
+var blankShared = []string{
+	".claude", ".gitattributes", ".github", ".gitignore", "LICENSE", "compose.yaml", "go.mod",
+	"assets/embed.go", "assets/static/favicon.svg", "assets/static/fonts", "assets/static/logo.svg",
+	"cmd/dev", "cmd/server/main.go", "cmd/server/seed_dev.go", "cmd/server/seed_off.go",
+	"deploy",
+}
+
+// sharedWithBlank reports whether the blank starter takes the example's
+// file rel as it is.
+func sharedWithBlank(rel string) bool {
+	for _, s := range blankShared {
+		if rel == s || strings.HasPrefix(rel, s+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 // starterVersion is the release this checkout's example targets.
 const starterVersion = "v0.1.1"
@@ -35,11 +70,12 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	fs.SetOutput(r.stderr)
 	version := fs.String("version", starterVersion, "the Keel version the starter requires")
 	tidy := fs.Bool("tidy", true, "run \"go mod tidy\" in the export, which fetches that version of Keel")
+	blank := fs.Bool("blank", false, "export the blank starter: every Keel package connected, one page, no demo site")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || !keelVersion.MatchString(*version) {
-		return errors.New("usage: go run ./cmd/dev starter [--version vX.Y.Z] <folder>\nThe folder must be new or empty. Use --tidy=false for a local preview before tagging")
+		return errors.New("usage: go run ./cmd/dev starter [--blank] [--version vX.Y.Z] <folder>\nThe folder must be new or empty. --blank leaves the demo site out. Use --tidy=false for a local preview before tagging")
 	}
 	dest, err := filepath.Abs(fs.Arg(0))
 	if err != nil {
@@ -52,10 +88,14 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := exportStarter(src, dest, *version, tracked); err != nil {
+	if err := exportStarter(src, dest, *version, tracked, *blank); err != nil {
 		return err
 	}
-	r.say("exported the starter to %s, requiring Keel %s", dest, *version)
+	what := "the starter"
+	if *blank {
+		what = "the blank starter"
+	}
+	r.say("exported %s to %s, requiring Keel %s", what, dest, *version)
 	if !*tidy {
 		return nil
 	}
@@ -89,16 +129,34 @@ func trackedFiles(ctx context.Context, repo, dir string) (map[string]bool, error
 }
 
 // exportStarter copies the example site to dest: the files in only (nil
-// means every file), less what starterSkip names.
-func exportStarter(src, dest, version string, only map[string]bool) error {
+// means every file), less what starterSkip names. With blank it exports the
+// blank starter instead: only the files blankShared names, with the files
+// of the blank folder laid over them.
+func exportStarter(src, dest, version string, only map[string]bool, blank bool) error {
+	// Everything is checked before the first file is written, so a refused
+	// export leaves nothing behind.
+	migrations := "migrations"
+	if blank {
+		migrations = blankDir + "/migrations"
+		if _, err := os.Stat(filepath.Join(src, blankDir, "internal", "site")); err != nil {
+			return fmt.Errorf("the blank starter's own files are missing from %s", filepath.Join(src, blankDir))
+		}
+		for _, name := range blankShared {
+			// .claude holds what agents are told about the site; a checkout
+			// without it still exports.
+			if _, err := os.Stat(filepath.Join(src, filepath.FromSlash(name))); err != nil && name != ".claude" {
+				return fmt.Errorf("the blank starter takes %s from the example, which no longer has it. Update blankShared in devkit/starter.go", name)
+			}
+		}
+	}
 	// Keep the Git allowlist. An untracked SQL file would be embedded
 	// locally but silently absent from the exported site's schema.
 	if only != nil {
-		migrations, err := fs.Glob(os.DirFS(src), "migrations/*.sql")
+		found, err := fs.Glob(os.DirFS(src), migrations+"/*.sql")
 		if err != nil {
 			return err
 		}
-		for _, name := range migrations {
+		for _, name := range found {
 			if !only[name] {
 				return fmt.Errorf("starter migration %s is untracked. Add it to Git before exporting", name)
 			}
@@ -113,47 +171,79 @@ func exportStarter(src, dest, version string, only map[string]bool) error {
 	for _, s := range starterSkip {
 		skip[s] = true
 	}
-	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if skip[rel] {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		target := filepath.Join(dest, filepath.FromSlash(rel))
-		if d.IsDir() {
-			return nil // made when a file in it is written
-		}
-		if !d.Type().IsRegular() {
-			return nil // links and devices have no place in a template
-		}
-		if only != nil && !only[rel] {
-			return nil // not tracked by git: it belongs to this machine
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if rel == "go.mod" {
-			if data, err = starterGoMod(data, version); err != nil {
+	// copyTree copies the files under root that keep allows. tracked turns a
+	// path relative to root into the name git knows the file by.
+	copyTree := func(root string, tracked func(rel string) string, keep func(rel string) bool, edit func(rel string, data []byte) ([]byte, error)) error {
+		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
 				return err
 			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if skip[rel] || (root == src && rel == blankDir) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil // made when a file in it is written
+			}
+			if !d.Type().IsRegular() {
+				return nil // links and devices have no place in a template
+			}
+			if only != nil && !only[tracked(rel)] {
+				return nil // not tracked by git: it belongs to this machine
+			}
+			if !keep(rel) {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if data, err = edit(rel, data); err != nil {
+				return err
+			}
+			target := filepath.Join(dest, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(target, data, 0o644)
+		})
+	}
+	everything := func(string) bool { return true }
+	goMod := func(rel string, data []byte) ([]byte, error) {
+		if rel == "go.mod" {
+			return starterGoMod(data, version)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return data, nil
+	}
+	if !blank {
+		if err := copyTree(src, func(rel string) string { return rel }, everything, goMod); err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o644)
-	})
-	if err != nil {
-		return err
+	} else {
+		if err := copyTree(src, func(rel string) string { return rel }, sharedWithBlank, goMod); err != nil {
+			return err
+		}
+		// templ records each template's path, from the module's root, in the
+		// code it generates. In the export the blank folder's files sit at
+		// the root, so its name comes off; "generate" there then changes
+		// nothing.
+		stamp, moved := []byte("FileName: `"+blankDir+"/"), []byte("FileName: `")
+		overlay := func(rel string, data []byte) ([]byte, error) {
+			if strings.HasSuffix(rel, "_templ.go") {
+				data = bytes.ReplaceAll(data, stamp, moved)
+			}
+			return data, nil
+		}
+		if err := copyTree(filepath.Join(src, blankDir), func(rel string) string { return blankDir + "/" + rel }, everything, overlay); err != nil {
+			return err
+		}
 	}
 	// go.sum is rebuilt by "go mod tidy" for the released Keel.
 	_ = os.Remove(filepath.Join(dest, "go.sum"))
