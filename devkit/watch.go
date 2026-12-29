@@ -43,7 +43,10 @@ func classify(rel, cssOutput string) change {
 	case ".templ":
 		// Templates hold Tailwind classes too.
 		c = changeGenerate | changeCSS
-	case ".go", ".sql":
+	case ".go":
+		// Go files can hold Tailwind class names too (component helpers).
+		c = changeRestart | changeCSS
+	case ".sql":
 		c = changeRestart
 	case ".css":
 		c = changeCSS
@@ -52,9 +55,72 @@ func classify(rel, cssOutput string) change {
 		c = changeCSS
 	}
 	if strings.HasPrefix(rel, "assets/static/") {
+		// A site's static files are read from disk in development.
 		c |= changeReload
 	}
+	if strings.HasPrefix(rel, "ui/assets/") {
+		// Keel's own static files are embedded, so they need a rebuild.
+		c |= changeRestart
+	}
 	return c
+}
+
+// withRecovery adds a server start to what a change requires when no server
+// is running, so that fixing whatever stopped it (a CSS error, for example)
+// brings the site back without touching a Go file.
+func withRecovery(todo change, serverRunning bool) change {
+	if todo != 0 && !serverRunning {
+		todo |= changeRestart
+	}
+	return todo
+}
+
+// watcher reports files that changed since it was last asked.
+type watcher struct {
+	roots  []string
+	settle time.Duration
+	before map[string]fileState
+}
+
+// newWatcher records the current state of roots. settle is how long files
+// must stay unchanged before a batch of changes is reported.
+func newWatcher(roots []string, settle time.Duration) (*watcher, error) {
+	before, err := snapshot(roots)
+	if err != nil {
+		return nil, err
+	}
+	return &watcher{roots: roots, settle: settle, before: before}, nil
+}
+
+// changes returns the files that changed since the previous call. The new
+// baseline is the state it just looked at, not the state after the caller has
+// acted, so a file saved while the caller is rebuilding is reported by the
+// next call instead of being lost.
+func (w *watcher) changes() ([]string, error) {
+	after, err := snapshot(w.roots)
+	if err != nil {
+		return nil, err
+	}
+	changed := diff(w.before, after)
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	// Wait until the files stop changing, then report once.
+	for w.settle > 0 {
+		time.Sleep(w.settle)
+		again, err := snapshot(w.roots)
+		if err != nil {
+			break
+		}
+		more := diff(after, again)
+		after = again
+		if len(more) == 0 {
+			break
+		}
+		changed = append(changed, more...)
+	}
+	w.before = after
+	return changed, nil
 }
 
 // fileState is what the watcher remembers about a file.

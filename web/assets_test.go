@@ -192,3 +192,15 @@ func TestDotfilesAreNotServed(t *testing.T) {
 		}
 	}
 }
+
+func TestHas(t *testing.T) {
+	a, _ := NewAssets(mapFS(map[string]string{"css/site.css": "x", ".hidden": "y"}))
+	if !a.Has("css/site.css") || !a.Has("/css/site.css") {
+		t.Error("Has(css/site.css) is false")
+	}
+	for _, name := range []string{"css/missing.css", ".hidden", "../x", ""} {
+		if a.Has(name) {
+			t.Errorf("Has(%q) is true", name)
+		}
+	}
+}

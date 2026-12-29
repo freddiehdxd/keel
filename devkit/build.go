@@ -34,17 +34,8 @@ func (r *runner) cmdBuild(ctx context.Context, args []string) error {
 	if err := os.MkdirAll(filepath.Join(r.dir, "bin"), 0o755); err != nil {
 		return err
 	}
-	// The dev-only build tag is never passed here, and a tag smuggled in
-	// through GOFLAGS is cleared, so a production binary cannot contain dev
-	// code. KEEL_ENV is irrelevant at build time.
-	env := append(os.Environ(),
-		"CGO_ENABLED=0",
-		"GOOS="+*goos,
-		"GOARCH="+*goarch,
-		"GOFLAGS=",
-	)
 	r.say("compiling %s for %s/%s", out, *goos, *goarch)
-	if err := r.run(ctx, r.dir, env, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, r.site.ServerPkg); err != nil {
+	if err := r.compileProduction(ctx, out, *goos, *goarch); err != nil {
 		return err
 	}
 	info, err := os.Stat(filepath.Join(r.dir, out))
@@ -53,6 +44,17 @@ func (r *runner) cmdBuild(ctx context.Context, args []string) error {
 	}
 	r.say("built %s (%.1f MB)", out, float64(info.Size())/(1<<20))
 	return nil
+}
+
+// compileProduction compiles the server without dev-only code.
+//
+// "-tags=" on the command line is what guarantees that: it overrides a
+// -tags value from the GOFLAGS environment variable and from a GOFLAGS stored
+// with "go env -w". Setting GOFLAGS to empty in the environment would not be
+// enough, because Go then falls back to the stored value.
+func (r *runner) compileProduction(ctx context.Context, out, goos, goarch string) error {
+	env := append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
+	return r.run(ctx, r.dir, env, "go", "build", "-tags=", "-trimpath", "-ldflags", "-s -w", "-o", out, r.site.ServerPkg)
 }
 
 // devBinary returns the path for the nth development build. Each build gets a

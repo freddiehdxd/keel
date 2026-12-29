@@ -377,3 +377,65 @@ func TestHTMXHelpers(t *testing.T) {
 		t.Errorf("Vary = %v", w.Header().Values("Vary"))
 	}
 }
+
+// A streaming response (server-sent events) never finishes by itself, so a
+// stream must be able to learn that the server is stopping. Without that,
+// every shutdown would wait out the full drain timeout.
+func TestShutdownEndsStreamsThatWatchForIt(t *testing.T) {
+	ln, err := listenLoopback(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, ": open\n\n")
+		_ = http.NewResponseController(w).Flush()
+		close(started)
+		select {
+		case <-ShuttingDown(r.Context()):
+		case <-r.Context().Done():
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, ln, Config{ShutdownTimeout: 20 * time.Second}, h, quietLogger()) }()
+
+	go func() {
+		resp, err := http.Get("http://" + ln.Addr().String() + "/")
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("serve returned %v", err)
+		}
+		if took := time.Since(start); took > 3*time.Second {
+			t.Fatalf("shutdown took %s with an open stream", took)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown is stuck behind an open stream")
+	}
+}
+
+func TestShuttingDownWithoutAServerNeverFires(t *testing.T) {
+	select {
+	case <-ShuttingDown(context.Background()):
+		t.Fatal("ShuttingDown fired on a context that has no server")
+	case <-time.After(50 * time.Millisecond):
+	}
+	ch := make(chan struct{})
+	ctx := WithShutdownSignal(context.Background(), ch)
+	close(ch)
+	select {
+	case <-ShuttingDown(ctx):
+	case <-time.After(time.Second):
+		t.Fatal("ShuttingDown did not fire after the signal closed")
+	}
+}

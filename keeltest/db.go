@@ -59,7 +59,7 @@ func NewDB(t testing.TB, sources ...db.Source) *pgxpool.Pool {
 	}
 	admin, err := pgx.ConnectConfig(ctx, adminCfg)
 	if err != nil {
-		t.Fatalf("connect to the test Postgres server: %v", err)
+		t.Fatalf("connect to the test Postgres server (%s): %s", DatabaseURLKey, db.DescribeConnectError(err))
 	}
 	defer admin.Close(context.Background())
 
@@ -74,6 +74,7 @@ func NewDB(t testing.TB, sources ...db.Source) *pgxpool.Pool {
 	}
 	poolCfg.ConnConfig.Database = name
 	poolCfg.MaxConns = 8
+	db.PinSearchPath(poolCfg)
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)

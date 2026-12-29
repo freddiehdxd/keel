@@ -163,7 +163,7 @@ func (r *runner) cmdRun(ctx context.Context) error {
 		restart()
 	}
 
-	before, err := snapshot(roots)
+	w, err := newWatcher(roots, settleDelay)
 	if err != nil {
 		return err
 	}
@@ -177,25 +177,10 @@ func (r *runner) cmdRun(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 		}
-		after, err := snapshot(roots)
-		if err != nil {
+		changed, err := w.changes()
+		if err != nil || len(changed) == 0 {
 			continue
 		}
-		changed := diff(before, after)
-		if len(changed) == 0 {
-			continue
-		}
-		// Wait until the files stop changing, then act once.
-		for {
-			time.Sleep(settleDelay)
-			again, err := snapshot(roots)
-			if err != nil || len(diff(after, again)) == 0 {
-				break
-			}
-			changed = append(changed, diff(after, again)...)
-			after = again
-		}
-
 		var todo change
 		var first string
 		for _, p := range changed {
@@ -205,18 +190,19 @@ func (r *runner) cmdRun(ctx context.Context) error {
 			}
 			todo |= c
 		}
-		if todo != 0 {
-			if rel, err := filepath.Rel(r.dir, first); err == nil {
-				first = rel
-			}
-			r.say("changed: %s", filepath.ToSlash(first))
-			r.act(ctx, todo, keel, keelWritable, restart)
+		todo = withRecovery(todo, server != nil)
+		if todo == 0 {
+			continue
 		}
-		// Take the baseline after acting, so files the runner itself wrote
-		// (generated code, CSS) do not trigger another round.
-		if before, err = snapshot(roots); err != nil {
-			return err
+		if rel, err := filepath.Rel(r.dir, first); err == nil {
+			first = rel
 		}
+		r.say("changed: %s", filepath.ToSlash(first))
+		// Files the runner writes while acting (generated code, the built
+		// stylesheet) are classified as "nothing to do", so they cause no
+		// second round; anything the developer saves meanwhile is picked up
+		// by the next call to changes.
+		r.act(ctx, todo, keel, keelWritable, restart)
 	}
 }
 

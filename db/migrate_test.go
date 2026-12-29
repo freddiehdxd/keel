@@ -3,13 +3,16 @@ package db_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/freddiehdxd/keel/config"
 	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/keeltest"
 )
@@ -348,5 +351,196 @@ func TestOpenFailsFastWhenServerIsUnreachable(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("error leaks the password: %v", err)
+	}
+}
+
+// rawPool connects to the test database the way a caller who did not go
+// through db.Open would, with no session settings applied.
+func rawPool(t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	raw, err := pgxpool.New(context.Background(), keeltest.DatabaseURL(t, pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(raw.Close)
+	return raw
+}
+
+// Postgres' default search_path is "$user", public. Keel creates a schema
+// named "keel", so a database role that happens to be called "keel" would
+// have its unqualified site tables captured by Keel's schema. The same
+// happens with any schema named after the role.
+func TestSiteTablesLandInPublicWhateverTheRoleIsCalled(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	var user string
+	if err := pool.QueryRow(ctx, `select current_user`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "create schema if not exists "+pgx.Identifier{user}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawPool(t, pool)
+	if _, err := db.Migrate(ctx, raw, files("site", map[string]string{"0001_things.sql": "create table things (id int);"})); err != nil {
+		t.Fatal(err)
+	}
+	if !tableExists(t, pool, "public.things") {
+		t.Fatalf("the site's table was not created in schema public (role %q)", user)
+	}
+	if tableExists(t, pool, "keel.things") {
+		t.Fatal("the site's table was created in Keel's schema")
+	}
+}
+
+func TestOpenPinsSearchPathToPublic(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	url := keeltest.DatabaseURL(t, pool)
+
+	opened, err := db.Open(ctx, db.Config{URL: config.Secret(url), MaxConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	var path string
+	if err := opened.QueryRow(ctx, `show search_path`).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if path != "public" {
+		t.Fatalf("search_path = %q, want public", path)
+	}
+
+	// A site that sets its own search_path in the URL keeps it.
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	custom, err := db.Open(ctx, db.Config{URL: config.Secret(url + sep + "search_path=pg_catalog"), MaxConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer custom.Close()
+	if err := custom.QueryRow(ctx, `show search_path`).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if path != "pg_catalog" {
+		t.Fatalf("an explicit search_path was overridden: %q", path)
+	}
+}
+
+// A migration may change session settings (pg_dump output does). The
+// connection Migrate used must not go back into the pool carrying them.
+func TestMigrateDoesNotLeakSessionStateIntoThePool(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	src := files("site", map[string]string{
+		"0001_t.sql": "create table t (id int);\nselect pg_catalog.set_config('search_path', '', false);\nset statement_timeout = '1ms';",
+	})
+	if _, err := db.Migrate(ctx, pool, src); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		if _, err := pool.Exec(ctx, `insert into t (id) select g from generate_series(1, 2000) g`); err != nil {
+			t.Fatalf("query %d after Migrate failed; the migration's session settings leaked into the pool: %v", i, err)
+		}
+	}
+}
+
+func TestTransactionControlInAMigrationIsRejectedBeforeAnythingRuns(t *testing.T) {
+	bad := map[string]string{
+		"commit":                 "begin;\ncreate table half (id int);\ncommit;\ncreate table b (id int);\ninsert into nope values (1);",
+		"rollback":               "create table half (id int);\nrollback;",
+		"end":                    "create table half (id int);\nEND;",
+		"start transaction":      "create table half (id int);\nStart  Transaction;",
+		"abort":                  "create table half (id int);\nabort;",
+		"after comments":         "-- a note\n/* a block /* nested */ comment */ COMMIT;\ncreate table half (id int);",
+		"commit work":            "create table half (id int);\ncommit work;",
+		"no-transaction + begin": "-- keel:no-transaction\nbegin;\ncreate table half (id int);",
+	}
+	for name, sql := range bad {
+		t.Run(name, func(t *testing.T) {
+			pool := keeltest.NewDB(t)
+			ctx := context.Background()
+			applied, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_bad.sql": sql}))
+			if !errors.Is(err, db.ErrTransactionControl) {
+				t.Fatalf("err = %v, want ErrTransactionControl", err)
+			}
+			if len(applied) != 0 {
+				t.Fatalf("applied = %+v", applied)
+			}
+			if tableExists(t, pool, "public.half") {
+				t.Fatal("part of the rejected file was applied")
+			}
+			if tableExists(t, pool, "keel.migrations") {
+				if got := recorded(t, pool); len(got) != 0 {
+					t.Fatalf("recorded = %v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestTransactionWordsInsideCodeAndTextAreAllowed(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	sql := strings.Join([]string{
+		"create function one() returns int language plpgsql as $fn$",
+		"begin",
+		"  return 1; -- commit;",
+		"end;",
+		"$fn$;",
+		"create function two() returns int language sql begin atomic select 2; end;",
+		"create table notes (body text default 'commit; rollback; it''s fine');",
+		`create table "begin" (id int);`,
+		"-- commit;",
+		"/* rollback; */",
+		"do $$ begin perform 1; end $$;",
+		"savepoint sp; release savepoint sp;",
+		"savepoint sp2; rollback to savepoint sp2;",
+		"insert into notes (body) values (E'a\\'b; commit;');",
+	}, "\n")
+	if _, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_ok.sql": sql})); err != nil {
+		t.Fatalf("a legitimate migration was rejected: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `select one() + two()`).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("functions: %d, %v", n, err)
+	}
+}
+
+func TestConnectErrorsNeverCarryPartsOfTheURL(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	good := keeltest.DatabaseURL(t, pool)
+
+	// A password with an unencoded slash makes the URL parse differently, so
+	// a piece of the password lands in the "database" field.
+	_, err := db.Open(ctx, db.Config{URL: "postgres://someone:123/sekritfragment@127.0.0.1:1/db", MaxConns: 1})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "sekritfragment") {
+		t.Fatalf("a piece of the password reached the error: %v", err)
+	}
+
+	// Wrong database name: the message says what is wrong without the name.
+	u, perr := url.Parse(good)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	missing := *u
+	missing.Path = "/keel_test_does_not_exist_zz"
+	_, err = db.Open(ctx, db.Config{URL: config.Secret(missing.String()), MaxConns: 1})
+	if err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("err = %v, want a message saying the database does not exist", err)
+	}
+	if strings.Contains(err.Error(), "keel_test_does_not_exist_zz") {
+		t.Fatalf("the error repeats a value from the URL: %v", err)
+	}
+
+	// Nothing listening.
+	_, err = db.Open(ctx, db.Config{URL: "postgres://someone:hunter2@127.0.0.1:1/db", MaxConns: 1})
+	if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "someone") {
+		t.Fatalf("err = %v", err)
 	}
 }

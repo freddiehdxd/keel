@@ -301,6 +301,36 @@ taken by the native ones.
 8. The work is committed. After the owner approves, it is pushed to the private
    repo.
 
+## Changes made while building
+
+These came out of building and of an independent review of the finished
+branch. None changes the intent above.
+
+- Tailwind accepted the absolute Windows `@source` path, including spaces, `@`
+  and read-only files, so the mirror-folder fallback was not needed.
+- templ stamps each generated file with its template's path relative to the
+  folder generation ran in. Each module is therefore always generated from its
+  own root, so the committed output does not depend on who ran it.
+- Built CSS goes to `assets/static/css/site.css`, inside the one folder a site
+  embeds, and is git-ignored. The server refuses to start without it.
+- Every connection pins `search_path` to `public`. Without this, a database
+  role named `keel` would create site tables in Keel's schema.
+- Migrations run on a connection that is closed afterwards, and a file that
+  contains a transaction statement (BEGIN, COMMIT and so on) is rejected
+  before anything runs.
+- Connection errors are fixed messages chosen by error type. They repeat
+  nothing from the connection string.
+- A server tells open streams when it is stopping (`web.ShuttingDown`), so a
+  live-reload tab does not delay shutdown.
+- The production build passes an explicit empty `-tags=`, because clearing
+  `GOFLAGS` in the environment does not override a value stored with
+  `go env -w`.
+- `devkit` gained a `vuln` command (govulncheck v1.11.0).
+- `golang.org/x/text` is raised to v0.45.0 to clear two known vulnerabilities
+  in the version pgx asks for.
+- `web.NewHealth` takes a logger, and URLs without a hash are served with
+  `no-cache` and an ETag (CSS files need them for relative references).
+
 ## Left to the builder
 
 File and function names inside packages, the exact polling interval and

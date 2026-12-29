@@ -52,9 +52,17 @@ var ErrChanged = errors.New("an applied migration was changed")
 // applied in the same source. Renumber it above the highest applied number.
 var ErrOutOfOrder = errors.New("a new migration is numbered below an applied one")
 
+// ErrTransactionControl means a migration file contains a statement that
+// begins or ends a transaction (BEGIN, COMMIT, ROLLBACK and the like).
+// Migrate wraps each file in its own transaction; a file that commits by
+// itself could be left half-applied. Remove the statement.
+var ErrTransactionControl = errors.New("a migration contains a transaction statement")
+
 // noTransactionDirective, as the first line of a file, makes the file run
 // outside a transaction. It is for statements such as CREATE INDEX
-// CONCURRENTLY, and such a file should hold a single statement.
+// CONCURRENTLY. Such a file should hold a single statement and be safe to
+// run twice (use IF NOT EXISTS), because if the process dies after the
+// statement and before its tracking row is written, the next run repeats it.
 const noTransactionDirective = "-- keel:no-transaction"
 
 // advisoryLockKey serializes migration runs across processes. The value is
@@ -120,6 +128,9 @@ func load(sources []Source) (map[string][]loaded, error) {
 			sql := string(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
 			if strings.TrimSpace(sql) == "" {
 				return nil, fmt.Errorf("%s: %s is empty", src.Name, e.Name())
+			}
+			if stmt := transactionControl(sql); stmt != "" {
+				return nil, fmt.Errorf("%w: %s: %s contains %s; Migrate already runs each file in a transaction", ErrTransactionControl, src.Name, e.Name(), stmt)
 			}
 			firstLine, _, _ := strings.Cut(sql, "\n")
 			list = append(list, loaded{
@@ -207,7 +218,13 @@ func plan(source string, list []loaded, applied map[int]appliedRow) ([]loaded, e
 // file whose first line is "-- keel:no-transaction" runs outside a
 // transaction. A Postgres advisory lock makes concurrent calls, including
 // calls from other processes, take turns. All sources are validated, and all
-// history checked, before the first file runs.
+// history checked, before the first file runs. Files may not contain
+// transaction statements such as BEGIN or COMMIT (ErrTransactionControl).
+//
+// Unqualified names in a file refer to schema public, unless the connection
+// string sets its own search_path. Migrations run on a connection that is
+// closed afterwards, so session settings a file changes never reach the
+// pool's other connections.
 //
 // Applied migrations are recorded in keel.migrations with a checksum. Editing
 // or removing an applied file returns ErrChanged; adding a file numbered
@@ -219,22 +236,30 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, sources ...Source) ([]Migr
 		return nil, err
 	}
 
-	conn, err := pool.Acquire(ctx)
+	// Migrations run on a connection of their own that is closed afterwards
+	// instead of going back to the pool. A migration may change session
+	// settings (pg_dump output sets search_path, for example), and those must
+	// not leak into the queries the site runs later. Closing the connection
+	// also releases the lock below, whatever happens.
+	acquired, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	defer conn.Release()
+	conn := acquired.Hijack()
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+
+	// Unqualified names in migration files must mean schema public. Postgres'
+	// default search_path starts with a schema named after the role, so a
+	// role called "keel" would otherwise create site tables in Keel's schema.
+	if pool.Config().ConnConfig.RuntimeParams["search_path"] == "" {
+		if _, err := conn.Exec(ctx, `set search_path to public`); err != nil {
+			return nil, fmt.Errorf("migrate: set search_path: %w", err)
+		}
+	}
 
 	if _, err := conn.Exec(ctx, `select pg_advisory_lock($1)`, advisoryLockKey); err != nil {
 		return nil, fmt.Errorf("migrate: take lock: %w", err)
 	}
-	defer func() {
-		// Release the lock even if ctx was cancelled; if this fails the
-		// connection is closed, which also releases a session lock.
-		if _, err := conn.Exec(context.WithoutCancel(ctx), `select pg_advisory_unlock($1)`, advisoryLockKey); err != nil {
-			_ = conn.Conn().Close(context.WithoutCancel(ctx))
-		}
-	}()
 
 	const bootstrap = `
 create schema if not exists keel;
@@ -246,7 +271,7 @@ create table if not exists keel.migrations (
 	applied_at timestamptz not null default now(),
 	primary key (source, version)
 );`
-	if _, err := conn.Conn().PgConn().Exec(ctx, bootstrap).ReadAll(); err != nil {
+	if _, err := conn.PgConn().Exec(ctx, bootstrap).ReadAll(); err != nil {
 		return nil, fmt.Errorf("migrate: create tracking table: %w", err)
 	}
 
@@ -266,7 +291,7 @@ create table if not exists keel.migrations (
 
 	var done []Migration
 	for _, m := range todo {
-		if err := apply(ctx, conn.Conn(), m); err != nil {
+		if err := apply(ctx, conn, m); err != nil {
 			return done, fmt.Errorf("%s: %s: %w", m.Source, m.File(), err)
 		}
 		done = append(done, m.Migration)
@@ -276,11 +301,23 @@ create table if not exists keel.migrations (
 
 const recordSQL = `insert into keel.migrations (source, version, name, checksum) values ($1, $2, $3, $4)`
 
-// apply runs one migration file and records it.
+// Transaction states reported by Postgres after a command.
+const (
+	txIdle          = 'I' // not in a transaction
+	txInTransaction = 'T' // in a transaction, no error
+)
+
+// apply runs one migration file and records it. Files were already checked
+// for transaction statements when they were loaded; the state checks here
+// are a second line of defence for anything that check does not recognise.
 func apply(ctx context.Context, conn *pgx.Conn, m loaded) error {
 	if m.noTx {
 		if _, err := conn.PgConn().Exec(ctx, m.sql).ReadAll(); err != nil {
 			return err
+		}
+		if conn.PgConn().TxStatus() != txIdle {
+			_, _ = conn.PgConn().Exec(context.WithoutCancel(ctx), "rollback").ReadAll()
+			return fmt.Errorf("%w: the file left a transaction open; nothing was recorded", ErrTransactionControl)
 		}
 		_, err := conn.Exec(ctx, recordSQL, m.Source, m.Version, m.Name, m.checksum)
 		return err
@@ -293,6 +330,9 @@ func apply(ctx context.Context, conn *pgx.Conn, m loaded) error {
 	// The simple protocol lets one file hold several statements.
 	if _, err := conn.PgConn().Exec(ctx, m.sql).ReadAll(); err != nil {
 		return err
+	}
+	if conn.PgConn().TxStatus() != txInTransaction {
+		return fmt.Errorf("%w: the file ended the transaction it was running in, so part of it may already be committed", ErrTransactionControl)
 	}
 	if _, err := tx.Exec(ctx, recordSQL, m.Source, m.Version, m.Name, m.checksum); err != nil {
 		return err

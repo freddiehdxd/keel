@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/web"
 )
 
 // Compiled reports whether this binary contains dev-only code. It is true
@@ -67,6 +68,10 @@ func reloadStream(reloadFile string) http.HandlerFunc {
 		for {
 			select {
 			case <-r.Context().Done():
+				return
+			case <-web.ShuttingDown(r.Context()):
+				// The server is stopping; end the stream so shutdown does
+				// not wait for it. The browser reconnects to the new server.
 				return
 			case <-heartbeat.C:
 				fmt.Fprint(w, ": keep-alive\n\n")

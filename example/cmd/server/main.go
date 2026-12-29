@@ -118,6 +118,9 @@ func run(args []string) int {
 		}
 
 		staticFiles, err := siteAssets(env)
+		if err == nil {
+			err = site.CheckAssets(staticFiles)
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

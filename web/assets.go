@@ -151,6 +151,14 @@ func (a *Assets) lookup(name string) (hash string, data []byte, ok bool) {
 	return hash, nil, ok
 }
 
+// Has reports whether an asset with this name exists. A site uses it at
+// startup to refuse to run without a file it cannot work without, such as its
+// stylesheet.
+func (a *Assets) Has(name string) bool {
+	_, _, ok := a.lookup(strings.TrimPrefix(name, "/"))
+	return ok
+}
+
 // Path returns the URL for an asset, with its content hash inserted before
 // the extension: Path("css/site.css") is "/static/css/site.3f2a9c1b77aa.css".
 // Templates always go through Path instead of writing asset URLs by hand. A

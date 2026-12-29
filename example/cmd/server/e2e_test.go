@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,34 +11,53 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/freddiehdxd/keel/devkit"
 	"github.com/freddiehdxd/keel/keeltest"
 )
 
 // These tests build the real server binary and run it as a separate process,
 // the way it runs in production.
 
+// buildCSS builds the site's stylesheet the way the build command does, so
+// the binary under test embeds it.
+func buildCSS(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	siteDir, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keel, err := devkit.ModuleDir(ctx, siteDir, devkit.KeelModule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devkit.WriteKeelCSS(siteDir, keel); err != nil {
+		t.Fatal(err)
+	}
+	if err := devkit.BuildCSS(ctx, siteDir, "assets/css/site.css", "assets/static/css/site.css", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // buildServer compiles the server into a temp folder. tags is "" for a
 // production build or "keeldev" for a development build.
 func buildServer(t *testing.T, tags string) string {
 	t.Helper()
+	buildCSS(t)
 	name := "server"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	bin := filepath.Join(t.TempDir(), name)
-	args := []string{"build", "-o", bin}
-	if tags != "" {
-		args = append(args, "-tags", tags)
-	}
-	args = append(args, ".")
-	cmd := exec.Command("go", args...)
-	// Build exactly what the build command builds: no tags from the outside.
-	cmd.Env = append(os.Environ(), "GOFLAGS=")
+	// "-tags=" with nothing after it is how the build command makes sure no
+	// tag from the developer's Go settings gets in.
+	cmd := exec.Command("go", "build", "-tags="+tags, "-o", bin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -188,6 +208,24 @@ func TestProductionBinary(t *testing.T) {
 		if strings.Contains(body, "dev/reload") {
 			t.Fatal("the production home page links the live-reload script")
 		}
+		// The page links a hashed stylesheet, and that stylesheet contains a
+		// class that only Keel's layout uses: the site's Tailwind build found
+		// the classes inside Keel.
+		cssURL := regexp.MustCompile(`/static/css/site\.[0-9a-f]{12}\.css`).FindString(body)
+		if cssURL == "" {
+			t.Fatalf("home page links no hashed stylesheet:\n%s", body)
+		}
+		cssCode, css, cssHeader := fetch(t, base+cssURL)
+		if cssCode != 200 || !strings.Contains(cssHeader.Get("Cache-Control"), "immutable") {
+			t.Fatalf("stylesheet: %d, Cache-Control %q", cssCode, cssHeader.Get("Cache-Control"))
+		}
+		if !strings.Contains(css, ".antialiased") {
+			t.Fatal("the stylesheet lacks .antialiased, a class used only inside Keel's layout")
+		}
+		if !strings.Contains(css, "--keel-accent") {
+			t.Fatal("the stylesheet lacks Keel's design tokens")
+		}
+
 		if code, _, _ := fetch(t, base+"/dev/reload"); code != 404 {
 			t.Fatalf("/dev/reload returned %d from a production binary", code)
 		}

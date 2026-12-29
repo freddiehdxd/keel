@@ -14,16 +14,20 @@ phase 1 site on the internet.
 |------------|--------------|-------|
 | Loopback only | The server listens on `127.0.0.1` and nothing else. The address is a constant; only the port is a setting. | `web/server.go` (`loopback`, `listenLoopback`, `Run`) |
 | Server timeouts | Header, read, write and idle timeouts and a header size limit are always set, so slow clients cannot hold connections open. | `web/server.go` (`serve`) |
-| Graceful shutdown | On a stop signal, open requests finish before the process exits. | `web/server.go` (`serve`) |
-| Dev code absent from production | Dev-only code is compiled only with the `keeldev` build tag. The build command never passes the tag and clears `GOFLAGS`. | `devmode/on.go`, `devmode/off.go`, `ui/assets_dev.go`, `ui/assets_prod.go`, `devkit/build.go` |
+| Graceful shutdown | On a stop signal, open requests finish before the process exits. Streaming responses are told the server is stopping so they end at once. | `web/server.go` (`serve`, `ShuttingDown`) |
+| Dev code absent from production | Dev-only code is compiled only with the `keeldev` build tag. The build command passes an explicit empty `-tags=`, which overrides a tag set in the `GOFLAGS` variable or stored with `go env -w`. | `devmode/on.go`, `devmode/off.go`, `ui/assets_dev.go`, `ui/assets_prod.go`, `devkit/build.go` (`compileProduction`) |
 | Dev binary refuses production | A binary built with dev code exits at startup unless `KEEL_ENV=development`. | `devmode/devmode.go` (`Check`), called in `example/cmd/server/main.go` |
 | Production by default | An unset `KEEL_ENV` means production. | `config/loader.go` (`Env`) |
 | Secrets from the environment only | The server reads the process environment and never a `.env` file. `.env` is read only by the dev runner and is git-ignored. | `config/loader.go`, `devkit/env.go`, `.gitignore` |
 | Secrets never printed | The `Secret` type prints as `[redacted]` under every `fmt` verb, `slog` and JSON. Config errors name settings and never include values. | `config/secret.go`, `config/loader.go` (`Err`) |
-| Database URL kept out of errors | A bad connection string produces a fixed message; pgx's own text is dropped. | `db/db.go` (`Open`) |
+| Database URL kept out of errors | A bad connection string or a failed connection produces a fixed message chosen by error type; pgx's own text, which repeats the host, user and database (and, for a password with an unencoded `/` or `@`, pieces of the password), is dropped. The doctor command prints nothing from the URL either. | `db/db.go` (`Open`, `DescribeConnectError`), `devkit/doctor.go` |
+| Site tables stay out of Keel's schema | Every connection pins `search_path` to `public`, so a database role that happens to be named `keel` cannot read or write Keel's schema through unqualified names. | `db/db.go` (`PinSearchPath`), `db/migrate.go` (`Migrate`) |
 | Parameterized SQL | Every query passes values as parameters. The two statements that must name a database (`CREATE DATABASE`, `DROP DATABASE`, tests only) check the name against a strict pattern and quote it as an identifier. | `db/migrate.go`, `keeltest/db.go` (`checkTestDBName`), `example/internal/site/handlers.go` |
 | Migration integrity | Applied migrations are recorded with a checksum; an edited or removed applied file stops the run. Each file and its tracking row share one transaction. A database-level lock serializes runs. | `db/migrate.go` |
+| Migrations cannot half-apply | A file containing `BEGIN`, `COMMIT`, `ROLLBACK` or similar is rejected before anything runs, and the transaction state is checked again after each file. | `db/sqlscan.go` (`transactionControl`), `db/migrate.go` (`apply`) |
+| Migration session isolated | Migrations run on a connection that is closed afterwards, so session settings changed by a migration never reach the site's queries. | `db/migrate.go` (`Migrate`) |
 | No serving a stale schema | The server refuses to start while migrations are waiting. | `example/cmd/server/main.go` |
+| No serving a half-built binary | The server refuses to start if its stylesheet was not embedded. | `example/internal/site/site.go` (`CheckAssets`) |
 | Tests cannot touch real data | Tests use `KEEL_TEST_DATABASE_URL`, create a throwaway `keel_test_*` database, and refuse to create or drop any other name. | `keeltest/db.go` |
 | Output escaping | Pages are templ components, which escape all dynamic text and attributes. Nothing bypasses templ's escaping. | `ui/base.templ`, `example/internal/site/home.templ` |
 | No inline code in pages | Pages contain no inline scripts, styles or event handlers, so they are ready for a strict Content Security Policy. A test enforces it. | `ui/ui_test.go` (`TestBaseHasNoInlineCode`) |
@@ -53,6 +57,14 @@ phase 1 site on the internet.
   How that fits a strict Content Security Policy is decided in phase 2.
 - If the dev runner is killed abruptly on Windows (not with Ctrl+C), the dev
   server it started can keep running and hold its port.
+- After a panic, response headers the handler had already set (such as
+  `Content-Length`) are kept on the 500 response.
+- `web.Recover` must sit inside `web.LogRequests` (the order the example site
+  uses) for a panic to be logged as status 500.
+- Embedded asset names are case-sensitive; on Windows the development server
+  is not, so a wrong-case name works locally and is 404 in production.
+- `CREATE SCHEMA IF NOT EXISTS keel` runs on every migrate, which needs the
+  CREATE privilege on the database. Server roles are decided in phase 10.
 
 ## Reporting a problem
 

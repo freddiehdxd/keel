@@ -15,11 +15,14 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
   itself wherever it is printed. An unset `KEEL_ENV` means production.
 - `db`: pgx connection pool, and a forward-only migration runner with
   per-source numbering, checksums, one transaction per file and a database
-  lock. Keel's tables live in the Postgres schema `keel`.
+  lock. Keel's tables live in the Postgres schema `keel`; connections pin
+  `search_path` to `public`. Migration files may not contain transaction
+  statements. Connection errors never repeat anything from the URL.
 - `keeltest`: a throwaway `keel_test_*` database per test.
-- `web`: loopback-only server with graceful shutdown, request IDs, request
-  logging, panic recovery, health checks, htmx 4 header helpers and static
-  assets served under content-hashed URLs.
+- `web`: loopback-only server with graceful shutdown (streams learn about it
+  through `web.ShuttingDown`), request IDs, request logging, panic recovery,
+  health checks, htmx 4 header helpers and static assets served under
+  content-hashed URLs.
 - `devmode`: the gate for dev-only code (build tag `keeldev` plus
   `KEEL_ENV=development`), with a live-reload event stream.
 - `ui`: base page layout, placeholder design tokens and htmx 4.0.2 vendored

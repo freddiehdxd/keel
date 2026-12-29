@@ -4,6 +4,7 @@ package site
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -25,6 +26,21 @@ func Migrations() []db.Source {
 	return []db.Source{
 		{Name: "site", FS: migrations.FS},
 	}
+}
+
+// Stylesheet is the asset name of the site's built CSS.
+const Stylesheet = "css/site.css"
+
+// CheckAssets returns an error if a file the site cannot work without is
+// missing. The stylesheet is built by the dev runner and is not committed, so
+// a binary compiled with a plain "go build" on a fresh clone would not have
+// it; the server refuses to start in that case instead of serving an
+// unstyled site.
+func CheckAssets(a *web.Assets) error {
+	if !a.Has(Stylesheet) {
+		return errors.New("the stylesheet " + Stylesheet + " is missing: build with \"go run ./cmd/dev build\" (or start with \"go run ./cmd/dev run\"), which compiles the CSS first")
+	}
+	return nil
 }
 
 // App holds what the handlers need.
@@ -68,6 +84,7 @@ func (a *App) page(title, description string) ui.Page {
 	return ui.Page{
 		Title:       title,
 		Description: description,
+		Stylesheet:  Stylesheet,
 		Assets:      a.Assets,
 		Dev:         devmode.Enabled(a.Env),
 	}

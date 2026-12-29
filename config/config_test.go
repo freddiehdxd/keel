@@ -255,3 +255,27 @@ func TestParseDotEnvErrors(t *testing.T) {
 		}
 	}
 }
+
+// Windows editors can put a byte-order mark at the start of a file.
+func TestParseDotEnvIgnoresByteOrderMark(t *testing.T) {
+	got, err := ParseDotEnv(strings.NewReader("\uFEFFPORT=9000\r\nNAME=x\r\n"))
+	if err != nil {
+		t.Fatalf("a .env saved with a byte-order mark was rejected: %v", err)
+	}
+	if got["PORT"] != "9000" || got["NAME"] != "x" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestParseDotEnvEmptyValueWithComment(t *testing.T) {
+	got, err := ParseDotEnv(strings.NewReader("A= # optional\nB=\t# also a comment\nC=#not-a-comment\nD= value # c\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A": "", "B": "", "C": "#not-a-comment", "D": "value"}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s = %q, want %q", k, got[k], w)
+		}
+	}
+}

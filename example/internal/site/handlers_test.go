@@ -145,6 +145,26 @@ func TestStaticAssetsAndNotFound(t *testing.T) {
 	}
 }
 
+// The stylesheet is built by the dev runner and is not committed. A binary
+// compiled without it (plain "go build" on a fresh clone) must refuse to
+// start instead of serving an unstyled site.
+func TestCheckAssetsRequiresTheStylesheet(t *testing.T) {
+	without, err := web.NewAssets(ui.Assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := site.CheckAssets(without); err == nil || !strings.Contains(err.Error(), "css/site.css") {
+		t.Fatalf("err = %v, want an error naming css/site.css", err)
+	}
+	with, err := web.NewAssets(ui.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := site.CheckAssets(with); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSeedIsIdempotent(t *testing.T) {
 	app, _ := newApp(t)
 	ctx := context.Background()

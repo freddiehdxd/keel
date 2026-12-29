@@ -5,6 +5,8 @@ package devmode
 import (
 	"bufio"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/web"
 )
 
 type fakeRouter struct {
@@ -103,4 +106,38 @@ func TestReloadStreamSendsHelloThenReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("reload")
+}
+
+func TestReloadStreamEndsWhenTheServerStops(t *testing.T) {
+	r := &fakeRouter{}
+	Mount(r, config.Development, filepath.Join(t.TempDir(), "reload"))
+	stopping := make(chan struct{})
+	srv := httptest.NewUnstartedServer(r.handler)
+	srv.Config.BaseContext = func(net.Listener) context.Context {
+		return web.WithShutdownSignal(context.Background(), stopping)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	ended := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		t.Fatal("the stream ended before the server was told to stop")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(stopping)
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the live-reload stream stayed open after the server began stopping; shutdown would hang on it")
+	}
 }

@@ -19,6 +19,7 @@ import (
 //     escapes \n, \r, \t, \\ and \".
 //   - A single-quoted value is taken exactly as written.
 //   - Values are not expanded: $VAR stays as text.
+//   - A byte-order mark at the start of the file is ignored.
 //
 // Errors name the line number and never include the value.
 func ParseDotEnv(r io.Reader) (map[string]string, error) {
@@ -28,7 +29,12 @@ func ParseDotEnv(r io.Reader) (map[string]string, error) {
 	lineNo := 0
 	for sc.Scan() {
 		lineNo++
-		line := strings.TrimSpace(strings.TrimSuffix(sc.Text(), "\r"))
+		text := sc.Text()
+		if lineNo == 1 {
+			// Some Windows editors start a file with a byte-order mark.
+			text = strings.TrimPrefix(text, "\uFEFF")
+		}
+		line := strings.TrimSpace(strings.TrimSuffix(text, "\r"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -42,6 +48,11 @@ func ParseDotEnv(r io.Reader) (map[string]string, error) {
 		key = strings.TrimSpace(key)
 		if !validEnvKey(key) {
 			return nil, fmt.Errorf("line %d: invalid setting name", lineNo)
+		}
+		// "KEY= # note" is an empty value with a comment. "KEY=#abc" is the
+		// value "#abc": a # counts as a comment only after whitespace.
+		if trimmed := strings.TrimLeft(rawValue, " \t"); len(trimmed) < len(rawValue) && strings.HasPrefix(trimmed, "#") {
+			rawValue = ""
 		}
 		value, err := parseDotEnvValue(strings.TrimSpace(rawValue))
 		if err != nil {

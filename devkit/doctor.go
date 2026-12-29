@@ -76,23 +76,23 @@ func (r *runner) cmdDoctor(ctx context.Context) error {
 	case dbURL == "":
 		bad("DATABASE_URL is not set", "set it in .env, for example postgres://USER:PASSWORD@127.0.0.1:5432/DBNAME?sslmode=disable")
 	default:
-		host, dbName, parseErr := postgresAddr(dbURL)
+		host, parseErr := postgresAddr(dbURL)
 		if parseErr != nil {
 			bad("DATABASE_URL is not a postgres:// URL", "use the form postgres://USER:PASSWORD@127.0.0.1:5432/DBNAME?sslmode=disable")
 			break
 		}
 		conn, dialErr := net.DialTimeout("tcp", host, 3*time.Second)
 		if dialErr != nil {
-			bad("nothing is listening at "+host, "start Postgres, or correct the host and port in DATABASE_URL")
+			bad("nothing is listening at the host and port in DATABASE_URL", "start Postgres, or correct the host and port in DATABASE_URL")
 			break
 		}
 		_ = conn.Close()
-		ok("Postgres is listening at %s", host)
+		ok("Postgres is listening at the host and port in DATABASE_URL")
 		if err := r.serverCommand(ctx, "check"); err != nil {
 			bad("the site could not use the database (see the message above)",
-				fmt.Sprintf("if the database %q does not exist, create it: createdb -h HOST -p PORT -U USER %s. Otherwise check the user and password in DATABASE_URL", dbName, dbName))
+				"if the database does not exist, create it: createdb -h HOST -p PORT -U USER DBNAME. Otherwise check the user and password in DATABASE_URL; special characters in the password must be percent-encoded")
 		} else {
-			ok("the site can log in to database %q", dbName)
+			ok("the site can log in to its database")
 		}
 	}
 
@@ -115,16 +115,18 @@ func (r *runner) cmdDoctor(ctx context.Context) error {
 	return nil
 }
 
-// postgresAddr returns the host:port and database name from a Postgres URL.
-// It never returns any part of the URL in an error.
-func postgresAddr(raw string) (hostPort, database string, err error) {
+// postgresAddr returns the host:port to dial from a Postgres URL. The result
+// is used to connect and is never printed: when a password contains an
+// unencoded "/" or "@", the URL parses differently and pieces of the password
+// end up in the host, port or database fields.
+func postgresAddr(raw string) (hostPort string, err error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" {
-		return "", "", errors.New("not a postgres URL")
+		return "", errors.New("not a postgres URL")
 	}
 	port := u.Port()
 	if port == "" {
 		port = "5432"
 	}
-	return net.JoinHostPort(u.Hostname(), port), strings.TrimPrefix(u.Path, "/"), nil
+	return net.JoinHostPort(u.Hostname(), port), nil
 }

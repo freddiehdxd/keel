@@ -75,6 +75,36 @@ func Run(ctx context.Context, cfg Config, h http.Handler, log *slog.Logger) erro
 	return serve(ctx, ln, cfg, h, log)
 }
 
+// shutdownKey is the context key for the server's shutdown signal.
+type shutdownKey struct{}
+
+// WithShutdownSignal returns a context carrying a channel that is closed when
+// the server begins to shut down. Run puts one into every request's context;
+// tests of streaming handlers use this function to supply their own.
+func WithShutdownSignal(ctx context.Context, stopping <-chan struct{}) context.Context {
+	return context.WithValue(ctx, shutdownKey{}, stopping)
+}
+
+// ShuttingDown returns a channel that is closed when the server handling this
+// request begins to shut down. A handler that keeps its response open, such
+// as a server-sent events stream, must select on it and return, otherwise
+// every restart would wait out the full shutdown timeout:
+//
+//	select {
+//	case <-web.ShuttingDown(r.Context()):
+//		return
+//	case <-r.Context().Done():
+//		return
+//	case msg := <-events:
+//		...
+//	}
+//
+// On a context that did not come from Run the channel never closes.
+func ShuttingDown(ctx context.Context) <-chan struct{} {
+	ch, _ := ctx.Value(shutdownKey{}).(<-chan struct{})
+	return ch
+}
+
 // serve runs the server on ln until ctx is done, then shuts down gracefully.
 func serve(ctx context.Context, ln net.Listener, cfg Config, h http.Handler, log *slog.Logger) error {
 	srv := &http.Server{
@@ -85,6 +115,11 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, h http.Handler, log
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	stopping := make(chan struct{})
+	var stoppingSignal <-chan struct{} = stopping
+	srv.BaseContext = func(net.Listener) context.Context {
+		return WithShutdownSignal(context.Background(), stoppingSignal)
 	}
 	failed := make(chan error, 1)
 	go func() {
@@ -105,6 +140,8 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, h http.Handler, log
 		timeout = 15 * time.Second
 	}
 	log.Info("server stopping", "drain_timeout", timeout.String())
+	// Tell open streams to finish; ordinary requests simply run to the end.
+	close(stopping)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
