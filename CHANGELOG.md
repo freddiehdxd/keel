@@ -8,6 +8,14 @@ their own **Breaking** heading in the release that makes them.
 
 ### Added
 
+- Sites migrating existing accounts can opt into `auth.Options.VerifyLegacyPassword`.
+  Prefix each imported hash with `$legacy$`. Keel passes the original encoding and
+  submitted password to the site after login limits, then upgrades a match to
+  Argon2id before issuing a session or asking for a second factor. Native
+  passwords never fall back to this verifier.
+- `authweb.Config.ResolveUsername` lets a site accept usernames as well as email
+  addresses on the login form. Both identifiers use the same account limits.
+
 - MIT licenses for Keel and the starter, contribution guidelines, issue
   templates and instructions for reporting security problems privately.
 - `jobs.EveryAfter` lets interval jobs delay their first run. New backup

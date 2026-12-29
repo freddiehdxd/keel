@@ -280,7 +280,7 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 	if u != nil && u.passwordHash != "" {
 		stored = u.passwordHash
 	}
-	ok, rehash, err := s.hasher.verify(ctx, stored, password)
+	ok, rehash, err := s.verifyLoginPassword(ctx, stored, password)
 	if err != nil && ctx.Err() != nil {
 		return LoginResult{}, ErrUnavailable
 	}
@@ -302,11 +302,19 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 	}
 
 	if rehash {
-		// The stored hash was made with weaker settings than today's.
-		if fresh, err := s.hasher.hash(ctx, password); err == nil {
-			if _, err := s.pool.Exec(ctx, `update keel.users set password_hash = $2, updated_at = $3 where id = $1`, u.id, fresh, s.now()); err != nil {
-				s.log.Error("could not store the upgraded password hash", "error", err.Error())
-			}
+		// Do not overwrite a concurrent password reset or issue a session
+		// from a credential that has since been replaced.
+		fresh, err := s.hasher.hash(ctx, password)
+		if err != nil {
+			return LoginResult{}, ErrUnavailable
+		}
+		result, err := s.pool.Exec(ctx, `update keel.users set password_hash = $2, updated_at = $3
+                where id = $1 and password_hash = $4 and suspended_at is null`, u.id, fresh, s.now(), stored)
+		if err != nil {
+			return LoginResult{}, ErrUnavailable
+		}
+		if result.RowsAffected() != 1 {
+			return LoginResult{}, ErrInvalidCredentials
 		}
 	}
 	if u.twoFactor {
@@ -318,6 +326,32 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 		return s.startPending(ctx, u, m, "password")
 	}
 	return s.startSession(ctx, u, known, m, "password", false)
+}
+
+// verifyLoginPassword keeps legacy checks behind the normal login limits.
+// A wrong password still incurs the same Argon2id work as an unknown user.
+// Do not fall back to a legacy verifier on a failed native verification.
+func (s *Service) verifyLoginPassword(ctx context.Context, stored, password string) (ok, rehash bool, err error) {
+	encoded, imported := strings.CutPrefix(stored, "$legacy$")
+	if !imported {
+		return s.hasher.verify(ctx, stored, password)
+	}
+	if verify := s.opts.VerifyLegacyPassword; verify != nil && encoded != "" && password != "" {
+		select {
+		case s.hasher.slots <- struct{}{}:
+		case <-ctx.Done():
+			return false, false, ctx.Err()
+		}
+		ok = func() bool {
+			defer func() { <-s.hasher.slots }()
+			return verify(ctx, encoded, password)
+		}()
+		if ok {
+			return true, true, nil
+		}
+	}
+	_, _, err = s.hasher.verify(ctx, s.dummyHash, password)
+	return false, false, err
 }
 
 // startSession finishes a successful login by any method: session, device

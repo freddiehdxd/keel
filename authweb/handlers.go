@@ -24,7 +24,7 @@ func (h *handler) loggedIn(w http.ResponseWriter, r *http.Request) bool {
 
 // formDefaults returns the view every form screen starts from.
 func (h *handler) formDefaults(w http.ResponseWriter, r *http.Request) formView {
-	return formView{Messages: web.TakeFlash(w, r), SiteKey: h.siteKey(), Google: h.Auth.GoogleEnabled(), Autofocus: true}
+	return formView{AllowUsername: h.ResolveUsername != nil, Messages: web.TakeFlash(w, r), SiteKey: h.siteKey(), Google: h.Auth.GoogleEnabled(), Autofocus: true}
 }
 
 // ---- sign up
@@ -144,13 +144,27 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, status, title, loginScreen(v))
 		return
 	}
-	res, err := h.Auth.Login(ctx, v.Email, r.PostFormValue("password"), h.Auth.MetaFrom(r))
+	email := v.Email
+	if h.ResolveUsername != nil {
+		resolved, err := h.ResolveUsername(ctx, v.Email)
+		if err != nil {
+			h.failure(w, r, auth.ErrUnavailable)
+			return
+		}
+		if resolved != "" {
+			email = resolved
+		}
+	}
+	res, err := h.Auth.Login(ctx, email, r.PostFormValue("password"), h.Auth.MetaFrom(r))
 	var tooMany *auth.TooManyAttemptsError
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		// One message and one status for a wrong address and a wrong
 		// password alike.
 		v.Error = ui.T(ctx, "auth.login.failed")
+		if v.AllowUsername {
+			v.Error = ui.T(ctx, "auth.login.identifier_failed")
+		}
 		h.page(w, r, http.StatusUnauthorized, title, loginScreen(v))
 		return
 	case errors.As(err, &tooMany):

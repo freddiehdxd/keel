@@ -1382,3 +1382,68 @@ func TestResetAndEmailChangeLinksWorkOnceUnderARace(t *testing.T) {
 		t.Fatalf("%d of 6 simultaneous resets succeeded, want exactly 1", ok)
 	}
 }
+
+func TestImportedPasswordLogin(t *testing.T) {
+	const email = "import@example.com"
+	ctx := context.Background()
+	calls := 0
+	w := newWorld(t, func(o *Options) {
+		o.VerifyLegacyPassword = func(_ context.Context, encoded, password string) bool {
+			calls++
+			return encoded == "example" && password == goodPassword
+		}
+	})
+	w.signUp(email)
+	if _, err := w.pool.Exec(ctx, `update keel.users set password_hash='$legacy$example' where email=$1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Login(ctx, email, "wrong", meta); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("incorrect password: %v", err)
+	}
+	if w.count(`select count(*) from keel.users where password_hash='$legacy$example'`) != 1 {
+		t.Fatal("changed after failure")
+	}
+	if res := w.login(email, Meta{IP: "203.0.113.10"}); res.SessionToken == "" {
+		t.Fatal("no session")
+	}
+	if w.count(`select count(*) from keel.users where password_hash like '$argon2id$%'`) != 1 {
+		t.Fatal("no upgrade")
+	}
+	w.login(email, meta)
+	if calls != 2 {
+		t.Fatalf("got %d legacy checks, want two", calls)
+	}
+}
+
+func TestImportedPasswordRequiresVerifier(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	if ok, _, _ := w.s.verifyLoginPassword(ctx, "$legacy$example", goodPassword); ok {
+		t.Fatal("accepted an imported password by default")
+	}
+}
+
+func TestConcurrentPasswordChangeWinsOverUpgrade(t *testing.T) {
+	ctx := context.Background()
+	const email = "race@example.com"
+	var w *world
+	w = newWorld(t, func(o *Options) {
+		o.VerifyLegacyPassword = func(context.Context, string, string) bool {
+			if _, err := w.pool.Exec(ctx, `update keel.users set password_hash=null where email=$1`, email); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}
+	})
+	w.signUp(email)
+	if _, err := w.pool.Exec(ctx, `update keel.users set password_hash='$legacy$example' where email=$1`, email); err != nil {
+		t.Fatal(err)
+	}
+	res, err := w.s.Login(ctx, email, goodPassword, meta)
+	if !errors.Is(err, ErrInvalidCredentials) || res.SessionToken != "" || res.PendingToken != "" {
+		t.Fatalf("stale login: %v", err)
+	}
+	if w.count(`select count(*) from keel.users where password_hash is null`) != 1 {
+		t.Fatal("overwrote a newer credential")
+	}
+}

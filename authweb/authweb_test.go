@@ -100,6 +100,7 @@ type site struct {
 }
 
 type siteOptions struct {
+	resolveUsername func(context.Context, string) (string, error)
 	// layout is the site frame for the account screen; nil uses the plain one.
 	layout    func(r *http.Request, p ui.Page, content templ.Component) templ.Component
 	turnstile *cloudflare.Turnstile
@@ -134,10 +135,11 @@ func newSite(t *testing.T, o siteOptions) *site {
 	}
 	m := mux{http.NewServeMux()}
 	Mount(m, Config{
-		Auth:      s.auth,
-		Turnstile: o.turnstile,
-		Limiter:   limiter,
-		SiteName:  "Test Site",
+		ResolveUsername: o.resolveUsername,
+		Auth:            s.auth,
+		Turnstile:       o.turnstile,
+		Limiter:         limiter,
+		SiteName:        "Test Site",
 		Page: func(r *http.Request, title string) ui.Page {
 			return ui.Page{Meta: seo.Meta{Title: title}, Assets: assets}
 		},
@@ -892,5 +894,32 @@ func TestSessionFormsAskFirst(t *testing.T) {
 	tag = tag[:strings.Index(tag, ">")]
 	if strings.Contains(tag, "data-keel-confirm") || !strings.Contains(body, `name="confirm"`) {
 		t.Errorf("the delete form should ask for its typed word, not a dialog: %s", tag)
+	}
+}
+
+func TestUsernameLogin(t *testing.T) {
+	const email = "member@example.com"
+	s := newSite(t, siteOptions{resolveUsername: func(_ context.Context, name string) (string, error) {
+		if name == "reader" {
+			return email, nil
+		}
+		return "", nil
+	}})
+	s.register(email)
+	if r := s.get(pathLogin); !strings.Contains(r.body, "Username or email address") || strings.Contains(r.body, `type="email"`) {
+		t.Fatal("expected text login field")
+	}
+	if r := s.logIn(s.client, "reader", "wrong"); r.status != 401 || strings.Contains(r.body, email) {
+		t.Fatalf("failed username login should not disclose email, status %d", r.status)
+	}
+	*s.clock = s.clock.Add(time.Minute)
+	if r := s.logIn(s.client, "reader", password); r.status != 303 {
+		t.Fatalf("username login status %d", r.status)
+	}
+	if r := s.get("/members"); !strings.Contains(r.body, email) {
+		t.Fatal("wrong member")
+	}
+	if r := s.logIn(s.newClient(), email, password); r.status != 303 {
+		t.Fatalf("email login status %d", r.status)
 	}
 }

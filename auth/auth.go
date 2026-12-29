@@ -188,6 +188,13 @@ type Options struct {
 	RecentAuth time.Duration
 	// Password holds the argon2id settings.
 	Password PasswordParams
+	// VerifyLegacyPassword is optional. During password login only, Keel
+	// calls it for password_hash values starting with "$legacy$", passing
+	// the remainder and the submitted password. Reject unknown formats and
+	// bound the work for untrusted parameters. Never log either argument.
+	// On success Keel replaces the imported value with a new Argon2id hash
+	// before continuing to two-step login or issuing a session.
+	VerifyLegacyPassword func(ctx context.Context, encoded, password string) bool
 	// Insecure drops the Secure flag and the __Host- prefix from cookies so
 	// they work over plain HTTP on a developer's machine. Set it only from
 	// devmode.Enabled.
