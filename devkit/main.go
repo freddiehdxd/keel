@@ -280,11 +280,23 @@ func (r *runner) cmdTest(ctx context.Context, extra []string) error {
 	if err := r.checkTempl(ctx); err != nil {
 		return err
 	}
-	env, err := r.siteEnv(map[string]string{"KEEL_ENV": "test", "KEEL_TEST_REQUIRE": "1"})
+	env, err := r.siteEnv(testEnv())
 	if err != nil {
 		return err
 	}
 	return r.vetAndTest(ctx, r.dir, env, extra)
+}
+
+// testEnv is the environment the test command forces. Tests that need real
+// services fail, instead of skipping, when one is not configured: both
+// Postgres and Redis are required unless KEEL_TEST_REQUIRE already says
+// otherwise (a CI job without Redis sets it to "postgres").
+func testEnv() map[string]string {
+	env := map[string]string{"KEEL_ENV": "test"}
+	if _, set := os.LookupEnv("KEEL_TEST_REQUIRE"); !set {
+		env["KEEL_TEST_REQUIRE"] = "postgres,redis"
+	}
+	return env
 }
 
 // vetAndTest runs vet and test with and without the keeldev tag.
@@ -406,6 +418,6 @@ func (r *runner) libraryTest(ctx context.Context, extra []string) error {
 			dotenv[k] = v
 		}
 	}
-	env := childEnv(dotenv, map[string]string{"KEEL_ENV": "test", "KEEL_TEST_REQUIRE": "1"})
+	env := childEnv(dotenv, testEnv())
 	return r.vetAndTest(ctx, r.dir, env, extra)
 }

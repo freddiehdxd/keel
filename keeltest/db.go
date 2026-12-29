@@ -25,8 +25,8 @@ import (
 // DATABASE_URL so tests can never run against the development database.
 const DatabaseURLKey = "KEEL_TEST_DATABASE_URL"
 
-// RequireKey names the setting that turns a missing test database from a
-// skip into a failure. The dev runner's test command sets it to "1".
+// RequireKey names the setting that turns a missing test service from a skip
+// into a failure. See Required.
 const RequireKey = "KEEL_TEST_REQUIRE"
 
 // testDBPrefix starts the name of every database this package creates. It is
@@ -38,13 +38,13 @@ const testDBPrefix = "keel_test_"
 // it. The database is dropped when the test ends.
 //
 // When KEEL_TEST_DATABASE_URL is unset the test is skipped with a message,
-// unless KEEL_TEST_REQUIRE=1, in which case it fails.
+// unless Required("postgres"), in which case it fails.
 func NewDB(t testing.TB, sources ...db.Source) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv(DatabaseURLKey)
 	if url == "" {
 		msg := DatabaseURLKey + " is not set: this test needs a real Postgres. Set it in .env and run the dev runner's test command."
-		if os.Getenv(RequireKey) == "1" {
+		if Required("postgres") {
 			t.Fatal(msg)
 		}
 		t.Skip(msg)

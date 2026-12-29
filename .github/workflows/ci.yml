@@ -35,8 +35,18 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     env:
       KEEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      KEEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +82,11 @@ jobs:
       # The password of the PostgreSQL that GitHub preinstalls on its Windows
       # runners. It is public and the machine lives for one CI job.
       KEEL_TEST_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres?sslmode=disable
+      # GitHub's Windows runners have no Redis, and installing a third-party
+      # Windows build here would be a supply-chain risk for little gain. The
+      # Redis-backed tests skip visibly on this job; they run in the Linux
+      # job and on the developer's own Windows machine.
+      KEEL_TEST_REQUIRE: postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
