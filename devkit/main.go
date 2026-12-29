@@ -367,6 +367,7 @@ Commands:
   generate   Regenerate Keel's templ code
   test       Run go vet and Keel's tests (extra arguments go to "go test")
   vuln       Check the code and its dependencies for known vulnerabilities
+  starter    Export example/ as a standalone site: starter --version v0.1.0 <folder>
 `
 
 // LibraryMain is the dev runner for the Keel repository itself, which has no
@@ -398,6 +399,8 @@ func mainLibrary(ctx context.Context, args []string) int {
 		err = r.libraryTest(ctx, args[1:])
 	case "vuln":
 		err = r.cmdVuln(ctx)
+	case "starter":
+		err = r.cmdStarter(ctx, args[1:])
 	default:
 		fmt.Fprintf(r.stderr, "keel: unknown command %q\n\n%s", args[0], libraryUsage)
 		return 2

@@ -1,0 +1,143 @@
+package devkit
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// The example site inside Keel's repository is the development copy of the
+// starter. "starter" exports it as a site that stands on its own: the same
+// files, with Keel required at a released version instead of taken from the
+// folder next door. The starter repository is made from that export at
+// every release, so the two cannot drift apart.
+
+// starterSkip lists what the export leaves out: local settings, build
+// output, and files only one machine should have.
+var starterSkip = []string{".env", ".env.local", ".keel", "bin", "deploy/out", "deploy/deploy.env", "assets/static/css/site.css"}
+
+// keelVersion is what a released version of Keel looks like.
+var keelVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+
+// cmdStarter exports example/ as a standalone site.
+func (r *runner) cmdStarter(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("starter", flag.ContinueOnError)
+	fs.SetOutput(r.stderr)
+	version := fs.String("version", "", "the Keel version the starter requires, for example v0.1.0 (required)")
+	tidy := fs.Bool("tidy", true, "run \"go mod tidy\" in the export, which fetches that version of Keel")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || !keelVersion.MatchString(*version) {
+		return errors.New("usage: go run ./cmd/dev starter --version v0.1.0 <folder>\nThe folder must be new or empty, and the version must be a pushed tag of Keel")
+	}
+	dest, err := filepath.Abs(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	src := filepath.Join(r.dir, "example")
+	if err := exportStarter(src, dest, *version); err != nil {
+		return err
+	}
+	r.say("exported the starter to %s, requiring Keel %s", dest, *version)
+	if !*tidy {
+		return nil
+	}
+	// Keel is a private module: Go must fetch it straight from GitHub and
+	// not ask the public checksum database about it.
+	env := append(os.Environ(), "GOPRIVATE="+KeelModule+","+KeelModule+"-starter", "GOFLAGS=-mod=mod", "GOWORK=off")
+	if err := r.run(ctx, dest, env, "go", "mod", "tidy"); err != nil {
+		return fmt.Errorf("the export is in place, but \"go mod tidy\" failed there (is %s pushed, and can this machine read the private repository?): %w", *version, err)
+	}
+	return nil
+}
+
+// exportStarter copies the example site to dest, leaving out what
+// starterSkip names, and rewrites its go.mod to require Keel at version.
+func exportStarter(src, dest, version string) error {
+	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
+		return fmt.Errorf("%s is not empty; export into a new folder", dest)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	skip := map[string]bool{}
+	for _, s := range starterSkip {
+		skip[s] = true
+	}
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if skip[rel] {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !d.Type().IsRegular() {
+			return nil // links and devices have no place in a template
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if rel == "go.mod" {
+			if data, err = starterGoMod(data, version); err != nil {
+				return err
+			}
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil {
+		return err
+	}
+	// go.sum is rebuilt by "go mod tidy" for the released Keel.
+	_ = os.Remove(filepath.Join(dest, "go.sum"))
+	return nil
+}
+
+// starterGoMod rewrites the example's go.mod for a site that stands on its
+// own: the replace line that points at the folder next door goes, with the
+// comment above it, and Keel is required at the released version.
+func starterGoMod(data []byte, version string) ([]byte, error) {
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	var out []string
+	replaced, required := false, false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "replace "+KeelModule+" "):
+			replaced = true
+			// Drop the comment lines directly above the replace line.
+			for len(out) > 0 && strings.HasPrefix(strings.TrimSpace(out[len(out)-1]), "//") {
+				out = out[:len(out)-1]
+			}
+			continue
+		case strings.HasPrefix(trimmed, KeelModule+" v"):
+			indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+			out = append(out, indent+KeelModule+" "+version)
+			required = true
+			continue
+		}
+		out = append(out, line)
+	}
+	if !replaced || !required {
+		return nil, errors.New("example/go.mod does not have the require and replace lines for Keel that the export rewrites")
+	}
+	return []byte(strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n"), nil
+}

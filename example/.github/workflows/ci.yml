@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned by commit hash. The comment after each hash is the
+# release it corresponds to.
+
+env:
+  # Keel is a private module: Go fetches it straight from GitHub and does not
+  # ask the public checksum database about it.
+  GOPRIVATE: github.com/freddiehdxd/*
+
+jobs:
+  test:
+    name: Test, check and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        # The same major version as the runner's own pg_dump, which the
+        # backup test uses.
+        image: postgres:16
+        env:
+          # Throwaway credentials for a database that lives for one CI job.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      KEEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      KEEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      # The database and Redis must run; nothing here may be skipped.
+      KEEL_TEST_REQUIRE: postgres,redis
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Let Go read the private Keel repository
+        # KEEL_READ_TOKEN is a fine-grained token with read-only access to
+        # the Keel repository's contents, stored as a secret of this
+        # repository.
+        env:
+          KEEL_READ_TOKEN: ${{ secrets.KEEL_READ_TOKEN }}
+        run: git config --global url."https://x-access-token:${KEEL_READ_TOKEN}@github.com/".insteadOf "https://github.com/"
+      - name: Tests
+        run: go run ./cmd/dev test
+      - name: Generated code is up to date
+        run: |
+          go run ./cmd/dev generate
+          git diff --exit-code -- '*_templ.go'
+      - name: Formatting
+        run: test -z "$(gofmt -l .)"
+      - name: govulncheck
+        run: go run ./cmd/dev vuln
+      - name: Build the Linux binary
+        run: go run ./cmd/dev build --os linux --arch amd64
