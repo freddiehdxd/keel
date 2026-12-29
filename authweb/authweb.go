@@ -378,12 +378,12 @@ func (h *handler) failure(w http.ResponseWriter, r *http.Request, err error) boo
 	case err == nil:
 		return false
 	case errors.As(err, &tooMany):
-		ratelimit.TooMany(w, tooMany.RetryAfter)
+		ratelimit.TooMany(w, r, tooMany.RetryAfter)
 	default:
 		if !errors.Is(err, auth.ErrUnavailable) {
 			h.Log.Error("account request failed", "path", r.URL.Path, "error", err.Error())
 		}
-		ratelimit.Unavailable(w)
+		ratelimit.Unavailable(w, r)
 	}
 	return true
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -114,13 +113,12 @@ func LogRequests(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// Recover turns a panic in a handler into a 500 response and keeps the
-// server running. The panic value and stack are logged; nothing about the
-// panic is sent to the client. page renders the 500 body (the status is
-// already set); nil means a plain-text message. If the response had already
-// started, nothing more is written. http.ErrAbortHandler is passed through,
-// as net/http expects.
-func Recover(log *slog.Logger, page http.Handler) func(http.Handler) http.Handler {
+// Recover turns a panic in a handler into a logged error and a 500 response,
+// written through Error, so the visitor sees the site's error page when
+// Errors is mounted above this middleware. The log line carries the stack and
+// the request ID. If the response had already started, nothing more is
+// written. http.ErrAbortHandler is passed through, as net/http expects.
+func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := record(w)
@@ -142,16 +140,7 @@ func Recover(log *slog.Logger, page http.Handler) func(http.Handler) http.Handle
 				if rec.started {
 					return
 				}
-				rec.Header().Set("Cache-Control", "no-store")
-				if page == nil {
-					rec.Header().Set("Content-Type", "text/plain; charset=utf-8")
-					rec.WriteHeader(http.StatusInternalServerError)
-					_, _ = io.WriteString(rec, "Internal Server Error\n")
-					return
-				}
-				rec.Header().Set("Content-Type", "text/html; charset=utf-8")
-				rec.WriteHeader(http.StatusInternalServerError)
-				page.ServeHTTP(rec, r)
+				Error(rec, r, http.StatusInternalServerError)
 			}()
 			next.ServeHTTP(rec, r)
 		})

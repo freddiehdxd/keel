@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 
@@ -147,12 +146,8 @@ func (s *Service) LoadUser(next http.Handler) http.Handler {
 		case errors.Is(err, ErrNoSession):
 			s.ClearSession(w)
 		default:
-			h := w.Header()
-			h.Set("Content-Type", "text/plain; charset=utf-8")
-			h.Set("Cache-Control", "no-store")
-			h.Set("Retry-After", "5")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = io.WriteString(w, "The service is temporarily unavailable. Please try again shortly.\n")
+			w.Header().Set("Retry-After", "5")
+			web.Error(w, r, http.StatusServiceUnavailable)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -198,11 +193,7 @@ func RequireRole(role Role) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			h := w.Header()
-			h.Set("Content-Type", "text/plain; charset=utf-8")
-			h.Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, "You do not have access to this page.\n")
+			web.Error(w, r, http.StatusForbidden)
 		})
 	}
 }

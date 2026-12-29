@@ -13,7 +13,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"math"
 	"net/http"
 	"net/netip"
@@ -286,11 +285,11 @@ func (l *Limiter) ByKey(name string, limit int, window time.Duration, key func(*
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			res, err := l.Allow(r.Context(), name, key(r), limit, window)
 			if err != nil {
-				Unavailable(w)
+				Unavailable(w, r)
 				return
 			}
 			if !res.Allowed {
-				TooMany(w, res.RetryAfter)
+				TooMany(w, r, res.RetryAfter)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -298,26 +297,20 @@ func (l *Limiter) ByKey(name string, limit int, window time.Duration, key func(*
 	}
 }
 
-// TooMany writes a 429 response with a Retry-After header.
-func TooMany(w http.ResponseWriter, retryAfter time.Duration) {
+// TooMany answers 429 with a Retry-After header, through web.Error, so the
+// visitor sees the site's error page, or a toast on an htmx request.
+func TooMany(w http.ResponseWriter, r *http.Request, retryAfter time.Duration) {
 	seconds := int(math.Ceil(retryAfter.Seconds()))
 	if seconds < 1 {
 		seconds = 1
 	}
-	h := w.Header()
-	h.Set("Retry-After", strconv.Itoa(seconds))
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusTooManyRequests)
-	_, _ = io.WriteString(w, "Too many requests. Please wait and try again.\n")
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	web.Error(w, r, http.StatusTooManyRequests)
 }
 
-// Unavailable writes the 503 response used when a limit cannot be checked.
-func Unavailable(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Retry-After", "5")
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	_, _ = io.WriteString(w, "The service is temporarily unavailable. Please try again shortly.\n")
+// Unavailable answers 503, through web.Error. It is the response when a
+// limit cannot be checked.
+func Unavailable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "5")
+	web.Error(w, r, http.StatusServiceUnavailable)
 }

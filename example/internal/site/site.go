@@ -207,7 +207,7 @@ func (a *App) Routes() http.Handler {
 		web.RequestID,
 		web.ClientIP,
 		web.LogRequests(a.Log),
-		web.Recover(a.Log, nil),
+		web.Recover(a.Log),
 		web.SecureHeaders(policy),
 		web.CSRF,
 		web.RequireHost(a.Site, a.Env, "/healthz", "/readyz"),

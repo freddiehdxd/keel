@@ -1,7 +1,6 @@
 package web
 
 import (
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -86,10 +85,7 @@ func RequireHost(site SiteConfig, env config.Env, exempt ...string) func(http.Ha
 				next.ServeHTTP(w, r)
 				return
 			}
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusMisdirectedRequest)
-			_, _ = io.WriteString(w, "This server does not serve that host.\n")
+			Error(w, r, http.StatusMisdirectedRequest)
 		})
 	}
 }

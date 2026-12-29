@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -205,7 +206,7 @@ func TestRecoverTurnsPanicInto500AndKeepsServing(t *testing.T) {
 			panic("kaboom with secret detail")
 		}
 		_, _ = io.WriteString(w, "fine")
-	}), RequestID, LogRequests(log), Recover(log, nil))
+	}), RequestID, LogRequests(log), Recover(log))
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/boom", nil))
@@ -229,11 +230,12 @@ func TestRecoverTurnsPanicInto500AndKeepsServing(t *testing.T) {
 	}
 }
 
-func TestRecoverUsesCustomPage(t *testing.T) {
-	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestRecoverUsesTheSiteErrorPage(t *testing.T) {
+	pages := ErrorPages{Page: func(w http.ResponseWriter, _ *http.Request, status int) {
+		w.WriteHeader(status)
 		_, _ = io.WriteString(w, "<h1>custom 500</h1>")
-	})
-	h := Recover(quietLogger(), page)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("x") }))
+	}}
+	h := Errors(pages)(Recover(quietLogger())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("x") })))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 500 || rec.Body.String() != "<h1>custom 500</h1>" {
@@ -242,7 +244,7 @@ func TestRecoverUsesCustomPage(t *testing.T) {
 }
 
 func TestRecoverAfterResponseStartedDoesNotWriteAgain(t *testing.T) {
-	h := Recover(quietLogger(), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := Recover(quietLogger())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = io.WriteString(w, "partial")
 		panic("late")
@@ -255,7 +257,7 @@ func TestRecoverAfterResponseStartedDoesNotWriteAgain(t *testing.T) {
 }
 
 func TestRecoverPassesAbortThrough(t *testing.T) {
-	h := Recover(quietLogger(), nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := Recover(quietLogger())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(http.ErrAbortHandler)
 	}))
 	defer func() {
@@ -438,4 +440,14 @@ func TestShuttingDownWithoutAServerNeverFires(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("ShuttingDown did not fire after the signal closed")
 	}
+}
+
+// mustURL parses a URL for a test.
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
