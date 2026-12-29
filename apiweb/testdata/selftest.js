@@ -42,6 +42,9 @@
     check('the token is nowhere else in the page', document.documentElement.outerHTML.split(token).length === 2,
       document.documentElement.outerHTML.split(token).length - 1);
 
+    // A headless browser can load the script before the window has focus.
+    // Wait for activation so the field receives the focus event synchronously.
+    check('the page has focus', await until(() => document.hasFocus()));
     field.blur();
     field.focus();
     check('focusing the field selects all of it', field.selectionStart === 0 && field.selectionEnd === token.length,
