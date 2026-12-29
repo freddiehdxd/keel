@@ -21,16 +21,21 @@ import (
 )
 
 func TestVendoredHTMXChecksum(t *testing.T) {
-	data, err := fs.ReadFile(Assets, "vendor/htmx.min.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(data)
-	if got := hex.EncodeToString(sum[:]); got != HTMXSHA256 {
-		t.Fatalf("vendored htmx.min.js has SHA-256 %s, but %s is recorded.\nIf htmx was upgraded on purpose, update HTMXVersion, HTMXSource and HTMXSHA256 together.", got, HTMXSHA256)
-	}
-	if !strings.Contains(HTMXSource, "/v"+HTMXVersion+"/") {
-		t.Fatalf("HTMXSource %q does not point at version %s", HTMXSource, HTMXVersion)
+	for _, file := range []struct{ path, source, checksum string }{
+		{"vendor/htmx.min.js", HTMXSource, HTMXSHA256},
+		{"vendor/hx-preload.min.js", HTMXPreloadSource, HTMXPreloadSHA256},
+	} {
+		data, err := fs.ReadFile(Assets, file.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		if got := hex.EncodeToString(sum[:]); got != file.checksum {
+			t.Errorf("%s has SHA-256 %s, want %s", file.path, got, file.checksum)
+		}
+		if !strings.Contains(file.source, "/v"+HTMXVersion+"/") {
+			t.Errorf("%q does not point at version %s", file.source, HTMXVersion)
+		}
 	}
 }
 
@@ -81,6 +86,21 @@ func TestBaseRendersHashedAssets(t *testing.T) {
 	}
 }
 
+func TestBasePreloadIsOptIn(t *testing.T) {
+	p := Page{Assets: testAssets(t)}
+	if html := render(t, p, ""); strings.Contains(html, "hx-preload") || strings.Contains(html, "htmx-config") {
+		t.Fatalf("preloading is enabled by default: %s", html)
+	}
+	p.Preload = true
+	page := render(t, p, "")
+	config := strings.Index(page, `name="htmx-config" content="preload:{&#34;autoBoost&#34;:false}"`)
+	core := strings.Index(page, p.Assets.Path("vendor/htmx.min.js"))
+	extension := strings.Index(page, p.Assets.Path("vendor/hx-preload.min.js")+`" defer`)
+	if config < 0 || core <= config || extension <= core {
+		t.Fatalf("expected preload config, htmx, then the deferred preload extension: %s", page)
+	}
+}
+
 // A strict Content Security Policy arrives in phase 2. Pages must not depend
 // on inline code or inline styles.
 func TestBaseHasNoInlineCode(t *testing.T) {
@@ -124,7 +144,7 @@ func TestBaseScriptsCarryTheNonce(t *testing.T) {
 	h := web.SecureHeaders(web.SecurityOptions{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		nonce = web.Nonce(r.Context())
 		var buf bytes.Buffer
-		if err := Base(Page{Meta: seo.Meta{Title: "t"}, Assets: assets, Dev: true}).Render(r.Context(), &buf); err != nil {
+		if err := Base(Page{Meta: seo.Meta{Title: "t"}, Assets: assets, Dev: true, Preload: true}).Render(r.Context(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		html = buf.String()
@@ -134,8 +154,8 @@ func TestBaseScriptsCarryTheNonce(t *testing.T) {
 		t.Fatal("no nonce in the request context")
 	}
 	scripts := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
-	if len(scripts) != 4 {
-		t.Fatalf("found %d script tags, want 4:\n%s", len(scripts), html)
+	if len(scripts) != 5 {
+		t.Fatalf("found %d script tags, want 5:\n%s", len(scripts), html)
 	}
 	for _, tag := range scripts {
 		if !strings.Contains(tag, `nonce="`+nonce+`"`) {

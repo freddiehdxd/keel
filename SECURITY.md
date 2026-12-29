@@ -189,7 +189,7 @@ and `auth/sessions.go`.
 | Approved dependencies only | A test fails if `go.mod` gains a direct dependency outside the approved list. | `internal/deps/deps_test.go` |
 | Standard-library-only tooling | `devkit` and `config` may import only the standard library. | `internal/deps/deps_test.go` |
 | Pinned, verified Tailwind | The Tailwind binary is fetched over HTTPS from GitHub's release hosts and its SHA-256 is checked before every use. | `devkit/tailwind.go` |
-| Vendored htmx | htmx is one file in the repo with a recorded SHA-256 that a test recomputes. No CDN. | `ui/ui.go`, `ui/ui_test.go` |
+| Vendored htmx | The core and optional preload extension are served locally. A test verifies the recorded SHA-256 of each file. | `ui/ui.go`, `ui/ui_test.go` |
 | No JavaScript dependencies | Keel's interactive components are one hand-written file with no imports and no build step. | `ui/assets/js/keel.js` |
 | The browser test adds no dependency | The browser test starts a browser already installed on the machine with `os/exec`. Nothing is downloaded and no library is imported. | `ui/kitchensink/on_test.go` (`browser`) |
 | One outside script | Turnstile's script is the only script loaded from another origin; Cloudflare does not allow it to be self-hosted. It loads only on forms that show the widget, with the page's nonce. | `ui/components.templ` (`Turnstile`) |

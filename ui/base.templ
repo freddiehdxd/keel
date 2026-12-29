@@ -17,7 +17,13 @@ templ Base(p Page) {
 			<script src={ p.Assets.Path("js/theme.js") } { nonceAttrs(ctx)... }></script>
 			@seo.Head(p.Meta)
 			<link rel="stylesheet" href={ p.Assets.Path(p.stylesheet()) }/>
+			if p.Preload {
+				<meta name="htmx-config" content={ `preload:{"autoBoost":false}` }/>
+			}
 			<script src={ p.Assets.Path("vendor/htmx.min.js") } defer { nonceAttrs(ctx)... }></script>
+			if p.Preload {
+				<script src={ p.Assets.Path("vendor/hx-preload.min.js") } defer { nonceAttrs(ctx)... }></script>
+			}
 			<script src={ p.Assets.Path("js/keel.js") } defer { nonceAttrs(ctx)... }></script>
 			if p.Dev {
 				<script src={ p.Assets.Path("dev/reload.js") } defer { nonceAttrs(ctx)... }></script>

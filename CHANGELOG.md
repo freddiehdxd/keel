@@ -8,6 +8,12 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 
 ## Unreleased
 
+### Optional link preloading
+
+- `ui.Page.Preload` loads the vendored htmx preload extension on selected
+  pages. Choose individual links and GET controls with `hx-preload`.
+  The default page loads no extra JavaScript.
+
 ### Added (phase 4: file storage and the upload dropzone)
 
 - `storage`: uploads straight from the browser to Cloudflare R2 in parts,

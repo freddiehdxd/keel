@@ -79,6 +79,7 @@ none appears in `go.mod`.
 | Chrome or Edge | whatever is installed | Not fetched. One test starts a browser that is already on the machine; without one the test is skipped (CI requires it). | It only ever loads a page served by the test itself, on 127.0.0.1. |
 | govulncheck | v1.11.0 | `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0` | Go's checksum database. |
 | htmx | 4.0.2 | Vendored as one file, `ui/assets/vendor/htmx.min.js`, from `https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js`. No CDN. | SHA-256 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`, recorded in `ui/ui.go` and recomputed by a test. |
+| htmx preload (optional) | 4.0.2 | [Upstream extension](https://github.com/bigskysoftware/htmx/blob/v4.0.2/dist/ext/hx-preload.min.js) vendored at `ui/assets/vendor/hx-preload.min.js`. | SHA-256 `6526defdf2cafd6a6b9f09fe39136e7af7611d103f05cc7068489ef83993f244`, recorded in `ui/ui.go` and recomputed by a test. |
 
 A note on the Tailwind binary: it is a large executable with a JavaScript
 runtime bundled inside. It meets the "no Node, no npm" rule, and it is pinned
@@ -99,6 +100,7 @@ the page's Content Security Policy nonce. Turning Turnstile off removes it.
   table above.
 - Tailwind: change `TailwindVersion` and every checksum in `devkit/tailwind.go`
   from the new release's `sha256sums.txt`.
-- htmx: replace the vendored file and update `HTMXVersion`, `HTMXSource` and
-  `HTMXSHA256` together in `ui/ui.go`. Read the htmx release notes first: the
+- htmx: replace the core and preload files from the same release. Update
+  `HTMXVersion`, `HTMXSource`, `HTMXSHA256` and `HTMXPreloadSHA256`
+  together in `ui/ui.go`. Read the htmx release notes first: the
   header names in `web/htmx.go` come from the htmx source.

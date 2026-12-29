@@ -10,9 +10,9 @@ or npm anywhere, including the build.
   with PostgreSQL and Redis.
 - Dev tasks are a Go program, so they work the same on Windows and Linux.
 
-**Status: phase 2 of 10.** The foundation and accounts work: sign up, log in,
-password reset, Google login, sessions, the security headers, rate limits and
-the Turnstile bot check. The Nginx and deployment layer arrives in phase 10,
+**Status: phase 4 of 10 in progress.** The foundation,
+accounts, UI and SEO are in place. Storage and uploads are underway.
+The Nginx and deployment layer arrives in phase 10,
 so run sites on your own machine until then. See
 [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md) and
 [DEPENDENCIES.md](DEPENDENCIES.md).
@@ -31,7 +31,7 @@ so run sites on your own machine until then. See
 | `authweb` | The account screens, their handlers and the account emails. |
 | `cloudflare` | Turnstile verification, cache headers, cache purge. |
 | `devmode` | The gate for dev-only code, and the dev-only mail viewer. |
-| `ui` | templ components, design tokens, the vendored htmx file and Keel's own component script. |
+| `ui` | templ components, design tokens, vendored htmx with optional link preloading and Keel's own component script. |
 | `ui/kitchensink` | The development page that shows every component, and the browser test of the script. |
 | `seo` | Head tags (title, description, canonical, Open Graph, Twitter card, JSON-LD), `sitemap.xml` and `robots.txt`. |
 | `storage` | File uploads straight from the browser to Cloudflare R2, checked on the server; signed links; image resizing; a folder driver for development. |
@@ -216,6 +216,30 @@ public bucket served from its own custom domain: set `R2_PUBLIC_BUCKET` and
 `R2_PUBLIC_URL` and mark the kind `Public`. A file is copied there only after
 it has passed every check.
 
+## Optional link preloading
+
+Set `p.Preload = true` on the `ui.Page` passed to `ui.Base` for pages that
+need preloading. Other pages skip the extension entirely. Choose individual
+links by giving them an explicit trigger, as in this dashboard navigation.
+
+```html
+<nav hx-boost:inherited="true">
+    <a href="/dashboard" hx-preload="mouseover">Overview</a>
+    <a href="/projects" hx-preload="mousedown">Projects</a>
+    <a href="/reports">Reports</a>
+</nav>
+```
+
+Overview starts loading on hover, Projects on mouse-down and Reports only
+on click. Keel disables automatic preloading of boosted links. Use an
+explicit event even for mouse-down. Plain links need `hx-boost` or `hx-get`.
+For a working `hx-get` example, see the server-loaded modal in the kitchen
+sink. The [htmx extension](https://four.htmx.org/extensions/hx-preload/)
+reuses a matching response for up to five seconds by default.
+
+Choose inexpensive, read-only GETs that can safely run even if the visitor
+never clicks. Avoid links that consume one-time messages or tokens.
+
 ## Dev commands
 
 Run these in `example/` (or in any site built on Keel):
@@ -248,10 +272,10 @@ Tests use a real Postgres and a real Redis, never mocks.
 - Email: tests send through a small mail server they start themselves.
 - Browser: Keel's component script is tested in a real browser. One test
   starts an installed Chrome or Edge without a window, loads the kitchen
-  sink behind the real security headers, and runs 77 checks. It
+  sink behind the real security headers, and runs the component checks. It
   uses no library and downloads nothing. It is skipped when neither browser
   is found; set `KEEL_TEST_BROWSER` to a browser's path to point it at one.
-  The upload dropzone is tested the same way, with 56 checks: the browser
+  The upload dropzone is tested the same way, with 59 checks: the browser
   sends real parts to a stand-in storage server at another address, so the
   browser's cross-site rules are exercised too.
 - Storage: the tests run against the folder driver and against a small

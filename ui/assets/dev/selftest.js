@@ -407,9 +407,40 @@
     // --- htmx: the table sorts in place ---
     var table = document.getElementById('sink-table');
     var firstName = one('#sink-table [data-st-name]').textContent;
-    one('#sink-table thead a').click();
+    // Give just one copy of the boosted link a preload trigger. The
+    // unmarked original must stay idle even on mouse-down or touch.
+    var original = one('#sink-table thead a');
+    var marked = original.cloneNode(true);
+    marked.setAttribute('hx-preload', 'mouseover');
+    original.after(marked);
+    window.htmx.process(marked);
+    // Count the requests for the link by watching fetch. The browser's own
+    // record of a request (Resource Timing) only appears once the answer
+    // has been read, and a preloaded answer is not read until the click.
+    var sortCalls = 0;
+    var realFetch = window.fetch;
+    window.fetch = function (resource) {
+      var url = typeof resource === 'string' ? resource : (resource && resource.url) || String(resource);
+      if (new URL(url, location.href).href === original.href) sortCalls++;
+      return realFetch.apply(this, arguments);
+    };
+    function sortRequests() {
+      return sortCalls;
+    }
+    var baseline = sortRequests();
+    original.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    original.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    marked.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await until(function () { return sortRequests() > baseline; }, 3000);
+    check('hover preloads the marked link without changing the table',
+      sortRequests() === baseline + 1 && document.getElementById('sink-table') === table,
+      (sortRequests() - baseline) + ' request(s); table ' + (document.getElementById('sink-table') === table ? 'unchanged' : 'replaced'));
+    marked.click();
     await until(function () { return document.getElementById('sink-table') !== table; }, 3000);
     var sortedTable = document.getElementById('sink-table');
+    check('unmarked links stay idle and the click reuses the preload',
+      sortRequests() === baseline + 1, sortRequests() - baseline);
+    window.fetch = realFetch;
     check('a sort heading replaces the table through htmx', sortedTable && sortedTable !== table);
     check('the table is in the new order', one('#sink-table [data-st-name]').textContent !== firstName &&
       one('#sink-table th[aria-sort="descending"]') !== null,

@@ -291,7 +291,7 @@ templ overlays() {
 				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: mergeAttrs(ui.OpenModal("sink-modal"), templ.Attributes{"id": "st-modal-open"})}) {
 					Invite someone
 				}
-				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-modal-load", "hx-get": Path + "/modal", "hx-target": "#sink-modal-slot", "hx-swap": "innerHTML"}}) {
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-modal-load", "hx-get": Path + "/modal", "hx-preload": "mouseover", "hx-target": "#sink-modal-slot", "hx-swap": "innerHTML"}}) {
 					Load a modal from the server
 				}
 			</div>

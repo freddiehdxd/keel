@@ -1808,7 +1808,7 @@ func overlays() templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-modal-load", "hx-get": Path + "/modal", "hx-target": "#sink-modal-slot", "hx-swap": "innerHTML"}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var80), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-modal-load", "hx-get": Path + "/modal", "hx-preload": "mouseover", "hx-target": "#sink-modal-slot", "hx-swap": "innerHTML"}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var80), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

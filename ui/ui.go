@@ -1,5 +1,5 @@
 // Package ui is Keel's templ component library: the base page layout, the
-// design tokens, the components, the vendored htmx file and the one script
+// design tokens, the components, the vendored htmx scripts and the one script
 // that gives the interactive components their behaviour.
 //
 // Pages contain no inline scripts, inline styles or inline event handlers, so
@@ -16,8 +16,7 @@ import (
 	"github.com/freddiehdxd/keel/web"
 )
 
-// htmx is vendored as a single file. These three values are updated together
-// when htmx is upgraded, and a test recomputes the hash of the file.
+// The core and optional preload extension come from the same htmx release.
 const (
 	// HTMXVersion is the vendored htmx release.
 	HTMXVersion = "4.0.2"
@@ -25,10 +24,14 @@ const (
 	HTMXSource = "https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js"
 	// HTMXSHA256 is the SHA-256 of assets/vendor/htmx.min.js.
 	HTMXSHA256 = "fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd"
+	// HTMXPreloadSource is the upstream file for the optional extension.
+	HTMXPreloadSource = "https://github.com/bigskysoftware/htmx/blob/v" + HTMXVersion + "/dist/ext/hx-preload.min.js"
+	// HTMXPreloadSHA256 pins assets/vendor/hx-preload.min.js.
+	HTMXPreloadSHA256 = "6526defdf2cafd6a6b9f09fe39136e7af7611d103f05cc7068489ef83993f244"
 )
 
-// Assets holds Keel's static files: vendor/htmx.min.js and, in dev builds
-// only, dev/reload.js. Pass it to web.NewAssets before the site's own files.
+// Assets holds Keel's static files, including the vendored htmx scripts.
+// Pass it to web.NewAssets before the site's own files.
 var Assets fs.FS = mustSub(embedded, "assets")
 
 // mustSub returns a subtree of an embedded file system.
@@ -56,6 +59,9 @@ type Page struct {
 	Assets *web.Assets
 	// Dev adds the live-reload script. Set it to devmode.Enabled(env).
 	Dev bool
+	// Preload loads the optional htmx extension. Mark individual hx-boost
+	// links or hx-get controls with hx-preload="mouseover" or "mousedown".
+	Preload bool
 	// Messages are one-time messages to show as toasts when the page
 	// loads. Set it to web.TakeFlash(w, r). Screens that show their
 	// messages inside the page (ui.Flashes) leave it empty.

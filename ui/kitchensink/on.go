@@ -82,6 +82,7 @@ func (h *handler) document(w http.ResponseWriter, r *http.Request, selfTest bool
 	v := viewFor(r)
 	v.SelfTest = selfTest
 	p := h.page(r, "Kitchen sink")
+	p.Preload = true
 	p.NoIndex = true
 	p.Messages = web.TakeFlash(w, r)
 	if selfTest && r.URL.Query().Get("stage") == "" {
