@@ -488,3 +488,48 @@ these, and the design above already includes the fixes:
   files. Now the server works out the type itself, before the upload.
 - The browser test would not have exercised a cross-origin upload. Now it
   uses the stand-in S3 server on another address.
+
+## Changes made while building
+
+- The disk driver's routes live at the fixed path `/_storage`, not under the
+  upload endpoints' path.
+- The dropzone asks for one part link at a time, just before using it,
+  instead of a few at once, so a link cannot go stale behind slow parts.
+- A single-file dropzone replaces its file when another is picked.
+- `Kind.OnComplete` runs just before the file is marked ready and may run
+  more than once after a crash, so it must be safe to repeat.
+- A public kind's original is moved to the public bucket, not kept twice.
+- The example's profile picture is a private kind shown through signed
+  links, so the example needs no public bucket.
+- `ui` gained `ButtonClass`, six icons and progress-bar styles; `keeltest`
+  gained the shared browser launcher.
+
+## Changes after the independent review
+
+A fresh reviewer read the finished branch and found no critical problem, six
+important ones and some smaller ones. Fixed, each with a test that failed
+first:
+
+- A program or script could pass for a video and be downloaded under its own
+  name. A video's first box must now state a plausible length, and a stored
+  name always ends in the detected type's extension.
+- A kind that keeps the uploaded file refused the whole file when a
+  thumbnail could not be made (a 48-megapixel photo, for example). It now
+  keeps the file without the resized copies; only a kind that keeps the
+  copies alone refuses.
+- The documented storage check did not read `.env`. It now runs through the
+  dev runner: `go run ./cmd/dev check-storage`.
+- Pausing and resuming at once ended as failed, and keyboard focus was lost
+  when a pressed button disappeared.
+- Asking for an upload to be checked was not rate-limited; it is now, per
+  account.
+- Shutdown could wait up to ten minutes on a hanging check; `Service.Stop`
+  ends checks.
+- Smaller: public kinds over 5 GiB are refused when registered; storage
+  addresses are lower-cased for the security policy; the example's avatar
+  hook only removes older pictures; refusals are logged.
+
+Left as known limits, listed in `SECURITY.md`: an object can be left without
+a record if an account is deleted mid-check while cleanup runs; the same file
+added again during its check is uploaded twice; resuming does not extend an
+upload's 24 hours.
