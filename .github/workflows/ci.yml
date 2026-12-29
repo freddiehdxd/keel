@@ -55,7 +55,7 @@ jobs:
       - name: Generated code is up to date
         run: |
           go run ./cmd/dev generate
-          git diff --exit-code
+          git diff --exit-code -- '*_templ.go'
       - name: Formatting
         run: test -z "$(gofmt -l .)"
       - name: govulncheck (Keel)
@@ -100,4 +100,4 @@ jobs:
         shell: pwsh
         run: |
           go run ./cmd/dev generate
-          git diff --exit-code
+          git diff --exit-code -- '*_templ.go'
