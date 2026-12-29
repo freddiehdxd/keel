@@ -34,7 +34,7 @@ func buttonClass(kind ButtonKind, full bool) string {
 	var look string
 	switch kind {
 	case ButtonSecondary:
-		look = "border border-line-strong bg-surface-raised text-ink shadow-control hover:bg-surface-sunken"
+		look = "border border-control-line bg-surface-raised text-ink shadow-control hover:bg-surface-sunken"
 	case ButtonDanger:
 		look = "bg-danger text-danger-ink shadow-control hover:bg-danger-hover"
 	case ButtonQuiet:
@@ -78,7 +78,7 @@ func (p ButtonProps) attrs() templ.Attributes {
 	return a
 }
 
-const inputClass = "block w-full rounded-control border border-line-strong bg-surface-raised px-3 py-2.5 text-base text-ink shadow-control " +
+const inputClass = "block w-full rounded-control border border-control-line bg-surface-raised px-3 py-2.5 text-base text-ink shadow-control " +
 	"placeholder:text-ink-faint focus-visible:border-focus focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus " +
 	"aria-invalid:border-danger aria-invalid:focus-visible:outline-danger"
 

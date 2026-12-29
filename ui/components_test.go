@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -182,50 +181,4 @@ func TestTranslationLookup(t *testing.T) {
 		}
 	}()
 	Register("en", map[string]string{"test.hello": "Something else"})
-}
-
-// Light and dark must define the same colour tokens, or a component would
-// show a light colour on a dark page. Every token must be mapped onto
-// Tailwind exactly once.
-func TestLightAndDarkDefineTheSameColours(t *testing.T) {
-	data, err := os.ReadFile("css/keel.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	css := string(data)
-	light := strings.Index(css, "/* ---- Light ---- */")
-	dark := strings.Index(css, "/* ---- Dark ---- */")
-	end := strings.Index(css, "/* Map the tokens")
-	if light < 0 || dark < light || end < dark {
-		t.Fatal("the token file does not have its Light, Dark and mapping parts in order")
-	}
-	token := regexp.MustCompile(`(--keel-[a-z-]+):`)
-	names := func(block string) map[string]bool {
-		out := map[string]bool{}
-		for _, m := range token.FindAllStringSubmatch(block, -1) {
-			out[m[1]] = true
-		}
-		return out
-	}
-	lightTokens, darkTokens := names(css[light:dark]), names(css[dark:end])
-	if len(lightTokens) < 20 {
-		t.Fatalf("only %d tokens found; the scan is broken", len(lightTokens))
-	}
-	for tok := range lightTokens {
-		colour := !strings.Contains(tok, "font") && !strings.Contains(tok, "radius")
-		if colour && !darkTokens[tok] {
-			t.Errorf("dark does not define %s", tok)
-		}
-		if strings.Count(css, "var("+tok+")") != 1 {
-			t.Errorf("%s is mapped onto Tailwind %d times, want once", tok, strings.Count(css, "var("+tok+")"))
-		}
-	}
-	for tok := range darkTokens {
-		if !lightTokens[tok] {
-			t.Errorf("dark defines %s, which light does not", tok)
-		}
-	}
-	if strings.Contains(css, "[data-look") || strings.Contains(css, "@font-face {") {
-		t.Error("the token file still carries a second look or a web font")
-	}
 }

@@ -1,86 +1,86 @@
 /*
  * Keel design tokens.
  *
- * Every colour, radius, shadow and font a Keel component uses comes from a
- * --keel-* token below. A site changes Keel's look by overriding tokens in
- * its own theme.css, which is imported after this file. Components never
- * hard-code a colour.
+ * Every colour, radius, shadow, font and timing a Keel component uses comes
+ * from a --keel-* token below. A site changes Keel's look by overriding
+ * tokens in its own theme.css, which is imported after this file. Components
+ * never hard-code a colour.
+ *
+ * Each colour is written once, as light-dark(light, dark). The page follows
+ * the visitor's system setting; data-theme="light" or data-theme="dark" on
+ * any element forces one form for that element and everything inside it.
+ * The theme switch sets it on <html>.
  *
  * The default look is neutral: cool blue-grey surfaces, navy ink, a cobalt
- * accent, soft layered shadows and system fonts. It has a light and a dark
- * form; dark follows the visitor's system setting. A site that wants its own
+ * accent, soft layered shadows and system fonts. A site that wants its own
  * font adds an @font-face rule and sets --keel-font-sans in theme.css.
+ *
+ * A test checks the contrast of the text, focus and control-border tokens
+ * in both forms. If you change one of them here, run the ui tests.
  */
 
-/* ---- Light ---- */
 :root {
+  color-scheme: light dark;
+
   --keel-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --keel-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
 
-  --keel-surface: #f5f7fa;
-  --keel-surface-raised: #ffffff;
-  --keel-surface-sunken: #edf1f6;
-  --keel-ink: #0e1b2e;
-  --keel-ink-muted: #4a5a70;
-  --keel-ink-faint: #74839a;
-  --keel-line: #dae1ea;
-  --keel-line-strong: #bfcada;
+  /* Surfaces, text and lines */
+  --keel-surface: light-dark(#f5f7fa, #0a1220);
+  --keel-surface-raised: light-dark(#ffffff, #111c2e);
+  --keel-surface-sunken: light-dark(#edf1f6, #0c1626);
+  --keel-ink: light-dark(#0e1b2e, #e6ecf5);
+  --keel-ink-muted: light-dark(#4a5a70, #a3b3c9);
+  --keel-ink-faint: light-dark(#5f6f86, #7b8ca4);
+  --keel-line: light-dark(#dae1ea, #1f2d43);
+  --keel-line-strong: light-dark(#bfcada, #2f415d);
+  /* The border of inputs and other form controls: 3:1 against the page. */
+  --keel-control-line: light-dark(#7f8ea3, #5d7396);
 
-  --keel-accent: #2b59e3;
-  --keel-accent-hover: #1f47c4;
-  --keel-accent-ink: #ffffff;
-  --keel-link: #2450d6;
-  --keel-focus: #2b59e3;
+  /* The accent */
+  --keel-accent: light-dark(#2b59e3, #7397ff);
+  --keel-accent-hover: light-dark(#1f47c4, #8eabff);
+  --keel-accent-ink: light-dark(#ffffff, #071224);
+  --keel-link: light-dark(#2450d6, #8eabff);
+  --keel-focus: light-dark(#2b59e3, #8eabff);
 
-  --keel-danger: #b92f28;
-  --keel-danger-hover: #9c241e;
-  --keel-danger-ink: #ffffff;
-  --keel-danger-surface: #fdecea;
-  --keel-danger-line: #f3c2bd;
-  --keel-success: #1c7448;
-  --keel-success-surface: #e6f4ec;
-  --keel-success-line: #b7dcc6;
-  --keel-notice-surface: #eaf0fd;
-  --keel-notice-line: #c3d3f8;
+  /* Meanings */
+  --keel-danger: light-dark(#b92f28, #ff8a80);
+  --keel-danger-hover: light-dark(#9c241e, #ffa49c);
+  --keel-danger-ink: light-dark(#ffffff, #2a0b08);
+  --keel-danger-surface: light-dark(#fdecea, #33130f);
+  --keel-danger-line: light-dark(#f3c2bd, #5c2620);
+  --keel-success: light-dark(#1c7448, #62d49c);
+  --keel-success-surface: light-dark(#e6f4ec, #0f2a1d);
+  --keel-success-line: light-dark(#b7dcc6, #1f4a35);
+  --keel-warning: light-dark(#855000, #f0b454);
+  --keel-warning-surface: light-dark(#fdf3e0, #2e2110);
+  --keel-warning-line: light-dark(#f2d49b, #57401c);
+  --keel-notice-surface: light-dark(#eaf0fd, #13213d);
+  --keel-notice-line: light-dark(#c3d3f8, #263b66);
 
+  /* The dimmed page behind a modal */
+  --keel-overlay: light-dark(rgb(14 27 46 / 0.45), rgb(0 0 0 / 0.62));
+
+  /* Shape and depth */
   --keel-radius-control: 0.5rem;
   --keel-radius-card: 0.75rem;
-  --keel-shadow-card: 0 1px 2px rgb(14 27 46 / 0.06), 0 10px 28px -10px rgb(14 27 46 / 0.14);
-  --keel-shadow-control: 0 1px 1px rgb(14 27 46 / 0.08);
+  --keel-shadow-control: 0 1px 1px light-dark(rgb(14 27 46 / 0.08), rgb(0 0 0 / 0.4));
+  --keel-shadow-card: 0 1px 2px light-dark(rgb(14 27 46 / 0.06), rgb(0 0 0 / 0)), 0 10px 28px -10px light-dark(rgb(14 27 46 / 0.14), rgb(0 0 0 / 0.65)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0), rgb(255 255 255 / 0.04));
+  --keel-shadow-pop: 0 4px 10px -2px light-dark(rgb(14 27 46 / 0.1), rgb(0 0 0 / 0.5)), 0 22px 44px -12px light-dark(rgb(14 27 46 / 0.24), rgb(0 0 0 / 0.7)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0), rgb(255 255 255 / 0.05));
+
+  /* Motion */
+  --keel-duration-fast: 120ms;
+  --keel-duration-base: 200ms;
+  --keel-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* ---- Dark ---- */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --keel-surface: #0a1220;
-    --keel-surface-raised: #111c2e;
-    --keel-surface-sunken: #0c1626;
-    --keel-ink: #e6ecf5;
-    --keel-ink-muted: #a3b3c9;
-    --keel-ink-faint: #74859d;
-    --keel-line: #1f2d43;
-    --keel-line-strong: #2f415d;
+[data-theme="light"] {
+  color-scheme: light;
+}
 
-    --keel-accent: #7397ff;
-    --keel-accent-hover: #8eabff;
-    --keel-accent-ink: #071224;
-    --keel-link: #8eabff;
-    --keel-focus: #8eabff;
-
-    --keel-danger: #ff8a80;
-    --keel-danger-hover: #ffa49c;
-    --keel-danger-ink: #2a0b08;
-    --keel-danger-surface: #33130f;
-    --keel-danger-line: #5c2620;
-    --keel-success: #62d49c;
-    --keel-success-surface: #0f2a1d;
-    --keel-success-line: #1f4a35;
-    --keel-notice-surface: #13213d;
-    --keel-notice-line: #263b66;
-
-    --keel-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 14px 36px -14px rgb(0 0 0 / 0.65);
-    --keel-shadow-control: 0 1px 1px rgb(0 0 0 / 0.4);
-  }
+[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 /* Map the tokens onto Tailwind, so components write bg-surface, text-ink,
@@ -97,6 +97,7 @@
   --color-ink-faint: var(--keel-ink-faint);
   --color-line: var(--keel-line);
   --color-line-strong: var(--keel-line-strong);
+  --color-control-line: var(--keel-control-line);
   --color-accent: var(--keel-accent);
   --color-accent-hover: var(--keel-accent-hover);
   --color-accent-ink: var(--keel-accent-ink);
@@ -110,11 +111,140 @@
   --color-success: var(--keel-success);
   --color-success-surface: var(--keel-success-surface);
   --color-success-line: var(--keel-success-line);
+  --color-warning: var(--keel-warning);
+  --color-warning-surface: var(--keel-warning-surface);
+  --color-warning-line: var(--keel-warning-line);
   --color-notice-surface: var(--keel-notice-surface);
   --color-notice-line: var(--keel-notice-line);
+  --color-overlay: var(--keel-overlay);
 
   --radius-control: var(--keel-radius-control);
   --radius-card: var(--keel-radius-card);
-  --shadow-card: var(--keel-shadow-card);
   --shadow-control: var(--keel-shadow-control);
+  --shadow-card: var(--keel-shadow-card);
+  --shadow-pop: var(--keel-shadow-pop);
+  --ease-keel: var(--keel-ease-out);
+}
+
+/*
+ * Motion and states that utilities cannot express. Everything here is in the
+ * components layer, so a utility class on an element still wins.
+ */
+
+/* Ordinary page loads cross-fade in browsers that support it. */
+@view-transition {
+  navigation: auto;
+}
+
+@layer components {
+  /* A spinner or label that shows only while an htmx request is in flight
+     from the element, or from an element around it (a form). */
+  .keel-busy {
+    display: none;
+  }
+  .htmx-request .keel-busy,
+  .htmx-request.keel-busy {
+    display: inline-block;
+  }
+  /* The opposite: hidden while the request is in flight. */
+  .htmx-request .keel-idle,
+  .htmx-request.keel-idle {
+    display: none;
+  }
+
+  /* Content leaving through hx-swap="… swap:150ms" (ui.SwapOut) fades out. */
+  .htmx-swapping {
+    opacity: 0;
+    transition: opacity var(--keel-duration-fast) ease-out;
+  }
+
+  /* Content that htmx swaps in fades in when it carries this class. */
+  .keel-enter {
+    transition: opacity var(--keel-duration-base) var(--keel-ease-out), transform var(--keel-duration-base) var(--keel-ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(0.25rem);
+    }
+  }
+
+  /* Modal: rises and fades in, and out again. */
+  dialog.keel-dialog {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+    transition:
+      opacity var(--keel-duration-base) var(--keel-ease-out),
+      transform var(--keel-duration-base) var(--keel-ease-out),
+      overlay var(--keel-duration-base) allow-discrete,
+      display var(--keel-duration-base) allow-discrete;
+  }
+  dialog.keel-dialog[open] {
+    opacity: 1;
+    transform: none;
+    @starting-style {
+      opacity: 0;
+      transform: translateY(0.5rem) scale(0.98);
+    }
+  }
+  dialog.keel-dialog::backdrop {
+    background-color: var(--keel-overlay);
+    opacity: 0;
+    transition:
+      opacity var(--keel-duration-base) ease-out,
+      overlay var(--keel-duration-base) allow-discrete,
+      display var(--keel-duration-base) allow-discrete;
+  }
+  dialog.keel-dialog[open]::backdrop {
+    opacity: 1;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  /* Dropdown menu: drops and fades in. */
+  [popover].keel-popover {
+    opacity: 0;
+    transform: translateY(-0.25rem);
+    transition:
+      opacity var(--keel-duration-fast) ease-out,
+      transform var(--keel-duration-fast) var(--keel-ease-out),
+      overlay var(--keel-duration-fast) allow-discrete,
+      display var(--keel-duration-fast) allow-discrete;
+  }
+  [popover].keel-popover:popover-open {
+    opacity: 1;
+    transform: none;
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-0.25rem);
+    }
+  }
+
+  /* Toast: slides up into place; slides away when dismissed. */
+  keel-toast {
+    transition: opacity var(--keel-duration-base) ease-out, transform var(--keel-duration-base) var(--keel-ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+  }
+  keel-toast.keel-leaving {
+    opacity: 0;
+    transform: translateX(1rem);
+  }
+}
+
+/* Visitors who ask for less motion get none of the above. */
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
