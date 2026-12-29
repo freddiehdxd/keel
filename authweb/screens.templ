@@ -3,7 +3,24 @@ package authweb
 import (
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
+	"net/url"
 )
+
+// codeLink returns the address of the second login step, in its recovery
+// form or not, keeping the page to return to.
+func codeLink(next string, recovery bool) string {
+	q := url.Values{}
+	if recovery {
+		q.Set("recovery", "1")
+	}
+	if next != "" {
+		q.Set("next", next)
+	}
+	if len(q) == 0 {
+		return pathLoginCode
+	}
+	return pathLoginCode + "?" + q.Encode()
+}
 
 // shell is the frame of the logged-out screens: the site's name above one
 // centred column.
@@ -170,6 +187,119 @@ templ loginScreen(v formView) {
 	</div>
 }
 
+// loginCodeScreen is the second login step, for accounts with two-step
+// login: a code from the authenticator app, or a recovery code.
+templ loginCodeScreen(v codeView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<div class="flex flex-col gap-2">
+				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.code.title") }</h1>
+				if v.Recovery {
+					<p class="text-ink-muted">{ ui.T(ctx, "auth.code.recovery.body") }</p>
+				} else {
+					<p class="text-ink-muted">{ ui.T(ctx, "auth.code.body", v.SiteName) }</p>
+				}
+			</div>
+			@flash(v.Messages, v.Error)
+			<form method="post" action={ templ.URL(pathLoginCode) } class="flex flex-col gap-5">
+				if v.Next != "" {
+					<input type="hidden" name="next" value={ v.Next }/>
+				}
+				if v.Recovery {
+					<input type="hidden" name="recovery" value="1"/>
+					@ui.Field(ui.FieldProps{Name: "code", Label: ui.T(ctx, "auth.code.recovery.label"), Error: v.CodeError, Autocomplete: "off", Required: true, Autofocus: true, Attrs: templ.Attributes{"autocapitalize": "none", "spellcheck": "false", "maxlength": "40"}})
+				} else {
+					@ui.Field(ui.FieldProps{Name: "code", Label: ui.T(ctx, "auth.code.label"), Error: v.CodeError, Autocomplete: "one-time-code", Required: true, Autofocus: true, Attrs: templ.Attributes{"inputmode": "numeric", "maxlength": "12"}})
+				}
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.code.submit") }
+				}
+			</form>
+			<p class="text-sm">
+				if v.Recovery {
+					@ui.TextLink(codeLink(v.Next, false)) {
+						{ ui.T(ctx, "auth.code.use_app") }
+					}
+				} else {
+					@ui.TextLink(codeLink(v.Next, true)) {
+						{ ui.T(ctx, "auth.code.use_recovery") }
+					}
+				}
+			</p>
+		</div>
+	}
+	<p class="text-center text-sm">
+		@ui.TextLink(pathLogin) {
+			{ ui.T(ctx, "auth.code.start_again") }
+		}
+	</p>
+}
+
+// twoFactorSetupScreen shows the QR code and the key for the authenticator
+// app, and asks for the first code, which proves the app has them.
+templ twoFactorSetupScreen(v setupView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<div class="flex flex-col gap-2">
+				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.twofactor.setup.title") }</h1>
+				<p class="text-ink-muted">{ ui.T(ctx, "auth.twofactor.setup.body") }</p>
+			</div>
+			@ui.Flashes(v.Messages)
+			<div class="flex flex-col gap-3">
+				<h2 class="font-semibold text-ink">{ ui.T(ctx, "auth.twofactor.setup.step1") }</h2>
+				<p class="text-sm text-ink-muted">{ ui.T(ctx, "auth.twofactor.setup.scan") }</p>
+				if v.QR.Path != "" {
+					<svg class="h-auto w-56 max-w-full self-center rounded-control" width="224" height="224" viewBox={ v.ViewBox } role="img" aria-label={ ui.T(ctx, "auth.twofactor.setup.qr_label") } shape-rendering="crispEdges">
+						<rect width="100%" height="100%" fill="#ffffff"></rect>
+						<path d={ v.QR.Path } fill="#000000"></path>
+					</svg>
+				}
+				<p class="text-sm text-ink-muted">{ ui.T(ctx, "auth.twofactor.setup.manual") }</p>
+				<p class="rounded-control border border-line bg-surface-sunken px-3 py-2 text-center font-mono text-sm text-ink">{ v.Secret }</p>
+			</div>
+			<form method="post" action={ templ.URL(pathTwoFactor) } class="flex flex-col gap-5">
+				<h2 class="font-semibold text-ink">{ ui.T(ctx, "auth.twofactor.setup.step2") }</h2>
+				@ui.Field(ui.FieldProps{Name: "code", Label: ui.T(ctx, "auth.code.label"), Error: v.CodeError, Autocomplete: "one-time-code", Required: true, Autofocus: v.CodeError != "", Attrs: templ.Attributes{"inputmode": "numeric", "maxlength": "12"}})
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.twofactor.setup.submit") }
+				}
+			</form>
+		</div>
+	}
+	<p class="text-center text-sm">
+		@ui.TextLink(pathAccount) {
+			{ ui.T(ctx, "auth.twofactor.back") }
+		}
+	</p>
+}
+
+// recoveryCodesScreen shows new recovery codes. It is the only time they are
+// shown: only their hashes are kept.
+templ recoveryCodesScreen(codes []string, justOn bool) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.recovery.title") }</h1>
+			if justOn {
+				@ui.Alert(ui.AlertSuccess) {
+					{ ui.T(ctx, "auth.recovery.on") }
+				}
+			}
+			@ui.AlertTitled(ui.AlertWarning, ui.T(ctx, "auth.recovery.save_title")) {
+				{ ui.T(ctx, "auth.recovery.save_body") }
+			}
+			<p class="text-ink-muted">{ ui.T(ctx, "auth.recovery.body") }</p>
+			<ul class="grid grid-cols-2 gap-x-6 gap-y-2 rounded-control border border-line bg-surface-sunken px-4 py-4 font-mono text-sm text-ink" aria-label={ ui.T(ctx, "auth.recovery.list_label") }>
+				for _, code := range codes {
+					<li class="text-center">{ code }</li>
+				}
+			</ul>
+			@ui.LinkButton(pathAccount, ui.ButtonPrimary, true) {
+				{ ui.T(ctx, "auth.recovery.done") }
+			}
+		</div>
+	}
+}
+
 templ forgotScreen(v formView) {
 	@ui.Card() {
 		<div class="flex flex-col gap-6">
@@ -285,6 +415,39 @@ templ accountScreen(v accountView) {
 			</div>
 		</form>
 	}
+	if v.TwoFactorAvailable || v.TwoFactor {
+		@section(ui.T(ctx, "auth.twofactor.title")) {
+			if v.TwoFactor {
+				<p class="text-ink-muted">{ ui.T(ctx, "auth.twofactor.on") }</p>
+				if v.RecoveryLeft <= 3 {
+					@ui.Alert(ui.AlertWarning) {
+						{ ui.T(ctx, "auth.twofactor.recovery_low", v.RecoveryLeft) }
+					}
+				} else {
+					<p class="text-ink-muted">{ ui.T(ctx, "auth.twofactor.recovery_left", v.RecoveryLeft) }</p>
+				}
+				<div class="flex flex-wrap gap-3">
+					<form method="post" action={ templ.URL(pathRecoveryCodes) } { ui.Confirm(ui.T(ctx, "auth.twofactor.confirm_codes"))... }>
+						@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+							{ ui.T(ctx, "auth.twofactor.new_codes") }
+						}
+					</form>
+					<form method="post" action={ templ.URL(pathTwoFactorOff) } { ui.Confirm(ui.T(ctx, "auth.twofactor.confirm_off"))... }>
+						@ui.Button(ui.ButtonProps{Kind: ui.ButtonDanger}) {
+							{ ui.T(ctx, "auth.twofactor.turn_off") }
+						}
+					</form>
+				</div>
+			} else {
+				<p class="text-ink-muted">{ ui.T(ctx, "auth.twofactor.off") }</p>
+				<div>
+					@ui.LinkButton(pathTwoFactor, ui.ButtonSecondary, false) {
+						{ ui.T(ctx, "auth.twofactor.set_up") }
+					}
+				</div>
+			}
+		}
+	}
 	@section(ui.T(ctx, "auth.account.sessions.title")) {
 		<ul class="flex flex-col divide-y divide-line rounded-card border border-line bg-surface-raised">
 			for _, s := range v.Sessions {
@@ -294,6 +457,9 @@ templ accountScreen(v accountView) {
 							{ s.Device }
 							if s.Current {
 								<span class="ml-2 rounded-control bg-success-surface px-2 py-0.5 text-xs font-medium text-success">{ ui.T(ctx, "auth.account.sessions.current") }</span>
+							}
+							if s.Support {
+								<span class="ml-2 rounded-control bg-warning-surface px-2 py-0.5 text-xs font-medium text-ink">{ ui.T(ctx, "auth.account.sessions.support") }</span>
 							}
 						</span>
 						<span class="text-sm text-ink-muted">{ ui.T(ctx, "auth.account.sessions.last", s.Last, s.IP) }</span>

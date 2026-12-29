@@ -166,8 +166,90 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, err)
 		return
 	}
+	if res.PendingToken != "" {
+		// The password was right, and the account uses two-step login.
+		// Nobody is logged in yet.
+		h.askForCode(w, r, res, v.Next)
+		return
+	}
 	h.startBrowserSession(w, r, res)
 	redirect(w, r, safeNext(v.Next, h.AfterLogin))
+}
+
+// askForCode sends the browser to the second login step, holding the
+// pending login in its own short-lived cookie.
+func (h *handler) askForCode(w http.ResponseWriter, r *http.Request, res auth.LoginResult, next string) {
+	h.Auth.SetPendingLogin(w, res.PendingToken)
+	target := pathLoginCode
+	if next != "" {
+		target += "?next=" + url.QueryEscape(next)
+	}
+	redirect(w, r, target)
+}
+
+// loginExpired sends a visitor whose second step can no longer be finished
+// back to log in.
+func (h *handler) loginExpired(w http.ResponseWriter, r *http.Request) {
+	if h.Auth.PendingLoginToken(r) != "" {
+		h.Auth.ClearPendingLogin(w)
+		notify(w, r, "login-expired")
+	}
+	redirect(w, r, pathLogin)
+}
+
+// loginCodeForm is the second login step: it asks for the code from the
+// authenticator app, or for a recovery code.
+func (h *handler) loginCodeForm(w http.ResponseWriter, r *http.Request) {
+	if h.loggedIn(w, r) {
+		return
+	}
+	err := h.Auth.PendingLogin(r.Context(), h.Auth.PendingLoginToken(r))
+	switch {
+	case errors.Is(err, auth.ErrLoginExpired):
+		h.loginExpired(w, r)
+		return
+	case err != nil:
+		h.failure(w, r, err)
+		return
+	}
+	q := r.URL.Query()
+	v := codeView{Messages: web.TakeFlash(w, r), Next: safeNext(q.Get("next"), ""), Recovery: q.Get("recovery") == "1", SiteName: h.SiteName}
+	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.code.title"), loginCodeScreen(v))
+}
+
+func (h *handler) loginCode(w http.ResponseWriter, r *http.Request) {
+	if !form(w, r) {
+		return
+	}
+	ctx := r.Context()
+	v := codeView{Next: safeNext(r.PostFormValue("next"), ""), Recovery: r.PostFormValue("recovery") == "1", SiteName: h.SiteName}
+	title := ui.T(ctx, "auth.code.title")
+	res, err := h.Auth.CompleteLogin(ctx, h.Auth.PendingLoginToken(r), r.PostFormValue("code"), h.Auth.MetaFrom(r))
+	var tooMany *auth.TooManyAttemptsError
+	switch {
+	case errors.Is(err, auth.ErrInvalidCode):
+		v.CodeError = ui.T(ctx, "auth.code.wrong")
+		if v.Recovery {
+			v.CodeError = ui.T(ctx, "auth.code.recovery.wrong")
+		}
+		h.page(w, r, http.StatusUnauthorized, title, loginCodeScreen(v))
+	case errors.As(err, &tooMany):
+		v.Error = ui.T(ctx, "auth.too_many", waitText(tooMany.RetryAfter))
+		w.Header().Set("Retry-After", itoa(int(tooMany.RetryAfter.Seconds())+1))
+		h.page(w, r, http.StatusTooManyRequests, title, loginCodeScreen(v))
+	case errors.Is(err, auth.ErrLoginExpired):
+		h.loginExpired(w, r)
+	case errors.Is(err, auth.ErrSuspended):
+		h.Auth.ClearPendingLogin(w)
+		notify(w, r, "suspended")
+		redirect(w, r, pathLogin)
+	case err != nil:
+		h.failure(w, r, err)
+	default:
+		h.Auth.ClearPendingLogin(w)
+		h.startBrowserSession(w, r, res)
+		redirect(w, r, safeNext(v.Next, h.AfterLogin))
+	}
 }
 
 // startBrowserSession stores a successful login in the browser: it ends any
@@ -295,7 +377,10 @@ func deviceLabel(r *http.Request, ua string) string {
 // accountData gathers what the account page shows.
 func (h *handler) accountData(w http.ResponseWriter, r *http.Request) (accountView, error) {
 	u := auth.CurrentUser(r.Context())
-	v := accountView{Messages: web.TakeFlash(w, r), Email: u.Email, HasPassword: u.HasPassword}
+	v := accountView{
+		Messages: web.TakeFlash(w, r), Email: u.Email, HasPassword: u.HasPassword,
+		TwoFactorAvailable: h.Auth.TwoFactorAvailable(), TwoFactor: u.TwoFactor,
+	}
 	sessions, err := h.Auth.Sessions(r.Context(), u, h.Auth.SessionToken(r))
 	if err != nil {
 		return v, err
@@ -307,7 +392,13 @@ func (h *handler) accountData(w http.ResponseWriter, r *http.Request) (accountVi
 			Last:    s.LastSeen.UTC().Format("2 Jan 2006 15:04 UTC"),
 			IP:      s.IP,
 			Current: s.Current,
+			Support: s.ActingAdmin != 0,
 		})
+	}
+	if u.TwoFactor {
+		if v.RecoveryLeft, err = h.Auth.RecoveryCodesLeft(r.Context(), u); err != nil {
+			return v, err
+		}
 	}
 	return v, nil
 }
@@ -329,12 +420,18 @@ func (h *handler) account(w http.ResponseWriter, r *http.Request) {
 }
 
 // needsConfirm sends the visitor to confirm it is them when an action needs
-// a recent login. It reports whether it did.
+// a recent login, and back to the account page afterwards. It reports
+// whether it did.
 func (h *handler) needsConfirm(w http.ResponseWriter, r *http.Request, err error) bool {
+	return h.needsConfirmThen(w, r, err, pathAccount)
+}
+
+// needsConfirmThen is needsConfirm with the page to return to.
+func (h *handler) needsConfirmThen(w http.ResponseWriter, r *http.Request, err error, next string) bool {
 	if !errors.Is(err, auth.ErrRecentAuthRequired) {
 		return false
 	}
-	redirect(w, r, pathConfirm+"?next="+url.QueryEscape(pathAccount))
+	redirect(w, r, pathConfirm+"?next="+url.QueryEscape(next))
 	return true
 }
 
@@ -480,6 +577,121 @@ func (h *handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ---- two-step login
+
+// grouped writes a key in groups of four characters, which is easier to
+// copy by eye. Authenticator apps ignore the spaces.
+func grouped(key string) string {
+	var b strings.Builder
+	for i := 0; i < len(key); i += 4 {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(key[i:min(i+4, len(key))])
+	}
+	return b.String()
+}
+
+// showSetup renders the set-up screen for a secret.
+func (h *handler) showSetup(w http.ResponseWriter, r *http.Request, status int, setup auth.TwoFactorSetup, codeError string) {
+	code, err := auth.QRCode(setup.URL(h.SiteName))
+	if err != nil {
+		// The site's name and the address together are too long for a code.
+		// Leave the name out: the app still shows the address.
+		if code, err = auth.QRCode(setup.URL("")); err != nil {
+			h.Log.Error("could not draw the two-step login QR code", "error", err.Error())
+		}
+	}
+	v := setupView{
+		Messages:  web.TakeFlash(w, r),
+		QR:        code,
+		ViewBox:   "0 0 " + itoa(code.Size) + " " + itoa(code.Size),
+		Secret:    grouped(setup.Secret),
+		CodeError: codeError,
+	}
+	h.page(w, r, status, ui.T(r.Context(), "auth.twofactor.setup.title"), twoFactorSetupScreen(v))
+}
+
+// twoFactorRefused handles the answers every two-step login action shares.
+// It reports whether it wrote a response.
+func (h *handler) twoFactorRefused(w http.ResponseWriter, r *http.Request, err error, back string) bool {
+	ctx := r.Context()
+	switch {
+	case err == nil:
+		return false
+	case h.needsConfirmThen(w, r, err, back):
+	case errors.Is(err, auth.ErrTwoFactorOn):
+		notify(w, r, "two-factor-on")
+		redirect(w, r, pathAccount)
+	case errors.Is(err, auth.ErrTwoFactorOff):
+		redirect(w, r, pathAccount)
+	case errors.Is(err, auth.ErrTwoFactorUnavailable):
+		h.page(w, r, http.StatusNotFound, ui.T(ctx, "auth.twofactor.unavailable.title"),
+			messageScreen(ui.T(ctx, "auth.twofactor.unavailable.title"), ui.T(ctx, "auth.twofactor.unavailable.body"), "", pathAccount, ui.T(ctx, "auth.twofactor.back")))
+	default:
+		h.failure(w, r, err)
+	}
+	return true
+}
+
+// twoFactorForm is the set-up screen: the QR code, the key as text, and the
+// field for the first code.
+func (h *handler) twoFactorForm(w http.ResponseWriter, r *http.Request) {
+	setup, err := h.Auth.SetUpTwoFactor(r.Context(), h.Auth.SessionToken(r), h.Auth.MetaFrom(r))
+	if h.twoFactorRefused(w, r, err, pathTwoFactor) {
+		return
+	}
+	h.showSetup(w, r, http.StatusOK, setup, "")
+}
+
+func (h *handler) twoFactorConfirm(w http.ResponseWriter, r *http.Request) {
+	if !form(w, r) {
+		return
+	}
+	ctx := r.Context()
+	fresh, codes, err := h.Auth.ConfirmTwoFactor(ctx, h.Auth.SessionToken(r), r.PostFormValue("code"), h.Auth.MetaFrom(r))
+	switch {
+	case errors.Is(err, auth.ErrInvalidCode):
+		// The set-up is still open: show the same code again.
+		setup, err := h.Auth.SetUpTwoFactor(ctx, h.Auth.SessionToken(r), h.Auth.MetaFrom(r))
+		if h.twoFactorRefused(w, r, err, pathTwoFactor) {
+			return
+		}
+		h.showSetup(w, r, http.StatusUnprocessableEntity, setup, ui.T(ctx, "auth.code.wrong"))
+	case errors.Is(err, auth.ErrTwoFactorOff):
+		// The set-up ran out, or was never started: start one.
+		redirect(w, r, pathTwoFactor)
+	case h.twoFactorRefused(w, r, err, pathTwoFactor):
+	default:
+		h.Auth.SetSession(w, fresh)
+		h.showRecoveryCodes(w, r, codes, true)
+	}
+}
+
+// showRecoveryCodes shows new recovery codes, once. They are part of this
+// response only: nothing can show them again.
+func (h *handler) showRecoveryCodes(w http.ResponseWriter, r *http.Request, codes []string, justOn bool) {
+	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.recovery.title"), recoveryCodesScreen(codes, justOn))
+}
+
+func (h *handler) twoFactorOff(w http.ResponseWriter, r *http.Request) {
+	fresh, err := h.Auth.TurnOffTwoFactor(r.Context(), h.Auth.SessionToken(r), h.Auth.MetaFrom(r))
+	if h.twoFactorRefused(w, r, err, pathAccount) {
+		return
+	}
+	h.Auth.SetSession(w, fresh)
+	notify(w, r, "two-factor-off")
+	redirect(w, r, pathAccount)
+}
+
+func (h *handler) recoveryCodes(w http.ResponseWriter, r *http.Request) {
+	codes, err := h.Auth.NewRecoveryCodes(r.Context(), h.Auth.SessionToken(r), h.Auth.MetaFrom(r))
+	if h.twoFactorRefused(w, r, err, pathAccount) {
+		return
+	}
+	h.showRecoveryCodes(w, r, codes, false)
+}
+
 // ---- Google
 
 // The cookie that holds the state of a Google login in progress. Like the
@@ -550,6 +762,10 @@ func (h *handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, pathLogin)
 	case err != nil:
 		h.failure(w, r, err)
+	case res.PendingToken != "":
+		// Google vouched for the account, which uses two-step login: the
+		// code is still owed.
+		h.askForCode(w, r, res, "")
 	default:
 		h.startBrowserSession(w, r, res)
 		if wasLoggedIn && res.DeviceToken == "" {

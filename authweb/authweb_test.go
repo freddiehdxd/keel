@@ -104,6 +104,8 @@ type siteOptions struct {
 	layout    func(r *http.Request, p ui.Page, content templ.Component) templ.Component
 	turnstile *cloudflare.Turnstile
 	secure    bool
+	// twoFactor gives the site the key two-step login needs.
+	twoFactor bool
 }
 
 func newSite(t *testing.T, o siteOptions) *site {
@@ -116,10 +118,15 @@ func newSite(t *testing.T, o siteOptions) *site {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	siteURL, _ := url.Parse("https://example.com")
 	siteCfg := web.SiteConfig{URL: siteURL}
+	var key auth.SecretKey
+	if o.twoFactor {
+		key = auth.SecretKey(strings.Repeat("k", 32))
+	}
 	s.auth = auth.New(pool, r, limiter, NewNotifier(s.mail, siteCfg, "Test Site", log), log, auth.Options{
-		Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
-		Insecure: !o.secure,
-		Now:      func() time.Time { return *s.clock },
+		Password:  auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
+		Insecure:  !o.secure,
+		SecretKey: key,
+		Now:       func() time.Time { return *s.clock },
 	})
 	assets, err := web.NewAssets(ui.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
 	if err != nil {
