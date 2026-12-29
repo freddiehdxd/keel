@@ -11,12 +11,14 @@ templ document(p ui.Page, v view) {
 		<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-control focus:bg-surface-raised focus:px-4 focus:py-2 focus:text-sm focus:shadow-pop">Skip to content</a>
 		<header class="sticky top-0 z-30 border-b border-line bg-surface-raised">
 			<div class="mx-auto flex h-14 w-full max-w-7xl items-center gap-4 px-4 sm:px-6">
-				<a href={ templ.URL(Path) } class="text-base font-semibold tracking-tight text-ink">Kitchen sink</a>
-				@ui.Badge(ui.BadgeNotice) {
-					Development only
-				}
+				<a href={ templ.URL(Path) } class="text-base font-semibold tracking-tight whitespace-nowrap text-ink">Kitchen sink</a>
+				<span class="hidden sm:inline-flex">
+					@ui.Badge(ui.BadgeNotice) {
+						Development only
+					}
+				</span>
 				<div class="ml-auto flex items-center gap-3">
-					<a href="/" class="text-sm font-medium text-ink-muted hover:text-ink">Back to the site</a>
+					<a href="/" class="text-sm font-medium whitespace-nowrap text-ink-muted hover:text-ink">Back to the site</a>
 					@ui.ThemeSwitch()
 				</div>
 			</div>
@@ -189,7 +191,7 @@ templ sampleForm(f formView) {
 		}
 		<div class="grid gap-5 sm:grid-cols-2">
 			@ui.Field(ui.FieldProps{Name: "name", Label: "Name", Value: f.Name, Error: f.Errors["name"], Autocomplete: "name"})
-			@ui.Field(ui.FieldProps{Name: "email", Label: "Email address", Type: "email", Value: f.Email, Error: f.Errors["email"], Hint: "We send the invitation here."})
+			@ui.Field(ui.FieldProps{Name: "email", Label: "Email address", Type: "email", Value: f.Email, Error: f.Errors["email"]})
 		</div>
 		@ui.Select(ui.SelectProps{Name: "plan", Label: "Plan", Value: f.Plan, Placeholder: "Choose a plan", Options: planOptions, Error: f.Errors["plan"]})
 		@ui.RadioGroup(ui.RadioProps{Name: "size", Legend: "Team size", Value: f.Size, Options: sizeOptions, Error: f.Errors["size"]})

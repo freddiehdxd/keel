@@ -56,7 +56,7 @@ templ Select(p SelectProps) {
 // text and an error message.
 templ RadioGroup(p RadioProps) {
 	<fieldset class="flex flex-col gap-2" { p.attrs()... }>
-		<legend class={ labelClass }>{ p.Legend }</legend>
+		<legend class={ labelClass + " mb-2" }>{ p.Legend }</legend>
 		if p.Hint != "" {
 			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
 		}
