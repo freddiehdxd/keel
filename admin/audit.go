@@ -72,17 +72,32 @@ func (a *Admin) audited(next http.Handler) http.Handler {
 		state := &auditState{}
 		r = r.WithContext(context.WithValue(r.Context(), auditKey{}, state))
 		sw := &statusWriter{ResponseWriter: w}
+		plain := func(ok bool, problem string) {
+			rest := strings.Trim(strings.TrimPrefix(r.URL.Path, a.c.Path), "/")
+			section, sub, _ := strings.Cut(rest, "/")
+			e := Entry{Section: section, Action: strings.ToLower(r.Method), Target: sub, OK: ok, Error: problem}
+			a.write(r, e)
+		}
+		// A handler that panics has still done whatever it did before the
+		// panic. Its line is written, as failed, and the panic carries on
+		// to the site's recovery.
+		defer func() {
+			if p := recover(); p != nil {
+				if !state.recorded {
+					plain(false, "the handler stopped with a panic")
+				}
+				panic(p)
+			}
+		}()
 		next.ServeHTTP(sw, r)
 		if state.recorded {
 			return
 		}
-		rest := strings.Trim(strings.TrimPrefix(r.URL.Path, a.c.Path), "/")
-		section, sub, _ := strings.Cut(rest, "/")
-		e := Entry{Section: section, Action: strings.ToLower(r.Method), Target: sub, OK: sw.status < 400 && !state.failed, Error: state.reason}
-		if sw.status >= 400 && e.Error == "" {
-			e.Error = http.StatusText(sw.status)
+		problem := state.reason
+		if sw.status >= 400 && problem == "" {
+			problem = http.StatusText(sw.status)
 		}
-		a.write(r, e)
+		plain(sw.status < 400 && !state.failed, problem)
 	})
 }
 
@@ -116,9 +131,13 @@ func (a *Admin) write(r *http.Request, e Entry) {
 
 // writeAs stores one audit line for a named admin.
 func (a *Admin) writeAs(r *http.Request, actorID *int64, email string, e Entry) {
+	// An audit line that the database refuses is an action with no record.
+	// Text from a request (a reason, an id from the address) can hold bytes
+	// Postgres will not store, so everything is made storable first.
+	e.Section, e.Action, e.Target, e.Error = storable(e.Section, 100), storable(e.Action, 100), storable(e.Target, 500), storable(e.Error, 500)
 	detail := []byte("{}")
 	if e.Detail != nil {
-		if raw, err := json.Marshal(e.Detail); err == nil {
+		if raw, err := json.Marshal(storableValue(e.Detail)); err == nil {
 			detail = raw
 		}
 	}
@@ -127,15 +146,45 @@ func (a *Admin) writeAs(r *http.Request, actorID *int64, email string, e Entry) 
 	if _, err := a.c.Pool.Exec(ctx, `
 		insert into keel.admin_audit (actor_id, actor_email, section, action, target, detail, ip, ok, error, created_at)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		actorID, email, e.Section, e.Action, e.Target, detail, web.ClientIPFrom(r.Context()), e.OK, cutText(e.Error, 500), a.c.Now()); err != nil {
+		actorID, storable(email, 320), e.Section, e.Action, e.Target, detail, web.ClientIPFrom(r.Context()), e.OK, e.Error, a.c.Now()); err != nil {
 		a.c.Log.Error("admin: AN AUDIT LINE COULD NOT BE WRITTEN", "section", e.Section, "action", e.Action, "target", e.Target, "ok", e.OK, "error", err.Error())
 	}
 }
 
-// cutText shortens text to n bytes.
-func cutText(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
+// storable makes text safe to store: valid UTF-8, no NUL, at most n
+// characters.
+func storable(s string, n int) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "?")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
 	}
 	return s
+}
+
+// storableValue applies storable to every string inside an audit line's
+// detail.
+func storableValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		return storable(x, 2000)
+	case []string:
+		out := make([]string, len(x))
+		for i, s := range x {
+			out[i] = storable(s, 2000)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			out[storable(k, 100)] = storableValue(item)
+		}
+		return out
+	case map[string]string:
+		out := make(map[string]string, len(x))
+		for k, item := range x {
+			out[storable(k, 100)] = storable(item, 2000)
+		}
+		return out
+	}
+	return v
 }

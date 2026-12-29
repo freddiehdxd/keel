@@ -1,6 +1,7 @@
 package devkit
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ func TestTheStarterIsExportedWithoutLocalFiles(t *testing.T) {
 		os.MkdirAll(filepath.Dir(path), 0o755)
 		os.WriteFile(path, []byte(body), 0o644)
 	}
-	if err := exportStarter(src, dest, "v0.1.0"); err != nil {
+	if err := exportStarter(src, dest, "v0.1.0", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"go.mod", ".env.example", ".gitignore", "cmd/server/main.go", "deploy/deploy.env.example", "assets/css/site.css", ".github/workflows/ci.yml"} {
@@ -48,15 +49,34 @@ func TestTheStarterIsExportedWithoutLocalFiles(t *testing.T) {
 	if !strings.Contains(string(mod), "\tgithub.com/freddiehdxd/keel v0.1.0\n") || strings.Contains(string(mod), "replace") || strings.Contains(string(mod), "removed on export") {
 		t.Errorf("go.mod after the export:\n%s", mod)
 	}
+	// With a list of tracked files, anything else in the folder stays behind.
+	os.WriteFile(filepath.Join(src, "private.key"), []byte("secret\n"), 0o600)
+	second := filepath.Join(t.TempDir(), "second")
+	if err := exportStarter(src, second, "v0.1.0", map[string]bool{"go.mod": true, "cmd/server/main.go": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(second, "private.key")); err == nil {
+		t.Error("a file git does not track was exported")
+	}
+	if _, err := os.Stat(filepath.Join(second, "cmd", "server", "main.go")); err != nil {
+		t.Error("a tracked file was not exported")
+	}
 	// A folder that already holds something is left alone.
-	if err := exportStarter(src, dest, "v0.1.0"); err == nil {
+	if err := exportStarter(src, dest, "v0.1.0", nil); err == nil {
 		t.Error("exported over a folder that is not empty")
 	}
 }
 
 func TestTheRealExampleCanBeExported(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "site")
-	if err := exportStarter(filepath.Join("..", "example"), dest, "v9.9.9"); err != nil {
+	tracked, err := trackedFiles(context.Background(), "..", "example")
+	if err != nil {
+		t.Skip("git is not available here: ", err)
+	}
+	if tracked[".env"] || !tracked["go.mod"] {
+		t.Fatalf("the list of tracked files is wrong: .env %v, go.mod %v", tracked[".env"], tracked["go.mod"])
+	}
+	if err := exportStarter(filepath.Join("..", "example"), dest, "v9.9.9", tracked); err != nil {
 		t.Fatal(err)
 	}
 	mod, err := os.ReadFile(filepath.Join(dest, "go.mod"))

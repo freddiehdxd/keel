@@ -25,6 +25,11 @@ commit.
 
 ### Added (phase 10: deployment and the starter)
 
+- `db`: a release now starts on a database that a newer release has
+  migrated, so the previous release can be put back after a failed deploy;
+  `db.Ahead` lists such migrations. A migration changed or removed in the
+  middle of the history is still `ErrChanged`.
+
 - `web.Run`: systemd socket activation (a TCP socket on 127.0.0.1 only), and
   a stop that drops no request it accepted.
 - Dev runner: `deploy` (build, upload, back up, migrate, switch, restart,

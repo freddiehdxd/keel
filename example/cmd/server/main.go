@@ -210,6 +210,11 @@ func run(args []string) int {
 				len(pending), strings.Join(names, ", "))
 			return 1
 		}
+		// A database a newer release has migrated is fine to run on (that is
+		// what going back to an earlier release needs), but worth saying.
+		if ahead, err := db.Ahead(ctx, pool, site.Migrations()...); err == nil && len(ahead) > 0 {
+			log.Warn("the database has migrations this release does not know; it was migrated by a newer release", "migrations", strings.Join(ahead, ", "))
+		}
 		app, err := site.New(ctx, cfg, pool, log)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

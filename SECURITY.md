@@ -177,13 +177,13 @@ phase 10, run sites on your own machine only.
 | Admins only | A visitor who is not logged in is sent to log in; a logged-in account that is not an admin gets the same answer as for a page that does not exist. | `admin/admin.go` (`guard`) |
 | Two-step login is required | The panel opens only for a session that passed two-step login. `admin.New` refuses to start without the key for it unless the site sets `PasswordOnly`, which the example does in development builds only. | `admin/admin.go`, `auth/middleware.go` (`RequireTwoFactor`) |
 | A short, fresh session | The session must have started within twelve hours and the password must have been confirmed within thirty minutes. | `auth/middleware.go` (`RequireFresh`) |
-| Everything is audited | Every request that changes something leaves a line in `keel.admin_audit`: who, what, on what, from where, and whether it worked. The panel writes it itself, also for a site's own sections, and for a handler that records nothing. | `admin/audit.go` |
+| Everything is audited | Every request that changes something leaves a line in `keel.admin_audit`: who, what, on what, from where, and whether it worked. The panel writes it itself, also for a site's own sections, for a handler that records nothing, and for one that panics. Text in a line is made storable first, so a line is never lost to bytes the database refuses. | `admin/audit.go` |
 | Operator actions name their admin | Changing a role, suspending, deleting, sending a reset: each goes through `auth`, which refuses without an admin behind the request, writes a security event on the account naming the admin, and will not let an admin demote, suspend or delete themselves. | `auth/operator.go`, `admin/users.go` |
 | Using the site as an account | Needs a reason, lasts thirty minutes at most, is a separate marked session, shows a bar on every page, and is recorded on both accounts. While it lasts the admin cannot change the account's password, email or two-step login, delete it, make access tokens, or open the panel. It is never possible on another admin. | `auth/acting.go`, `admin/acting.go` |
 | Nothing from a request becomes SQL | A table's search text and filter values are parameters. A sort or filter key only chooses between expressions the site wrote; a value that is not one of a filter's options is ignored. | `admin/sql.go`, `admin/resource.go` (`query`) |
 | Exports cannot run in a spreadsheet | A CSV cell that starts with `=`, `+`, `-` or `@` gets a leading apostrophe. Every export is audited. | `admin/resource.go` (`csvSafe`) |
 | Private job details stay private | The payload of a job kind marked private (queued mail) is never shown. | `admin/standard.go` (`jobs`) |
-| Maintenance mode | Answers 503 to everyone but admins; logging in, the panel, health checks and payment webhooks stay up. A database hiccup never flips the switch: the last known value is kept. | `settings/settings.go` |
+| Maintenance mode | Answers 503 to everyone but admins, and to every API request; logging in, the panel, health checks and payment webhooks stay up. A database hiccup never flips the switch: the last known value is kept. | `settings/settings.go` |
 
 ## Access tokens and the JSON API
 
@@ -220,11 +220,12 @@ phase 10, run sites on your own machine only.
 |------------|--------------|-------|
 | Loopback only, however it is started | The server opens its port on 127.0.0.1, or takes a socket from systemd and refuses it unless it is a TCP socket on 127.0.0.1. | `web/server.go` |
 | The visitor's address cannot be forged | Nginx sets `X-Real-IP` on every request and takes the address from Cloudflare's header only for connections from Cloudflare's published ranges. The list is fetched by a command that refuses anything that is not a narrow address range. | `example/deploy/nginx/`, `devkit/cloudflare.go` |
-| Tokens stay out of the access log | The Nginx log format leaves out the query string, where emailed links carry their token. | `example/deploy/nginx/keel-http.conf` |
+| Tokens stay out of the access log | The Nginx log format leaves out the query string, where emailed links carry their token. Both server blocks use it. | `example/deploy/nginx/keel-http.conf`, `example/deploy/nginx/site.conf` |
+| Going back works | A release starts on a database a newer release has migrated (and logs that), so the previous release can be put back after a failed deploy. A migration removed or changed in the middle of the history is still refused. | `db/migrate.go` (`plan`, `Ahead`), `devkit/deploy.go` |
 | A backup before every migration | The deploy takes a database backup with the new binary before it migrates, and stops if the backup fails. Skipping it has to be asked for. | `devkit/deploy.go` |
 | The deploy login is narrow | It may run two things as root: the site's binary as the site's own user (to back up and migrate), and a restart of the site's service. Every value put into a command on the server is checked against a strict pattern first. | `example/deploy/sudoers`, `devkit/deploy.go` |
 | The service is boxed in | The systemd unit runs as its own user with no new privileges, a private `/tmp`, a read-only file system and no capabilities. | `example/deploy/systemd/site.service` |
-| A restart drops no request | systemd holds the listening socket; the server stops accepting, answers what it already accepted, and only then shuts down. | `web/server.go` (`serve`), `example/deploy/systemd/site.socket` |
+| A restart drops no request | systemd holds the listening socket; the server stops accepting, answers what it already accepted, and only then shuts down. Nginx makes a new connection to the site for each request, so there are no idle connections to be closed under a request. | `web/server.go` (`serve`), `example/deploy/systemd/site.socket`, `example/deploy/nginx/site.conf` |
 
 ## Google login
 
@@ -298,13 +299,14 @@ and `auth/sessions.go`.
 
 - Another process on the same server can connect to a site's port directly
   and send its own `X-Real-IP`. Closing that needs a Unix socket with file
-  permissions or a shared secret from Nginx; it is decided with the server
-  layout in phase 10.
+  permissions or a shared secret from Nginx; neither is built.
 - The cross-origin check lets through requests that carry neither
   `Sec-Fetch-Site` nor `Origin`. Every current browser sends one of them.
-- Links in emails carry their token in the URL, so the token appears in
-  Nginx's and Cloudflare's access logs. Tokens are single use and short
-  lived. Keeping them out of Nginx's log is part of phase 10.
+- Links in emails carry their token in the URL. The Nginx access log format
+  in `example/deploy` leaves the query string out, but Cloudflare's own logs
+  and Nginx's error log (which records the whole request line when the site
+  cannot be reached) can still hold it. Tokens are single use and short
+  lived.
 - The common-password list is short. Checking a large breached list would
   need a large data file or a call to an outside service.
 - Mail sent through `mail/outbox` waits in the jobs table until a worker
@@ -322,12 +324,11 @@ and `auth/sessions.go`.
   date. The video job does not run ffmpeg in a sandbox or under a separate
   user; a site that takes video from strangers should consider both.
 - An account whose address is not run by Google cannot link a Google account
-  yet. A "link Google" action for a logged-in account comes with the account
-  security settings in phase 7.
+  yet; there is no "link Google" action for a logged-in account.
 - A few visitor-facing strings (wait durations, the plain 403, 421, 429 and
   503 bodies) do not go through the translation lookup yet.
-- The first admin is created by the development seed. A command to grant the
-  admin role on a server comes with the admin panel in phase 7.
+- On a developer's machine the first admin is created by the seed; on a
+  server it is made with `server make-admin <email>`.
 - On the Windows CI job the Redis-backed tests do not run; they run on the
   developer's Windows machine and in the Linux CI job.
 - If the dev runner is killed abruptly on Windows (not with Ctrl+C), the dev
@@ -338,7 +339,9 @@ and `auth/sessions.go`.
 - Embedded asset names are case-sensitive; on Windows the development server
   is not.
 - `CREATE SCHEMA IF NOT EXISTS keel` runs on every migrate, which needs the
-  CREATE privilege on the database. Server roles are decided in phase 10.
+  CREATE privilege on the database. The server guide gives the site one
+  database role for everything; separate roles for running and for migrating
+  are not set up.
 
 ### File uploads
 
@@ -418,6 +421,18 @@ and `auth/sessions.go`.
   directly. A Unix socket with file permissions would close that.
 - The deploy login can run any program it uploads as the site's user. That
   is what deploying is; guard its key.
+- A bulk action in the admin panel writes one audit line per record with the
+  outcome of the whole action: when it fails part-way, records that were
+  already done are recorded as failed too.
+- An admin who logs out while using the site as an account leaves their own
+  admin session alive in that browser (in the cookie that would have brought
+  them back) for up to 45 minutes. "Log out everywhere" on the admin's
+  account does not end an acting session they started; it ends by itself
+  within 30 minutes.
+- A logged-in account that is not an admin can still tell the panel exists
+  in small ways (an unusual method on its address is answered differently,
+  and `robots.txt` names it). A handler that streams must lift the site's
+  60-second limit on writing an answer itself.
 
 ## Not yet proven against the real thing
 

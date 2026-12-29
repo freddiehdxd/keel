@@ -183,8 +183,19 @@ func plan(source string, list []loaded, applied map[int]appliedRow) ([]loaded, e
 	for _, m := range list {
 		byVersion[m.Version] = m
 	}
+	// The newest file this binary has. Applied migrations numbered above it
+	// were applied by a newer release; see Ahead.
+	newest := 0
+	for _, m := range list {
+		if m.Version > newest {
+			newest = m.Version
+		}
+	}
 	highest := 0
 	for version, row := range applied {
+		if version > newest {
+			continue
+		}
 		if version > highest {
 			highest = version
 		}
@@ -230,6 +241,11 @@ func plan(source string, list []loaded, applied map[int]appliedRow) ([]loaded, e
 // or removing an applied file returns ErrChanged; adding a file numbered
 // below an applied one returns ErrOutOfOrder. When an error is returned, the
 // migrations applied before it are still returned.
+//
+// One case is not an error: migrations recorded with numbers above the
+// newest file this binary has. They were applied by a newer release, and an
+// older release has to be able to run on that database, or going back after
+// a failed deploy could not work. Ahead lists them.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, sources ...Source) ([]Migration, error) {
 	files, err := load(sources)
 	if err != nil {
@@ -366,6 +382,50 @@ func Pending(ctx context.Context, pool *pgxpool.Pool, sources ...Source) ([]Migr
 		}
 		for _, m := range pending {
 			out = append(out, m.Migration)
+		}
+	}
+	return out, nil
+}
+
+// Ahead returns the migrations the database has that this binary does not
+// know: ones numbered above the newest file of their source, applied by a
+// newer release. A server logs them at start-up: it is running on a newer
+// database than it was built for, which is expected right after going back
+// to an earlier release and a mistake at any other time. The names are
+// "source/0002_name.sql", in order.
+func Ahead(ctx context.Context, pool *pgxpool.Pool, sources ...Source) ([]string, error) {
+	files, err := load(sources)
+	if err != nil {
+		return nil, err
+	}
+	var tracked bool
+	if err := pool.QueryRow(ctx, `select to_regclass('keel.migrations') is not null`).Scan(&tracked); err != nil {
+		return nil, fmt.Errorf("migrations ahead: %w", err)
+	}
+	if !tracked {
+		return nil, nil
+	}
+	var out []string
+	for _, src := range sources {
+		applied, err := readApplied(ctx, pool, src.Name)
+		if err != nil {
+			return nil, fmt.Errorf("migrations ahead: %w", err)
+		}
+		newest := 0
+		for _, m := range files[src.Name] {
+			if m.Version > newest {
+				newest = m.Version
+			}
+		}
+		var versions []int
+		for v := range applied {
+			if v > newest {
+				versions = append(versions, v)
+			}
+		}
+		sort.Ints(versions)
+		for _, v := range versions {
+			out = append(out, fmt.Sprintf("%s/%04d_%s.sql", src.Name, v, applied[v].name))
 		}
 	}
 	return out, nil

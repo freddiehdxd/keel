@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/a-h/templ"
 
@@ -312,10 +315,7 @@ const maxSearch = 200
 func (res *Resource) query(r *http.Request) Query {
 	q := Query{Filters: map[string]string{}, Limit: res.PerPage}
 	if res.Searchable {
-		q.Search = strings.TrimSpace(r.URL.Query().Get("q"))
-		if len(q.Search) > maxSearch {
-			q.Search = q.Search[:maxSearch]
-		}
+		q.Search = strings.TrimSpace(storable(r.URL.Query().Get("q"), maxSearch))
 	}
 	for _, f := range res.Filters {
 		value := r.URL.Query().Get(f.Key)
@@ -581,7 +581,9 @@ func (a *Admin) run(w http.ResponseWriter, r *http.Request, s *section, act *Act
 	input := ""
 	if act.Input != "" {
 		input = strings.TrimSpace(r.PostForm.Get("input-" + act.Key))
-		if input == "" || len(input) > 500 {
+		// A reason is a line of text: no control characters, which would
+		// also be unstorable in the audit log.
+		if input == "" || len(input) > 500 || !utf8.ValidString(input) || strings.ContainsFunc(input, unicode.IsControl) {
 			for _, id := range ids {
 				a.Record(r, Entry{Section: s.slug, Action: "action:" + act.Key, Target: id, OK: false, Error: "nothing was entered"})
 			}
@@ -666,6 +668,8 @@ func (a *Admin) export(w http.ResponseWriter, r *http.Request) {
 	}
 	a.write(r, Entry{Section: res.Slug, Action: "export", OK: true, Detail: map[string]any{"rows": min(first.Total, maxExport), "search": q.Search, "filters": q.Filters}})
 
+	// A large export takes longer than an ordinary answer may.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+res.Slug+`.csv"`)
 	out := csv.NewWriter(w)

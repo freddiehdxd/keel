@@ -37,15 +37,21 @@ with the name, domain and port filled in.
 
 ## Once per server
 
-1. Install the packages: `nginx`, `postgresql`, `redis-server`,
+1. Install the packages: `nginx`, `postgresql`, `redis-server`, `curl`
+   (the deploy uses it to ask the site whether it is ready),
    `postgresql-client` (for backups) and, for a site with video, `ffmpeg`.
 2. Copy `keel-http.conf`, `keel-proxy.conf` and `cloudflare-realip.conf`
    from `deploy/out/` to `/etc/nginx/snippets/`, and add one line inside the
-   `http { }` block of `/etc/nginx/nginx.conf`:
+   `http { }` block of `/etc/nginx/nginx.conf`, **before** the line
+   `include /etc/nginx/sites-enabled/*;` (the sites use the log format this
+   file defines):
 
    ```
    include /etc/nginx/snippets/keel-http.conf;
    ```
+
+   The `nginx.conf` that Debian and Ubuntu install already has `gzip on;`.
+   If yours does not, add it there.
 
    On a server none of whose sites is behind Cloudflare, remove the
    `cloudflare-realip.conf` line from `keel-http.conf`.
@@ -63,9 +69,13 @@ As root on the server, with `mysite` replaced by the site's name:
 adduser --system --group --no-create-home mysite
 install -d -o deploy -g mysite -m 0755 /srv/mysite /srv/mysite/releases
 install -d -o root -g mysite -m 0750 /etc/mysite
-sudo -u postgres createuser mysite
+sudo -u postgres createuser --createdb mysite
 sudo -u postgres createdb -O mysite mysite
 ```
+
+(`--createdb` lets the weekly restore test make its scratch database. To
+keep the site's own role from creating databases, leave it out and set
+`BACKUP_RESTORE_DATABASE_URL` to a role that may.)
 
 Give the database role a password (`\password mysite` in `psql`) and write
 the site's settings to `/etc/mysite/env`, one `NAME=value` per line, then
@@ -134,15 +144,20 @@ It does these steps in order and stops at the first one that fails:
 1. Builds the Linux binary, with the assets and migrations inside it.
 2. Uploads it to `/srv/mysite/releases/<time>/server`.
 3. **Takes a database backup** with the new binary. Migrations only go
-   forward, so if the backup fails the deploy stops here, with nothing
-   changed.
+   forward, so if the backup fails the deploy stops here, before the site's
+   migrations run. (The backup's own small table is created first if it is
+   missing; nothing else has changed.)
 4. Applies the migrations.
 5. Points `/srv/mysite/current` at the new release and restarts the
    service. systemd keeps the socket open while the new binary starts, so
    requests that arrive in that moment wait and are then served: none is
    dropped.
 6. Waits for `/readyz`. If the new release does not become ready in 30
-   seconds, the previous release is made current again and restarted.
+   seconds, the previous release is made current again, restarted, and
+   checked in the same way. The database stays migrated: an earlier release
+   starts on a database a newer one has migrated, and works as long as the
+   migration did not remove something it uses. So write migrations that the
+   previous release can live with (add first, remove in a later release).
 7. Removes all but the five newest releases.
 
 The first deploy of a site that has no backups set up yet needs
@@ -157,8 +172,9 @@ sudo systemd-run --wait --pipe -p User=mysite -p EnvironmentFile=/etc/mysite/env
 ## Going back
 
 The binary of an earlier release can be made current again by hand
-(`ln -sfn`, then `systemctl restart mysite.service`) only if it can run on
-the database as it is now. Migrations are not undone. When a migration
+(`ln -sfn`, then `systemctl restart mysite.service`). It starts on the
+database as it is now, and says so in its log; it works only if nothing it
+uses was removed. Migrations are not undone. When a migration
 itself was the mistake, write a new migration that corrects it, or restore
 the backup the deploy took.
 

@@ -14,14 +14,19 @@ Group={{SITE}}
 # every setting.
 EnvironmentFile=/etc/{{SITE}}/env
 Environment=KEEL_ENV=production
+# Temp files (a video being converted, a database dump) can be gigabytes.
+# /tmp is kept in memory on some systems; /var/tmp is on disk. PrivateTmp
+# below gives the service its own copy of both.
+Environment=TMPDIR=/var/tmp
 ExecStart=/srv/{{SITE}}/current/server
 WorkingDirectory=/srv/{{SITE}}
 
 Restart=always
 RestartSec=2
-# Stopping: open requests get SHUTDOWN_TIMEOUT (15s) and running jobs 20s
-# more; allow for both before systemd gives up and kills the process.
-TimeoutStopSec=45
+# Stopping takes up to: 15s for open requests (SHUTDOWN_TIMEOUT), 20s for
+# running jobs, 10s for file checks and 5s for alerts on their way out.
+# Allow for all of it before systemd gives up and kills the process.
+TimeoutStopSec=60
 KillSignal=SIGTERM
 
 # The service needs to read its binary, talk to Postgres, Redis and the

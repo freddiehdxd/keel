@@ -658,3 +658,53 @@ func TestBadSectionsAreRefusedAtStartup(t *testing.T) {
 		}()
 	}
 }
+
+func TestTheAuditLineSurvivesTextTheDatabaseWouldRefuse(t *testing.T) {
+	w := newWorld(t)
+	ids := w.seed("a")
+	// A reason with a NUL in it is refused before anything runs, and that
+	// refusal is itself recorded.
+	rec := w.post("/admin/things/"+ids[0]+"/actions/annotate", w.boss, url.Values{"input-annotate": {"help\x00me"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status %d", rec.Code)
+	}
+	var note string
+	w.pool.QueryRow(context.Background(), `select note from things`).Scan(&note)
+	if note != "" {
+		t.Errorf("an action ran with a control character in its text: %q", note)
+	}
+	// An address with bytes that are not text still leaves its line.
+	w.post("/admin/things/%ff%00x/actions/finish", w.boss, nil)
+	// A failure whose text is long and not ASCII, cut where a character
+	// would be split.
+	w.failRun = errors.New(strings.Repeat("é", 600))
+	w.post("/admin/things/"+ids[0]+"/actions/finish", w.boss, nil)
+	w.failRun = nil
+	if got := w.audit(); len(got) != 3 {
+		t.Fatalf("%d audit lines; want one for each of the three requests:\n%s", len(got), strings.Join(got, "\n"))
+	}
+}
+
+func TestAPanicInAnActionStillLeavesAnAuditLine(t *testing.T) {
+	w := newWorld(t, func(_ *world, c *Config, a *Admin) {
+		if a != nil {
+			a.AddPage(Page{
+				Slug: "danger", Title: "Danger",
+				View: func(*http.Request) (templ.Component, error) { return templ.NopComponent, nil },
+				Post: func(http.ResponseWriter, *http.Request) (string, error) { panic("changed something, then fell over") },
+			})
+		}
+	})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic did not carry on to the site's recovery")
+			}
+		}()
+		w.post("/admin/danger", w.boss, nil)
+	}()
+	got := w.audit()
+	if len(got) != 1 || got[0] != "danger post  false boss@example.com" {
+		t.Fatalf("audit log after a panic: %q", got)
+	}
+}

@@ -16,10 +16,19 @@ var testDeploy = deployConfig{Host: "deploy@server.example.com", SSHPort: 22, Si
 func recorded(t *testing.T, skipBackup bool, previous string, failOn ...string) ([]string, error) {
 	t.Helper()
 	var commands []string
+	spent := map[string]bool{}
 	run := func(_ context.Context, name string, args ...string) error {
 		line := name + " " + strings.Join(args, " ")
 		commands = append(commands, line)
 		for _, f := range failOn {
+			// "once:x" fails only the first command that contains x.
+			if part, once := strings.CutPrefix(f, "once:"); once {
+				if strings.Contains(line, part) && !spent[part] {
+					spent[part] = true
+					return errors.New("exit status 1")
+				}
+				continue
+			}
 			if strings.Contains(line, f) {
 				return errors.New("exit status 1")
 			}
@@ -46,7 +55,7 @@ func TestADeployBacksUpBeforeItMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := []string{"mkdir -p /srv/mysite/releases/20270102-030405", "scp ", "chmod 0755", "/server backup", "/server migrate", "ln -sfn /srv/mysite/releases/20270102-030405", "systemctl restart mysite.service", "/readyz", "xargs -r rm -rf"}
+	order := []string{"command -v curl", "mkdir -p /srv/mysite/releases/20270102-030405", "scp ", "chmod 0755", "/server backup", "/server migrate", "ln -sfn /srv/mysite/releases/20270102-030405", "systemctl restart mysite.service", "/readyz", "xargs -r rm -rf"}
 	last := -1
 	for _, step := range order {
 		at := index(commands, step)
@@ -111,9 +120,14 @@ func TestAFailedMigrationLeavesTheOldReleaseRunning(t *testing.T) {
 }
 
 func TestAReleaseThatDoesNotComeUpIsRolledBack(t *testing.T) {
-	commands, err := recorded(t, false, "/srv/mysite/releases/20261231-000000", "/readyz")
+	commands, err := recorded(t, false, "/srv/mysite/releases/20261231-000000", "once:/readyz")
 	if err == nil || !strings.Contains(err.Error(), "previous release is running again") {
 		t.Fatalf("err = %v", err)
+	}
+	// If the previous release does not answer either, the deploy says so
+	// plainly instead of claiming the site is back.
+	if _, err := recorded(t, false, "/srv/mysite/releases/20261231-000000", "/readyz"); err == nil || !strings.Contains(err.Error(), "SITE IS DOWN") {
+		t.Fatalf("with both releases failing: %v", err)
 	}
 	back := index(commands, "ln -sfn /srv/mysite/releases/20261231-000000")
 	if back == -1 || back < index(commands, "/readyz") {
@@ -127,6 +141,10 @@ func TestAReleaseThatDoesNotComeUpIsRolledBack(t *testing.T) {
 	}
 	if restarts != 2 {
 		t.Errorf("%d restarts; want one for the new release and one for going back", restarts)
+	}
+	// Going back is checked too: the previous release must answer.
+	if checks := strings.Count(strings.Join(commands, "\n"), "/readyz"); checks != 2 {
+		t.Errorf("%d readiness checks; want one for the new release and one after going back", checks)
 	}
 	// With nothing to go back to, or something that is not a release of
 	// this site, nothing is switched.
@@ -168,6 +186,7 @@ func TestDeploySettingsAreChecked(t *testing.T) {
 		"host with an option": "DEPLOY_HOST=\"-oProxyCommand=evil a@b\"\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=8101\n",
 		"domain with a path":  "DEPLOY_HOST=a@b.c\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com/x\nDEPLOY_PORT=8101\n",
 		"a low port":          "DEPLOY_HOST=a@b.c\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=80\n",
+		"a login like a flag": "DEPLOY_HOST=-oProxyCommand@b.c\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=8101\n",
 		"nothing":             "",
 	} {
 		write(body)

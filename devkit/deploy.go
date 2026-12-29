@@ -38,7 +38,7 @@ type deployConfig struct {
 // against one of these first, so no value can carry a second command.
 var (
 	deploySite   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
-	deployHost   = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$`)
+	deployHost   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$`)
 	deployDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 	deployStamp  = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}$`)
 )
@@ -139,11 +139,16 @@ func (m remote) switchTo(release string) string {
 // holds the port while the new binary starts, so nobody is refused.
 func (m remote) restart() string { return "sudo systemctl restart " + m.c.Site + ".service" }
 
-// ready waits up to 30 seconds for the site to say it is ready.
+// ready waits up to 30 seconds for the site to say it is ready. Exit
+// status 3 means curl, which does the asking, is not installed.
 func (m remote) ready() string {
 	url := "http://127.0.0.1:" + strconv.Itoa(m.c.Port) + "/readyz"
-	return "for i in $(seq 1 30); do curl -fsS -o /dev/null --max-time 3 " + url + " && exit 0; sleep 1; done; exit 1"
+	return "command -v curl >/dev/null || exit 3; for i in $(seq 1 30); do curl -fsS -o /dev/null --max-time 3 " + url + " && exit 0; sleep 1; done; exit 1"
 }
+
+// hasCurl checks, before anything is changed, that the server can do the
+// readiness check at all.
+func (m remote) hasCurl() string { return "command -v curl >/dev/null" }
 
 // prune removes all but the five newest releases.
 func (m remote) prune() string {
@@ -197,6 +202,9 @@ func deploy(ctx context.Context, c deployConfig, binary, stamp string, skipBacku
 	port := strconv.Itoa(c.SSHPort)
 	ssh := func(command string) error { return run(ctx, "ssh", "-p", port, c.Host, "--", command) }
 
+	if err := ssh(m.hasCurl()); err != nil {
+		return fmt.Errorf("the server cannot be reached over SSH, or curl is not installed there (the deploy uses it to ask the site whether it is ready; install it with: apt install curl). Nothing has changed: %w", err)
+	}
 	say("uploading the new binary to %s", c.Host)
 	if err := ssh(m.prepare()); err != nil {
 		return fmt.Errorf("the release folder could not be made on the server (is /srv/%s/releases owned by the deploy login?); nothing has changed: %w", c.Site, err)
@@ -238,13 +246,16 @@ func deploy(ctx context.Context, c deployConfig, binary, stamp string, skipBacku
 		// has the look of a release folder of this site.
 		if strings.HasPrefix(previous, m.base()+"/releases/") && deployStamp.MatchString(strings.TrimPrefix(previous, m.base()+"/releases/")) {
 			say("the new release did not become ready; going back to the previous one")
-			if rbErr := errors.Join(ssh(m.switchTo(previous)), ssh(m.restart())); rbErr != nil {
-				return fmt.Errorf("the new release did not become ready, and going back failed too; the site may be down. "+
+			// Going back is only done when the previous release answers
+			// too: a restart that "worked" says nothing about whether the
+			// binary stayed up.
+			if rbErr := errors.Join(ssh(m.switchTo(previous)), ssh(m.restart()), ssh(m.ready())); rbErr != nil {
+				return fmt.Errorf("the new release did not become ready, and the previous one did not come back either; THE SITE IS DOWN. "+
 					"On the server: journalctl -u %s.service: %w", c.Site, rbErr)
 			}
 			return fmt.Errorf("the new release did not become ready within 30 seconds; the previous release is running again. "+
-				"The database has already been migrated: the previous release must be able to run on the new schema, "+
-				"otherwise fix forward quickly. On the server: journalctl -u %s.service", c.Site)
+				"The database has already been migrated and stays migrated: the previous release runs on the new schema, "+
+				"which works as long as the migration did not remove something it uses. On the server: journalctl -u %s.service", c.Site)
 		}
 		return fmt.Errorf("the new release did not become ready within 30 seconds and there is no earlier release to go back to. "+
 			"On the server: journalctl -u %s.service", c.Site)

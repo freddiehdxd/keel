@@ -92,6 +92,12 @@ func (s *Store) all(ctx context.Context) map[string]string {
 	if s.values != nil && now.Sub(s.loaded) < s.o.TTL {
 		return s.values
 	}
+	// The read has a short limit of its own, and a failed read is not
+	// tried again until the TTL has passed: while the database is having
+	// trouble, requests must not queue up behind this one query.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	s.loaded = now
 	rows, err := s.pool.Query(ctx, `select key, value from keel.settings`)
 	if err == nil {
 		values := map[string]string{}
@@ -187,7 +193,7 @@ func Maintenance(s *Store, o MaintenanceOptions) func(http.Handler) http.Handler
 	retry := strconv.Itoa(int(o.RetryAfter.Seconds()))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !s.Bool(r.Context(), MaintenanceKey) || exempt(r.URL.Path, o.Exempt) || (o.Allow != nil && o.Allow(r)) {
+			if exempt(r.URL.Path, o.Exempt) || !s.Bool(r.Context(), MaintenanceKey) || (o.Allow != nil && o.Allow(r)) {
 				next.ServeHTTP(w, r)
 				return
 			}

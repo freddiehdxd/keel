@@ -268,3 +268,24 @@ func TestMetricsAreForThisMachineOnly(t *testing.T) {
 
 // authMeta is what tests say about the request behind an account action.
 var authMeta = auth.Meta{IP: "127.0.0.1"}
+
+func TestMaintenanceModeCoversTheAPI(t *testing.T) {
+	app, h := newApp(t)
+	_, id := login(t, app, "dev@example.com")
+	ctx := context.Background()
+	token, _, err := app.Tokens.Create(ctx, id, "reader", []string{site.ScopeFilesRead}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Authorization": "Bearer " + token.Reveal()}
+	if rec := do(h, "GET", "/api/v1/me", headers); rec.Code != 200 {
+		t.Fatalf("before maintenance: status %d", rec.Code)
+	}
+	if err := app.Settings.SetBool(ctx, "maintenance", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, "GET", "/api/v1/me", headers)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"error"`) || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("the API during maintenance: status %d %s", rec.Code, rec.Body.String())
+	}
+}

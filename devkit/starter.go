@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -42,7 +43,13 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 		return err
 	}
 	src := filepath.Join(r.dir, "example")
-	if err := exportStarter(src, dest, *version); err != nil {
+	// Only files git tracks are exported, so a stray settings or key file
+	// in the folder can never end up in the starter.
+	tracked, err := trackedFiles(ctx, r.dir, "example")
+	if err != nil {
+		return err
+	}
+	if err := exportStarter(src, dest, *version, tracked); err != nil {
 		return err
 	}
 	r.say("exported the starter to %s, requiring Keel %s", dest, *version)
@@ -58,9 +65,30 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	return nil
 }
 
-// exportStarter copies the example site to dest, leaving out what
-// starterSkip names, and rewrites its go.mod to require Keel at version.
-func exportStarter(src, dest, version string) error {
+// trackedFiles returns the files under dir that git tracks, relative to
+// dir, with forward slashes.
+func trackedFiles(ctx context.Context, repo, dir string) (map[string]bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--", dir)
+	cmd.Dir = repo
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("listing the files git tracks under %s (the export copies only those): %w", dir, err)
+	}
+	tracked := map[string]bool{}
+	for _, name := range strings.Split(string(out), "\x00") {
+		if rel, ok := strings.CutPrefix(name, dir+"/"); ok && rel != "" {
+			tracked[rel] = true
+		}
+	}
+	if len(tracked) == 0 {
+		return nil, fmt.Errorf("git tracks no files under %s", dir)
+	}
+	return tracked, nil
+}
+
+// exportStarter copies the example site to dest: the files in only (nil
+// means every file), less what starterSkip names.
+func exportStarter(src, dest, version string, only map[string]bool) error {
 	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
 		return fmt.Errorf("%s is not empty; export into a new folder", dest)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -87,10 +115,13 @@ func exportStarter(src, dest, version string) error {
 		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return nil // made when a file in it is written
 		}
 		if !d.Type().IsRegular() {
 			return nil // links and devices have no place in a template
+		}
+		if only != nil && !only[rel] {
+			return nil // not tracked by git: it belongs to this machine
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -100,6 +131,9 @@ func exportStarter(src, dest, version string) error {
 			if data, err = starterGoMod(data, version); err != nil {
 				return err
 			}
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
 		}
 		return os.WriteFile(target, data, 0o644)
 	})

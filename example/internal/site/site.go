@@ -892,6 +892,8 @@ func (a *App) Routes() http.Handler {
 		r.Use(a.Tokens.Limit(a.Limiter, 300)) // by address, before a token is known
 		r.Use(a.Tokens.Authenticate)
 		r.Use(a.Tokens.Limit(a.Limiter, 120)) // by token
+		// Maintenance mode covers the API as well; nobody is let through.
+		r.Use(settings.Maintenance(a.Settings, settings.MaintenanceOptions{}))
 		r.NotFound(api.NotFound)
 		r.MethodNotAllowed(api.MethodNotAllowed)
 		r.Get("/me", a.apiMe)

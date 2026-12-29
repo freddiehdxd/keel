@@ -557,3 +557,50 @@ func TestConnectErrorsNeverCarryPartsOfTheURL(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// An older release must be able to run on a database a newer release has
+// migrated: that is what going back to the previous release after a failed
+// deploy needs.
+func TestAnOlderBinaryToleratesMigrationsAppliedByANewerOne(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	newer := files("site", map[string]string{
+		"0001_a.sql": "create table a (id int);",
+		"0002_b.sql": "create table b (id int);",
+		"0003_c.sql": "create table c (id int);",
+	})
+	if _, err := db.Migrate(ctx, pool, newer); err != nil {
+		t.Fatal(err)
+	}
+	// The previous release knows only the first migration.
+	older := files("site", map[string]string{"0001_a.sql": "create table a (id int);"})
+	pending, err := db.Pending(ctx, pool, older)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("Pending for the older binary = %v, %v; want nothing and no error", pending, err)
+	}
+	ahead, err := db.Ahead(ctx, pool, older)
+	if err != nil || len(ahead) != 2 || ahead[0] != "site/0002_b.sql" || ahead[1] != "site/0003_c.sql" {
+		t.Fatalf("Ahead = %v, %v", ahead, err)
+	}
+	if applied, err := db.Migrate(ctx, pool, older); err != nil || len(applied) != 0 {
+		t.Fatalf("Migrate by the older binary = %v, %v", applied, err)
+	}
+	// With the same files nothing is ahead.
+	if ahead, _ := db.Ahead(ctx, pool, newer); len(ahead) != 0 {
+		t.Fatalf("Ahead with matching files = %v", ahead)
+	}
+
+	// A hole in the middle is still history being rewritten.
+	holed := files("site", map[string]string{
+		"0001_a.sql": "create table a (id int);",
+		"0003_c.sql": "create table c (id int);",
+	})
+	if _, err := db.Pending(ctx, pool, holed); !errors.Is(err, db.ErrChanged) {
+		t.Fatalf("a removed migration in the middle: %v; want ErrChanged", err)
+	}
+	// And so is a changed file, however new the database.
+	changed := files("site", map[string]string{"0001_a.sql": "create table a (id bigint);"})
+	if _, err := db.Pending(ctx, pool, changed); !errors.Is(err, db.ErrChanged) {
+		t.Fatalf("a changed migration: %v; want ErrChanged", err)
+	}
+}
