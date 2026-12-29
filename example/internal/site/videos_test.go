@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/keeltest"
@@ -232,5 +233,47 @@ func TestMailGoesThroughTheJobQueue(t *testing.T) {
 	entries, total, err := app.Mail.Log(context.Background(), "sent", "", 10, 0)
 	if err != nil || total != 1 || entries[0].To != "newcomer@example.com" {
 		t.Fatalf("mail log: %+v, %v", entries, err)
+	}
+}
+
+func TestALongNameInAnyAlphabetIsFine(t *testing.T) {
+	app, h := newApp(t)
+	cookie, _ := login(t, app, "filmer@example.com")
+	video := append([]byte("\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41"), bytes.Repeat([]byte{0}, 4000)...)
+	// 121 bytes: a cut at 120 bytes would land inside the last character.
+	name := "a" + strings.Repeat("\u6f22", 40) + ".mp4"
+	id := upload(t, h, cookie, site.KindVideo, name, video)
+	var title string
+	if err := app.Pool.QueryRow(context.Background(), `select title from videos where file_id = $1`, id).Scan(&title); err != nil {
+		t.Fatalf("the video was not recorded: %v", err)
+	}
+	if !strings.HasPrefix(title, "a\u6f22") {
+		t.Errorf("title = %q", title)
+	}
+}
+
+func TestAVideoThatHidesItsLengthIsStillHeldToTheLimit(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	// A WebM written to a pipe, the way a browser records one: it states
+	// no length at all.
+	var out bytes.Buffer
+	cmd := exec.Command(ffmpeg, "-nostdin", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=4:size=320x240:rate=15",
+		"-c:v", "libvpx", "-b:v", "200k", "-f", "webm", "pipe:1")
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("making the sample: %v", err)
+	}
+	app, h := newApp(t)
+	app.VideoMax = 2 * time.Second
+	cookie, _ := login(t, app, "filmer@example.com")
+	id := upload(t, h, cookie, site.KindVideo, "stream.webm", out.Bytes())
+	runJobs(t, app)
+	status, problem := videoStatus(t, app, id)
+	if status != "failed" || !strings.Contains(problem, "at most") {
+		t.Fatalf("a four-second video with a two-second limit is %s (%q)", status, problem)
 	}
 }

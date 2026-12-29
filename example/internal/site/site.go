@@ -154,6 +154,8 @@ type App struct {
 	Files *storage.Service
 	// Media says where ffmpeg is, for the video job.
 	Media media.Options
+	// VideoMax is the longest video accepted. Zero means 30 minutes.
+	VideoMax time.Duration
 	// ReloadFile is the file the dev runner touches to reload browsers. It is
 	// only used in development.
 	ReloadFile string

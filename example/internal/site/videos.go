@@ -27,9 +27,24 @@ const jobVideo = "video.process"
 
 // Limits on what the video job will process. They are this site's choice.
 const (
-	maxVideoLength = 30 * time.Minute
-	maxVideoSide   = 4096
+	// defaultVideoMax is the longest video accepted; App.VideoMax overrides
+	// it in tests.
+	defaultVideoMax = 30 * time.Minute
+	maxVideoSide    = 4096
+	// maxCopyBytes stops a copy that grows beyond what an upload may be.
+	maxCopyBytes = 2 << 30
 )
+
+// tooLong is what a member is told about a video over the limit.
+const tooLong = "Videos can be at most 30 minutes long."
+
+// videoMax returns the longest video the site accepts.
+func (a *App) videoMax() time.Duration {
+	if a.VideoMax > 0 {
+		return a.VideoMax
+	}
+	return defaultVideoMax
+}
 
 // videoJob is the payload of the video job.
 type videoJob struct {
@@ -45,8 +60,10 @@ func (a *App) videoUploaded(ctx context.Context, f *storage.File) error {
 	if title == "" {
 		title = "Untitled video"
 	}
-	if len(title) > 120 {
-		title = title[:120]
+	// Cut by characters, not bytes: half a character is not valid text and
+	// the database would refuse it.
+	if r := []rune(title); len(r) > 120 {
+		title = string(r[:120])
 	}
 	tx, err := a.Pool.Begin(ctx)
 	if err != nil {
@@ -105,7 +122,9 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 		if j.Attempts < j.MaxAttempts {
 			return err // not readable yet; try again shortly
 		}
-		return nil
+		// The upload never became a file (it was refused or cancelled
+		// after this job was written). Do not leave it "processing".
+		return refuse("This video could not be processed. Please try uploading it again.", err)
 	}
 	if err != nil {
 		return err
@@ -129,18 +148,19 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 		return err
 	case !info.HasVideo():
 		return refuse("This file has no video in it.", errors.New("no video stream"))
-	case info.Duration > maxVideoLength:
-		return refuse("Videos can be at most 30 minutes long.", errors.New("video too long"))
+	case info.Duration > a.videoMax():
+		return refuse(tooLong, errors.New("video too long"))
 	case info.Width > maxVideoSide || info.Height > maxVideoSide:
 		return refuse("This video's picture is too large to process.", errors.New("video too large"))
 	}
 
 	// The poster: one frame from early in the video.
 	poster := filepath.Join(dir, "poster.jpg")
+	// From here on the file has been read as a video once, so a failure is
+	// as likely the server's (a full disk, too little memory) as the
+	// file's: it is tried again, and only after the last try is the member
+	// told, in general words, that it did not work.
 	if err := tools.Poster(ctx, src, f.ContentType, poster, min(time.Second, info.Duration/2), 1280); err != nil {
-		if errors.Is(err, media.ErrUnreadable) {
-			return refuse("This file could not be read as a video.", err)
-		}
 		return err
 	}
 	pw, ph := pictureSize(poster)
@@ -150,15 +170,25 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 
 	// The copy browsers play.
 	play := filepath.Join(dir, "play.mp4")
-	if err := tools.Transcode(ctx, src, f.ContentType, play, media.TranscodeOptions{MaxHeight: 720}); err != nil {
-		if errors.Is(err, media.ErrUnreadable) {
-			return refuse("This video could not be converted for playback.", err)
-		}
+	// What a file says about its own length cannot be trusted (a video
+	// recorded straight from a browser states none), so the copy itself is
+	// cut off just past the limit, and a copy that reaches the limit means
+	// the original was too long.
+	limit := a.videoMax()
+	if err := tools.Transcode(ctx, src, f.ContentType, play, media.TranscodeOptions{
+		MaxHeight: 720, MaxDuration: limit + time.Second, MaxBytes: maxCopyBytes,
+	}); err != nil {
 		return err
 	}
 	made, err := tools.Probe(ctx, play, "video/mp4")
 	if err != nil {
 		return err
+	}
+	if made.Duration > limit {
+		return refuse(tooLong, errors.New("video too long"))
+	}
+	if info.Duration <= 0 {
+		info.Duration = made.Duration
 	}
 	if err := a.attach(ctx, f.ID, storage.FileVariant{Name: "play", ContentType: "video/mp4", Width: made.Width, Height: made.Height}, play); err != nil {
 		return ignoreGone(err)
@@ -319,23 +349,31 @@ func (a *App) videos(w http.ResponseWriter, r *http.Request) {
 
 // deleteVideo removes one of the member's videos and its stored files.
 // Someone else's video and one that does not exist get the same answer.
+// The stored files go first: if storage cannot be reached, the video stays
+// listed and the member can try again, instead of files being left behind
+// with no page that shows them.
 func (a *App) deleteVideo(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r.Context())
+	id := chi.URLParam(r, "id")
 	var title string
-	err := a.Pool.QueryRow(r.Context(),
-		`delete from videos where file_id = $1 and owner_id = $2 returning title`,
-		chi.URLParam(r, "id"), user.ID).Scan(&title)
+	err := a.Pool.QueryRow(r.Context(), `select title from videos where file_id = $1 and owner_id = $2`, id, user.ID).Scan(&title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		web.Error(w, r, http.StatusNotFound)
 		return
 	}
+	if err == nil {
+		if err = a.Files.Delete(r.Context(), id); errors.Is(err, storage.ErrNotFound) {
+			err = nil // never became a stored file, or is gone already
+		}
+	}
+	if err == nil {
+		_, err = a.Pool.Exec(r.Context(), `delete from videos where file_id = $1 and owner_id = $2`, id, user.ID)
+	}
 	if err != nil {
 		a.Log.Error("deleting a video failed", "error", err.Error())
-		web.Error(w, r, http.StatusInternalServerError)
+		web.Notify(w, r, web.KindError, title+" could not be deleted just now. Please try again.")
+		http.Redirect(w, r, "/videos", http.StatusSeeOther)
 		return
-	}
-	if err := a.Files.Delete(r.Context(), chi.URLParam(r, "id")); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		a.Log.Warn("a deleted video's files could not be removed yet", "error", err.Error())
 	}
 	web.Notify(w, r, web.KindSuccess, title+" was deleted.")
 	http.Redirect(w, r, "/videos", http.StatusSeeOther)

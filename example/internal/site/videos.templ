@@ -8,7 +8,8 @@ import (
 // videosPage is the member's videos: a dropzone and a list. The list
 // reloads itself when an upload finishes and, while a video is being
 // processed, every few seconds; the dropzone is left alone, so uploads in
-// progress carry on.
+// progress carry on, and a player that is already on the page is kept as it
+// is (hx-preserve), so a video being watched is not interrupted.
 templ videosPage(a *App, d videosData) {
 	<div class="mx-auto flex max-w-3xl flex-col gap-8">
 		@ui.PageHeader("Your videos", "A video goes straight from your browser to storage. A background job then makes a poster and a copy every browser can play.")
@@ -37,6 +38,8 @@ templ videosPage(a *App, d videosData) {
 								<div class="flex flex-col gap-4">
 									if v.Status == "ready" && v.Play != "" {
 										<video
+											id={ "player-" + v.FileID }
+											hx-preserve
 											controls
 											preload="none"
 											playsinline

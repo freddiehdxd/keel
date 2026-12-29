@@ -116,9 +116,11 @@ func (s *Service) Attach(ctx context.Context, id string, v FileVariant, r io.Rea
 
 	// The row is written only if the file is still there; a file deleted
 	// while its variant was being stored must not leave the object behind.
+	// The file's row is locked against a delete for the length of the
+	// statement, so a delete either sees this variant or comes first.
 	tag, err := s.pool.Exec(ctx,
 		`insert into keel.file_variants (file_id, name, object_key, public, content_type, width, height, size)
-		 select id, $2, $3, $4, $5, $6, $7, $8 from keel.files where id = $1 and status = 'ready'
+		 select id, $2, $3, $4, $5, $6, $7, $8 from keel.files where id = $1 and status = 'ready' for share
 		 on conflict (file_id, name) do update set object_key = excluded.object_key, public = excluded.public,
 			content_type = excluded.content_type, width = excluded.width, height = excluded.height, size = excluded.size`,
 		row.id, v.Name, key, bucket == Public, v.ContentType, v.Width, v.Height, size)
