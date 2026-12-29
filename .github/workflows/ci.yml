@@ -28,8 +28,9 @@ jobs:
         image: postgres:16
         env:
           # Throwaway credentials for a database that lives for one CI job.
+          # The backup tests look for the password in errors that may name the user.
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: keel-ci-only-7f42
         ports:
           - 5432:5432
         options: >-
@@ -47,7 +48,7 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     env:
-      KEEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      KEEL_TEST_DATABASE_URL: postgres://postgres:keel-ci-only-7f42@127.0.0.1:5432/postgres?sslmode=disable
       KEEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       KEEL_TEST_REQUIRE: postgres,redis,browser,ffmpeg,pgdump
     steps:
