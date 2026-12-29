@@ -19,6 +19,7 @@ import (
 	"github.com/freddiehdxd/keel/jobs"
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/mail/outbox"
+	"github.com/freddiehdxd/keel/payments"
 	"github.com/freddiehdxd/keel/settings"
 	"github.com/freddiehdxd/keel/storage"
 )
@@ -310,3 +311,56 @@ func TestLogsAreListed(t *testing.T) {
 		t.Error("the users filter does not narrow the list")
 	}
 }
+
+func TestPaymentsInThePanel(t *testing.T) {
+	var pay *payments.Service
+	w := newWorld(t, func(w *world, c *Config, a *Admin) {
+		if a == nil {
+			return
+		}
+		pay = payments.New(w.pool, w.log, payments.Options{
+			Plans: []payments.Plan{{ID: "pro", Name: "Pro", Grants: []string{"pro"},
+				Prices: []payments.Price{{ID: "pro-life", Amount: 19900, Currency: "usd"}}}},
+			Providers: []payments.Provider{cash{}},
+		})
+		a.AddStandard(Standard{Payments: pay})
+	})
+	ctx := context.Background()
+	var member int64
+	w.pool.QueryRow(ctx, `select id from keel.users where email = 'member@example.com'`).Scan(&member)
+	if err := pay.Apply(ctx, "cash", payments.PaymentSucceeded{
+		EventInfo: payments.EventInfo{EventID: "evt_1", EventType: "paid"}, ProviderID: "pay_123", UserID: member, PriceID: "pro-life", Amount: 19900, Currency: "usd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := w.page(t, "/admin/payments")
+	for _, want := range []string{"member@example.com", "19900", "USD", "paid", "pay_123"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the payments section lacks %q", want)
+		}
+	}
+	if body := w.page(t, "/admin/payments?status=refunded"); strings.Contains(body, "pay_123") {
+		t.Error("the status filter does not narrow the payments")
+	}
+	w.page(t, "/admin/subscriptions")
+	body = w.page(t, "/admin")
+	for _, want := range []string{"Revenue", "$199.00", "Subscriptions running", ">Money<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the dashboard lacks %q", want)
+		}
+	}
+}
+
+// cash is a provider that sells one-time prices and nothing else.
+type cash struct{}
+
+func (cash) Name() string              { return "cash" }
+func (cash) Sells(payments.Price) bool { return true }
+func (cash) HasPortal() bool           { return false }
+func (cash) Checkout(context.Context, payments.CheckoutInput) (string, error) {
+	return "", payments.ErrProvider
+}
+func (cash) Portal(context.Context, payments.PortalInput) (string, error) {
+	return "", payments.ErrNoPortal
+}
+func (cash) ParseWebhook(context.Context, *http.Request) ([]payments.Event, error) { return nil, nil }

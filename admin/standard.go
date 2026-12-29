@@ -13,6 +13,7 @@ import (
 
 	"github.com/freddiehdxd/keel/jobs"
 	"github.com/freddiehdxd/keel/mail/outbox"
+	"github.com/freddiehdxd/keel/payments"
 	"github.com/freddiehdxd/keel/settings"
 	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/ui"
@@ -42,6 +43,9 @@ type Standard struct {
 	Settings *settings.Store
 	// Editable are the site's own settings an admin may change.
 	Editable []Setting
+	// Payments adds the payments and subscriptions sections, and revenue
+	// to the dashboard.
+	Payments *payments.Service
 	// Dashboard adds the site's own numbers and charts to the front page.
 	Dashboard func(ctx context.Context) ([]Stat, []ChartData, error)
 }
@@ -84,7 +88,7 @@ func (a *Admin) AddStandard(s Standard) {
 	if s.Files != nil {
 		a.Add(a.uploads(s.Files))
 	}
-	a.addMoney()
+	a.addMoney(s.Payments)
 	if s.Jobs != nil {
 		a.Add(a.jobs(s.Jobs))
 	}
@@ -177,7 +181,7 @@ func (a *Admin) dashboard(ctx context.Context, s Standard) (templ.Component, err
 		ChartData{Title: "Accounts that logged in", Total: strconv.Itoa(activeNow), Note: "in the last 30 days, per day", Points: active},
 	)
 
-	money, moneyCharts, err := a.moneyNumbers(ctx, days)
+	money, moneyCharts, err := a.moneyNumbers(ctx, s.Payments, days)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/freddiehdxd/keel/jobs"
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/mail/outbox"
+	"github.com/freddiehdxd/keel/payments"
 	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/settings"
 	"github.com/freddiehdxd/keel/storage"
@@ -98,7 +99,7 @@ func newWorld(t *testing.T, change ...func(*world, *Config, *Admin)) *world {
 	t.Helper()
 	w := &world{t: t, now: time.Now().UTC().Truncate(time.Second)}
 	w.log = slog.New(slog.NewTextHandler(io.Discard, nil))
-	w.pool = keeltest.NewDB(t, auth.Migrations, storage.Migrations, jobs.Migrations, outbox.Migrations, settings.Migrations, Migrations, thingsSchema)
+	w.pool = keeltest.NewDB(t, auth.Migrations, storage.Migrations, jobs.Migrations, outbox.Migrations, settings.Migrations, payments.Migrations, Migrations, thingsSchema)
 	redis := keeltest.NewRedis(t)
 	log := w.log
 	w.auth = auth.New(w.pool, redis, ratelimit.New(redis), quiet{}, log, auth.Options{
