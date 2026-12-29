@@ -215,6 +215,9 @@ type Action struct {
 	// Input, when set, asks for a line of text first (a reason), and Run
 	// receives it. Its value is the box's label.
 	Input string
+	// Then is where the admin is sent after it worked. Empty means back to
+	// where they were.
+	Then string
 	// Run does it, for one id or several, and returns a sentence saying
 	// what happened. Returning ErrNotFound for an unknown id answers 404.
 	Run func(ctx context.Context, r *http.Request, ids []string, input string) (message string, err error)
@@ -587,7 +590,8 @@ func (a *Admin) run(w http.ResponseWriter, r *http.Request, s *section, act *Act
 			return
 		}
 	}
-	message, err := act.Run(r.Context(), r, ids, input)
+	// Some actions set cookies; the response travels with the context.
+	message, err := act.Run(context.WithValue(r.Context(), writerKey{}, w), r, ids, input)
 	for _, id := range ids {
 		e := Entry{Section: s.slug, Action: "action:" + act.Key, Target: id, OK: err == nil}
 		if input != "" {
@@ -610,6 +614,9 @@ func (a *Admin) run(w http.ResponseWriter, r *http.Request, s *section, act *Act
 			message = "Done."
 		}
 		web.Notify(w, r, web.KindSuccess, message)
+		if act.Then != "" {
+			back = act.Then
+		}
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

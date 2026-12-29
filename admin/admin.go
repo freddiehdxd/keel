@@ -18,11 +18,13 @@
 // detail page, and whatever actions it declares.
 //
 // Every route of the panel is protected the same way, by the panel itself:
-// a visitor who is not logged in is sent to log in, a logged-in account
-// that is not an admin is told the page does not exist, and every request
-// that changes something is written to the audit log with who made it, on
-// what, and how it went. A site's own sections get all of this without
-// doing anything.
+// a visitor who is not logged in is sent to log in; a logged-in account
+// that is not an admin is told the page does not exist; an admin must have
+// logged in with two-factor, within the last twelve hours, and have proved
+// who they are within the last thirty minutes; and every request that
+// changes something is written to the audit log with who made it, on what,
+// and how it went. A site's own sections get all of this without doing
+// anything.
 package admin
 
 import (
@@ -87,9 +89,25 @@ type Config struct {
 	SiteName string
 	// LoginPath is where a logged-out visitor is sent. Default "/login".
 	LoginPath string
+	// TwoFactorPath is where an admin who has not set up two-factor login
+	// is sent to do so. Default "/account/two-factor", authweb's page.
+	TwoFactorPath string
+	// ConfirmPath is where an admin is asked for their password again.
+	// Default "/account/confirm", authweb's page.
+	ConfirmPath string
+	// SessionMax is how old a session may be and still open the panel.
+	// After it the admin logs in again. Default 12 hours.
+	SessionMax time.Duration
+	// Recent is how recently the admin must have proved who they are
+	// (logged in, or confirmed their password). Default 30 minutes.
+	Recent time.Duration
+	// PasswordOnly opens the panel to an admin session that has not passed
+	// two-factor login. It is off by default, and New refuses to start
+	// without it when the site has no two-factor key: an admin panel that
+	// opens on a password alone should be a decision, not an accident.
+	PasswordOnly bool
 	// Protect are further checks every request to the panel must pass,
-	// after "is logged in as an admin": requiring a two-factor session and
-	// a recent login. They run in order.
+	// after the ones above. They run in order.
 	Protect []func(http.Handler) http.Handler
 	// Now replaces the clock in tests.
 	Now func() time.Time
@@ -141,8 +159,23 @@ func New(c Config) *Admin {
 	if c.LoginPath == "" {
 		c.LoginPath = "/login"
 	}
+	if c.TwoFactorPath == "" {
+		c.TwoFactorPath = "/account/two-factor"
+	}
+	if c.ConfirmPath == "" {
+		c.ConfirmPath = "/account/confirm"
+	}
+	if c.SessionMax <= 0 {
+		c.SessionMax = 12 * time.Hour
+	}
+	if c.Recent <= 0 {
+		c.Recent = 30 * time.Minute
+	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if !c.PasswordOnly && !c.Auth.TwoFactorAvailable() {
+		panic("admin: the panel requires two-factor login, and the site has no key for it. Set AUTH_SECRET_KEY (see .env.example), or set admin.Config.PasswordOnly to open the panel on a password alone")
 	}
 	return &Admin{c: c, bySlug: map[string]*section{}}
 }
@@ -227,6 +260,9 @@ func (a *Admin) Mount(r Router) {
 	r.Method(http.MethodPost, p+"/{section}/{id}", h(a.update))
 	r.Method(http.MethodGet, p+"/{section}/{id}/edit", h(a.edit))
 	r.Method(http.MethodPost, p+"/{section}/{id}/actions/{action}", h(a.action))
+	// Not behind the guard: it is used from the member's session an admin
+	// is acting on, and can only stop that.
+	r.Method(http.MethodPost, p+StopActingPath, http.HandlerFunc(a.stopActing))
 }
 
 // guard is the protection every route of the panel has: logged in, an
@@ -237,10 +273,17 @@ func (a *Admin) guard(next http.Handler) http.Handler {
 	for i := len(a.c.Protect) - 1; i >= 0; i-- {
 		h = a.c.Protect[i](h)
 	}
+	// A young session whose owner proved who they are a short while ago,
+	// and that passed two-factor login.
+	h = a.c.Auth.RequireFresh(a.c.SessionMax, a.c.Recent, a.c.ConfirmPath)(h)
+	if !a.c.PasswordOnly {
+		h = a.c.Auth.RequireTwoFactor(a.c.TwoFactorPath)(h)
+	}
 	admins := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Pages of the panel hold personal data; no cache may keep them.
 		w.Header().Set("Cache-Control", "no-store")
-		if user := auth.CurrentUser(r.Context()); user == nil || user.Role != auth.RoleAdmin {
+		// An admin acting as a member is that member here: not an admin.
+		if user := auth.CurrentUser(r.Context()); user == nil || user.Role != auth.RoleAdmin || auth.IsActing(r.Context()) {
 			// The same answer as for a page that does not exist, so the
 			// panel's address tells a visitor nothing.
 			web.Error(w, r, http.StatusNotFound)

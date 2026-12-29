@@ -106,16 +106,21 @@ func (a *Admin) Record(r *http.Request, e Entry) {
 // write stores one audit line. A line that cannot be stored is logged
 // loudly: the action has happened by then and cannot be taken back.
 func (a *Admin) write(r *http.Request, e Entry) {
+	var actorID *int64
+	email := ""
+	if u := auth.CurrentUser(r.Context()); u != nil {
+		actorID, email = &u.ID, u.Email
+	}
+	a.writeAs(r, actorID, email, e)
+}
+
+// writeAs stores one audit line for a named admin.
+func (a *Admin) writeAs(r *http.Request, actorID *int64, email string, e Entry) {
 	detail := []byte("{}")
 	if e.Detail != nil {
 		if raw, err := json.Marshal(e.Detail); err == nil {
 			detail = raw
 		}
-	}
-	var actorID *int64
-	email := ""
-	if u := auth.CurrentUser(r.Context()); u != nil {
-		actorID, email = &u.ID, u.Email
 	}
 	// The request may have been cancelled by now; the record still matters.
 	ctx := context.WithoutCancel(r.Context())

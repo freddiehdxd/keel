@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/a-h/templ"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,6 +41,22 @@ create table things (
 	created_at timestamptz not null default now()
 );`)}}}
 
+// quiet is a notifier that sends nothing.
+type quiet struct{}
+
+func (quiet) VerifySignUp(context.Context, string, string)           {}
+func (quiet) AccountExists(context.Context, string)                  {}
+func (quiet) PasswordReset(context.Context, string, string)          {}
+func (quiet) PasswordChanged(context.Context, string)                {}
+func (quiet) NewLogin(context.Context, string, auth.Meta, time.Time) {}
+func (quiet) ConfirmEmailChange(context.Context, string, string)     {}
+func (quiet) EmailChanged(context.Context, string)                   {}
+func (quiet) GoogleLinked(context.Context, string)                   {}
+func (quiet) TwoFactorEnabled(context.Context, string)               {}
+func (quiet) TwoFactorDisabled(context.Context, string)              {}
+func (quiet) RecoveryCodesRegenerated(context.Context, string)       {}
+func (quiet) RecoveryCodeUsed(context.Context, string, int)          {}
+
 // muxRouter lets the panel mount on http.ServeMux.
 type muxRouter struct{ mux *http.ServeMux }
 
@@ -57,6 +75,7 @@ type world struct {
 	member  string // session cookie of a plain member
 	ran     []string
 	failRun error
+	now     time.Time
 	log     *slog.Logger
 	mux     *http.ServeMux
 }
@@ -77,14 +96,16 @@ func things() Table {
 
 func newWorld(t *testing.T, change ...func(*world, *Config, *Admin)) *world {
 	t.Helper()
-	w := &world{t: t}
+	w := &world{t: t, now: time.Now().UTC().Truncate(time.Second)}
 	w.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	w.pool = keeltest.NewDB(t, auth.Migrations, storage.Migrations, jobs.Migrations, outbox.Migrations, settings.Migrations, Migrations, thingsSchema)
 	redis := keeltest.NewRedis(t)
 	log := w.log
-	w.auth = auth.New(w.pool, redis, ratelimit.New(redis), nil, log, auth.Options{
-		Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
-		Insecure: true,
+	w.auth = auth.New(w.pool, redis, ratelimit.New(redis), quiet{}, log, auth.Options{
+		Password:  auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
+		Insecure:  true,
+		SecretKey: auth.SecretKey(bytes.Repeat([]byte{7}, 32)),
+		Now:       func() time.Time { return w.now },
 	})
 	assets, err := web.NewAssets(ui.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
 	if err != nil {
@@ -92,6 +113,9 @@ func newWorld(t *testing.T, change ...func(*world, *Config, *Admin)) *world {
 	}
 	c := Config{
 		Auth: w.auth, Pool: w.pool, Log: log, SiteName: "Test Site",
+		// Most tests are not about two-factor; the ones that are switch
+		// this back off.
+		PasswordOnly: true,
 		Page: func(r *http.Request, title string) ui.Page {
 			return ui.Page{Stylesheet: "css/site.css", Assets: assets}
 		},
