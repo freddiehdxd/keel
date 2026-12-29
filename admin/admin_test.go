@@ -19,8 +19,12 @@ import (
 
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/db"
+	"github.com/freddiehdxd/keel/jobs"
 	"github.com/freddiehdxd/keel/keeltest"
+	"github.com/freddiehdxd/keel/mail/outbox"
 	"github.com/freddiehdxd/keel/ratelimit"
+	"github.com/freddiehdxd/keel/settings"
+	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 )
@@ -53,6 +57,8 @@ type world struct {
 	member  string // session cookie of a plain member
 	ran     []string
 	failRun error
+	log     *slog.Logger
+	mux     *http.ServeMux
 }
 
 func things() Table {
@@ -69,12 +75,13 @@ func things() Table {
 	}
 }
 
-func newWorld(t *testing.T, change ...func(*Config, *Admin)) *world {
+func newWorld(t *testing.T, change ...func(*world, *Config, *Admin)) *world {
 	t.Helper()
 	w := &world{t: t}
-	w.pool = keeltest.NewDB(t, auth.Migrations, Migrations, thingsSchema)
+	w.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	w.pool = keeltest.NewDB(t, auth.Migrations, storage.Migrations, jobs.Migrations, outbox.Migrations, settings.Migrations, Migrations, thingsSchema)
 	redis := keeltest.NewRedis(t)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := w.log
 	w.auth = auth.New(w.pool, redis, ratelimit.New(redis), nil, log, auth.Options{
 		Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
 		Insecure: true,
@@ -90,7 +97,7 @@ func newWorld(t *testing.T, change ...func(*Config, *Admin)) *world {
 		},
 	}
 	for _, fn := range change {
-		fn(&c, nil)
+		fn(w, &c, nil)
 	}
 	w.admin = New(c)
 	columns := []Column{
@@ -140,9 +147,10 @@ func newWorld(t *testing.T, change ...func(*Config, *Admin)) *world {
 		Post: func(http.ResponseWriter, *http.Request) (string, error) { return "Kept.", nil },
 	})
 	for _, fn := range change {
-		fn(nil, w.admin)
+		fn(w, nil, w.admin)
 	}
 	mux := http.NewServeMux()
+	w.mux = mux
 	w.admin.Mount(muxRouter{mux})
 	mux.HandleFunc("GET /login", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("login page")) })
 	w.h = web.Flash(false)(w.auth.LoadUser(mux))
@@ -267,7 +275,7 @@ func TestOnlyAdminsGetIn(t *testing.T) {
 }
 
 func TestFurtherChecksCanBeAdded(t *testing.T) {
-	w := newWorld(t, func(c *Config, _ *Admin) {
+	w := newWorld(t, func(_ *world, c *Config, _ *Admin) {
 		if c != nil {
 			c.Protect = []func(http.Handler) http.Handler{func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {

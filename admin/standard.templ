@@ -1,0 +1,72 @@
+package admin
+
+import "github.com/freddiehdxd/keel/ui"
+
+// dashboardPage is the panel's front page: headline numbers, then charts.
+templ dashboardPage(stats []Stat, charts []ChartData) {
+	@ui.PageHeader("Dashboard", "How the site is doing. Every number counts the last 30 days unless it says otherwise.")
+	@Stats(stats)
+	<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+		for _, c := range charts {
+			@Chart(c)
+		}
+	</div>
+}
+
+// filePreview shows an uploaded file to the admin reviewing it. The links
+// are signed, last a few minutes and were made for this page view.
+templ filePreview(p preview) {
+	@Panel("The file") {
+		<div class="flex flex-col gap-4">
+			if p.Image != "" {
+				<img src={ p.Image } alt={ "Preview of " + p.Name } class="max-h-[32rem] max-w-full self-start rounded-control border border-line object-contain"/>
+			} else if p.Video != "" {
+				<video
+					controls
+					preload="none"
+					playsinline
+					if p.Poster != "" {
+						poster={ p.Poster }
+					}
+					class="aspect-video w-full max-w-3xl rounded-control bg-black"
+				>
+					<source src={ p.Video }/>
+					This browser cannot play the video.
+				</video>
+			} else {
+				<p class="text-sm text-ink-muted">This kind of file has no preview. Download it to look at it, and treat it as you would any file from a stranger.</p>
+			}
+			if p.Link != "" {
+				<p>
+					<a href={ templ.SafeURL(p.Link) } class={ textLink + " text-sm" }>Download the file</a>
+				</p>
+			}
+		</div>
+	}
+}
+
+// settingsPage is the form of settings an admin may change.
+templ settingsPage(action string, all []Setting, values map[string]string) {
+	@ui.PageHeader("Settings", "Changes take effect within a few seconds, on every server, with no deploy.")
+	@ui.Card() {
+		<form method="post" action={ templ.URL(action) } class="flex max-w-xl flex-col gap-6">
+			for _, s := range all {
+				if s.Kind == SettingSwitch {
+					<div class="flex flex-col gap-1">
+						@ui.Checkbox(s.Key, s.Label, values[s.Key] == "true")
+						if s.Hint != "" {
+							<p class="text-sm text-ink-muted">{ s.Hint }</p>
+						}
+					</div>
+				} else {
+					@ui.Field(ui.FieldProps{Name: s.Key, Label: s.Label, Hint: s.Hint, Value: values[s.Key]})
+				}
+			}
+			<div>
+				@ui.Button(ui.ButtonProps{}) {
+					Save settings
+				}
+			</div>
+		</form>
+	}
+}
