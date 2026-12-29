@@ -1,0 +1,77 @@
+package ui
+
+import "github.com/freddiehdxd/keel/web"
+
+// AlertTitled is a message box with a title above its text. The text is the
+// component's children.
+templ AlertTitled(kind AlertKind, title string) {
+	<div class={ alertClass(kind) } role={ alertRole(kind) }>
+		<p class="font-semibold">{ title }</p>
+		<div class="mt-1">
+			{ children... }
+		</div>
+	</div>
+}
+
+// Badge is a small label for a status, such as "Paid" or "Failed". Its text
+// is the component's children.
+templ Badge(kind BadgeKind) {
+	<span class={ badgeClass(kind) }>
+		{ children... }
+	</span>
+}
+
+// Flashes shows one-time messages as alerts inside the page. Use it on
+// screens that do not show them as toasts, such as a centred form; pass
+// web.TakeFlash(w, r). It renders nothing when there are none.
+templ Flashes(messages []web.Message) {
+	if len(messages) > 0 {
+		<div class="flex flex-col gap-3">
+			for _, m := range messages {
+				@Alert(alertKindOf(m.Kind)) {
+					{ m.Text }
+				}
+			}
+		</div>
+	}
+}
+
+// EmptyState is what a list shows when it has nothing in it: what is
+// missing, what to do about it, and the one action that does it (the
+// component's children).
+templ EmptyState(p EmptyProps) {
+	<div class="flex flex-col items-center gap-3 rounded-card border border-dashed border-line-strong px-6 py-12 text-center">
+		<span class="text-3xl text-ink-faint">
+			@Icon(p.icon())
+		</span>
+		<h3 class="text-base font-semibold text-ink">{ p.Title }</h3>
+		if p.Body != "" {
+			<p class="max-w-sm text-sm text-ink-muted">{ p.Body }</p>
+		}
+		<div class="mt-2">
+			{ children... }
+		</div>
+	</div>
+}
+
+// ErrorPage is the content of an error page: the status, what happened, and
+// a way back.
+templ ErrorPage(p ErrorProps) {
+	<main class="mx-auto flex min-h-dvh w-full max-w-xl flex-col items-start justify-center gap-5 px-6 py-16">
+		<p class="font-mono text-6xl font-semibold tracking-tighter text-line-strong sm:text-7xl" aria-hidden="true">{ p.status() }</p>
+		<h1 class="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">{ p.Title }</h1>
+		<p class="text-base text-ink-muted sm:text-lg">{ p.Body }</p>
+		<div class="mt-3">
+			@LinkButton(p.homeHref(), ButtonPrimary, false) {
+				{ p.homeLabel(ctx) }
+			}
+		</div>
+	</main>
+}
+
+// errorDocument is a whole error page: the layout around ErrorPage.
+templ errorDocument(page Page, p ErrorProps) {
+	@Base(page) {
+		@ErrorPage(p)
+	}
+}

@@ -56,6 +56,10 @@ type ButtonProps struct {
 	Type string
 	// Full makes the button as wide as its container.
 	Full bool
+	// Loading adds a spinner that shows while an htmx request started by
+	// the button, or by the form around it, is in flight. Pair it with
+	// hx-disable on the form to stop a second click.
+	Loading bool
 	// Name and Value are sent with the form when the button submits it.
 	Name, Value string
 	// Attrs are extra attributes, such as htmx attributes.
@@ -163,6 +167,8 @@ const (
 	AlertNotice AlertKind = "notice"
 	// AlertSuccess says something worked.
 	AlertSuccess AlertKind = "success"
+	// AlertWarning says something needs attention.
+	AlertWarning AlertKind = "warning"
 	// AlertError says something went wrong and how to fix it.
 	AlertError AlertKind = "error"
 )
@@ -173,6 +179,8 @@ func alertClass(kind AlertKind) string {
 	switch kind {
 	case AlertSuccess:
 		return base + " border-success-line bg-success-surface text-ink"
+	case AlertWarning:
+		return base + " border-warning-line bg-warning-surface text-ink"
 	case AlertError:
 		return base + " border-danger-line bg-danger-surface text-ink"
 	}

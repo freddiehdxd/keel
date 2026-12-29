@@ -155,6 +155,11 @@ func TestTokenContrast(t *testing.T) {
 	for _, tint := range []string{"danger-surface", "success-surface", "notice-surface", "warning-surface"} {
 		check("ink", tint, 4.5)
 	}
+	// Badges set coloured text on the matching tint.
+	check("success", "success-surface", 4.5)
+	check("warning", "warning-surface", 4.5)
+	check("danger", "danger-surface", 4.5)
+	check("link", "notice-surface", 4.5)
 	check("accent-ink", "accent", 4.5)
 	check("accent-ink", "accent-hover", 4.5)
 	check("danger-ink", "danger", 4.5)

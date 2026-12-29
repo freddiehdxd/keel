@@ -1,0 +1,75 @@
+package ui
+
+// Textarea is a labelled multi-line text field with optional help text and
+// an error message, wired for screen readers like Field.
+templ Textarea(p TextareaProps) {
+	<div class="flex flex-col gap-1.5">
+		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
+		if p.Hint != "" {
+			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
+		}
+		<textarea class={ inputClass + " min-h-24" } { p.attrs()... }>{ p.Value }</textarea>
+		if p.Error != "" {
+			<p id={ p.id() + "-error" } class={ problemClass }>{ p.Error }</p>
+		}
+	</div>
+}
+
+// Select is a labelled drop-down list with optional help text and an error
+// message. It is the browser's own control with Keel's look.
+templ Select(p SelectProps) {
+	<div class="flex flex-col gap-1.5">
+		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
+		if p.Hint != "" {
+			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
+		}
+		<div class="relative">
+			<select class={ inputClass + " cursor-pointer appearance-none pr-10" } { p.attrs()... }>
+				if p.Placeholder != "" {
+					<option value="" disabled selected?={ p.Value == "" }>{ p.Placeholder }</option>
+				}
+				for _, g := range groupOptions(p.Options) {
+					if g.Label != "" {
+						<optgroup label={ g.Label }>
+							for _, o := range g.Options {
+								<option value={ o.Value } disabled?={ o.Disabled } selected?={ o.Value == p.Value && p.Value != "" }>{ o.Label }</option>
+							}
+						</optgroup>
+					} else {
+						for _, o := range g.Options {
+							<option value={ o.Value } disabled?={ o.Disabled } selected?={ o.Value == p.Value && p.Value != "" }>{ o.Label }</option>
+						}
+					}
+				}
+			</select>
+			<span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-ink-muted">
+				@Icon(IconChevronDown)
+			</span>
+		</div>
+		if p.Error != "" {
+			<p id={ p.id() + "-error" } class={ problemClass }>{ p.Error }</p>
+		}
+	</div>
+}
+
+// RadioGroup is a set of radio buttons under one legend, with optional help
+// text and an error message.
+templ RadioGroup(p RadioProps) {
+	<fieldset class="flex flex-col gap-2" { p.attrs()... }>
+		<legend class={ labelClass }>{ p.Legend }</legend>
+		if p.Hint != "" {
+			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
+		}
+		<div class="flex flex-col gap-2">
+			for _, o := range p.Options {
+				<label class="flex items-start gap-3 text-sm text-ink has-disabled:text-ink-faint">
+					<input type="radio" name={ p.Name } value={ o.Value } checked?={ o.Value == p.Value } disabled?={ o.Disabled } class={ choiceBoxClass }/>
+					<span>{ o.Label }</span>
+				</label>
+			}
+		</div>
+		if p.Error != "" {
+			<p id={ p.id() + "-error" } class={ problemClass }>{ p.Error }</p>
+		}
+	</fieldset>
+}
