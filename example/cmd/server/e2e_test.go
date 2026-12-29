@@ -314,6 +314,28 @@ func TestProductionBinary(t *testing.T) {
 			t.Fatalf("fragment: %d\n%s", resp.StatusCode, fragment)
 		}
 
+		// What a search engine reads: the robots file, the sitemap, and a
+		// content page with its canonical address.
+		if code, body, _ := fetch(t, base+"/robots.txt"); code != 200 || !strings.Contains(body, "Sitemap: ") || strings.Contains(body, "Disallow: /\n") {
+			t.Errorf("/robots.txt: %d %q", code, body)
+		}
+		if code, body, _ := fetch(t, base+"/sitemap.xml"); code != 200 || !strings.Contains(body, "/about</loc>") {
+			t.Errorf("/sitemap.xml: %d %.300s", code, body)
+		}
+		if code, body, _ := fetch(t, base+"/about"); code != 200 || !strings.Contains(body, `<link rel="canonical" href="`) || !strings.Contains(body, "application/ld+json") || strings.Contains(body, `content="noindex"`) {
+			t.Errorf("/about: %d, missing its head tags or marked noindex", code)
+		}
+		// An unknown address gets the site's own page, styled.
+		if code, body, _ := fetch(t, base+"/no-such-page"); code != 404 || !strings.Contains(body, "Page not found") || !strings.Contains(body, "/static/css/site.") {
+			t.Errorf("/no-such-page: %d %.300s", code, body)
+		}
+		// Development pages and their files are not in a production build.
+		for _, path := range []string{"/kitchen-sink", "/kitchen-sink/selftest", "/dev/mail", "/dev/looks", "/static/dev/selftest.js", "/static/dev/reload.js"} {
+			if code, _, _ := fetch(t, base+path); code != 404 {
+				t.Errorf("%s exists in the production binary: %d", path, code)
+			}
+		}
+
 		// Production logs are JSON and never contain the database password.
 		logs := output.String()
 		if !strings.Contains(logs, `"msg":"server listening"`) {

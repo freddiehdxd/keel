@@ -19,6 +19,7 @@ import (
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/ratelimit"
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 
@@ -45,6 +46,7 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 		Redis:     redis,
 		Assets:    assets,
 		Site:      siteCfg,
+		SEO:       seo.Site{Name: site.Name, URL: siteURL, Locale: "en_GB"},
 		Env:       config.Test,
 		Log:       log,
 		Limiter:   limiter,
@@ -145,10 +147,23 @@ func TestSecurityHeadersAndCrossSiteCheck(t *testing.T) {
 	if nonce == nil {
 		t.Fatalf("no nonce in the policy: %q", csp)
 	}
+	scripts := 0
 	for _, tag := range regexp.MustCompile(`<script[^>]*>`).FindAllString(rec.Body.String(), -1) {
+		// A JSON-LD block is data: the browser does not run it, so the
+		// policy does not apply and it needs no nonce.
+		if strings.Contains(tag, `type="application/ld+json"`) {
+			if strings.Contains(tag, "src=") {
+				t.Errorf("a data block loads a file: %s", tag)
+			}
+			continue
+		}
+		scripts++
 		if !strings.Contains(tag, `nonce="`+nonce[1]+`"`) {
 			t.Errorf("script tag lacks the policy's nonce: %s", tag)
 		}
+	}
+	if scripts < 3 {
+		t.Errorf("only %d scripts on the page; the check is not looking at them", scripts)
 	}
 	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "DENY" {
 		t.Errorf("security headers missing: %v", rec.Header())
@@ -270,5 +285,143 @@ func TestSeedIsIdempotent(t *testing.T) {
 	}
 	if n != 3 {
 		t.Fatalf("greetings after seeding twice = %d, want 3", n)
+	}
+}
+
+// Every page sits in the site's frame: a skip link, the navigation with the
+// current page marked, the content and the footer.
+func TestPagesSitInTheSiteFrame(t *testing.T) {
+	_, h := newApp(t)
+	for _, path := range []string{"/", "/about"} {
+		body := do(h, "GET", path, nil).Body.String()
+		for _, want := range []string{`<a href="#main"`, "<header", `<main id="main"`, "<footer", "<keel-theme", `<a href="/about"`, `<a href="/login"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: missing %s", path, want)
+			}
+		}
+		if !regexp.MustCompile(`<a href="` + path + `" aria-current="page"`).MatchString(body) {
+			t.Errorf("%s: the current page is not marked in the navigation", path)
+		}
+		if regexp.MustCompile(`(?i)<style|\sstyle=|\son[a-z]+=`).MatchString(body) {
+			t.Errorf("%s has inline style or script", path)
+		}
+	}
+}
+
+// The about page is the sample content page: it carries everything a search
+// engine or a link preview reads.
+func TestAboutPageCarriesFullSEOTags(t *testing.T) {
+	_, h := newApp(t)
+	rec := do(h, "GET", "/about?utm_source=newsletter", nil)
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	for _, want := range []string{
+		"<title>About · Keel Starter</title>",
+		`<meta name="description" content="`,
+		// The canonical address has no tracking parameters.
+		`<link rel="canonical" href="http://127.0.0.1:8080/about">`,
+		`<meta property="og:type" content="article">`,
+		`<meta property="og:url" content="http://127.0.0.1:8080/about">`,
+		`<meta property="og:site_name" content="Keel Starter">`,
+		`<meta property="og:locale" content="en_GB">`,
+		`<meta property="article:published_time" content="`,
+		`<meta name="twitter:card" content="summary">`,
+		`<script type="application/ld+json">`,
+		`"@type":"Article"`, `"@type":"BreadcrumbList"`,
+		`aria-label="Breadcrumb"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Count(body, "<title>") != 1 || strings.Count(body, `rel="canonical"`) != 1 {
+		t.Error("a head tag is rendered twice")
+	}
+	home := do(h, "GET", "/", nil).Body.String()
+	for _, want := range []string{`"@type":"WebSite"`, `"@type":"Organization"`, `<link rel="canonical" href="http://127.0.0.1:8080/">`} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home page: missing %s", want)
+		}
+	}
+}
+
+func TestSitemapAndRobots(t *testing.T) {
+	// A site that may be indexed lists its pages and names its sitemap.
+	app, _ := newApp(t)
+	h := app.Routes()
+	rec := do(h, "GET", "/sitemap.xml", nil)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/xml") {
+		t.Fatalf("sitemap: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	for _, want := range []string{"<loc>http://127.0.0.1:8080/</loc>", "<loc>http://127.0.0.1:8080/about</loc>"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("sitemap: missing %s\n%s", want, rec.Body.String())
+		}
+	}
+	for _, private := range []string{"/account", "/members", "/login", "/kitchen-sink"} {
+		if strings.Contains(rec.Body.String(), private+"<") {
+			t.Errorf("the sitemap lists %s", private)
+		}
+	}
+	rec = do(h, "GET", "/robots.txt", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Sitemap: http://127.0.0.1:8080/sitemap.xml") || strings.Contains(rec.Body.String(), "Disallow: /\n") {
+		t.Fatalf("robots: %d\n%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(do(h, "GET", "/about", nil).Body.String(), "noindex") {
+		t.Error("an indexable site marks a public page noindex")
+	}
+
+	// A staging copy (SITE_NOINDEX) keeps search engines out everywhere.
+	app.SEO.NoIndex = true
+	h = app.Routes()
+	if body := do(h, "GET", "/robots.txt", nil).Body.String(); body != "User-agent: *\nDisallow: /\n" {
+		t.Errorf("robots on a site that must not be indexed:\n%s", body)
+	}
+	if body := do(h, "GET", "/sitemap.xml", nil).Body.String(); strings.Contains(body, "<loc>") {
+		t.Errorf("sitemap on a site that must not be indexed:\n%s", body)
+	}
+	for _, path := range []string{"/", "/about"} {
+		if !strings.Contains(do(h, "GET", path, nil).Body.String(), `<meta name="robots" content="noindex">`) {
+			t.Errorf("%s is indexable on a site that must not be indexed", path)
+		}
+	}
+}
+
+// Unknown addresses and wrong methods get the site's error page, and an htmx
+// request gets a toast instead of a page.
+func TestErrorsAreTheSitePages(t *testing.T) {
+	_, h := newApp(t)
+	rec := do(h, "GET", "/no-such-page", nil)
+	body := rec.Body.String()
+	if rec.Code != 404 || !strings.Contains(body, "<!doctype html>") || !strings.Contains(body, "Page not found") || !strings.Contains(body, `content="noindex"`) {
+		t.Fatalf("404: %d\n%.400s", rec.Code, body)
+	}
+	if !regexp.MustCompile(`href="/static/css/site\.[0-9a-f]{12}\.css"`).MatchString(body) {
+		t.Error("the error page is not styled")
+	}
+	if rec := do(h, "DELETE", "/about", map[string]string{"Sec-Fetch-Site": "same-origin"}); rec.Code != 405 || !strings.Contains(rec.Body.String(), "<!doctype html>") {
+		t.Errorf("405: %d", rec.Code)
+	}
+	rec = do(h, "GET", "/no-such-fragment", map[string]string{"HX-Request": "true"})
+	if rec.Code != 404 || strings.Contains(rec.Body.String(), "<html") || !strings.Contains(rec.Header().Get("HX-Trigger"), "keel:toast") {
+		t.Errorf("htmx 404: %d trigger %q", rec.Code, rec.Header().Get("HX-Trigger"))
+	}
+	// The error page's scripts carry the page's nonce, so they run under
+	// the policy.
+	rec = do(h, "GET", "/no-such-page", nil)
+	nonce := regexp.MustCompile(`'nonce-([^']+)'`).FindStringSubmatch(rec.Header().Get("Content-Security-Policy"))
+	if nonce == nil || strings.Count(rec.Body.String(), `nonce="`+nonce[1]+`"`) < 3 {
+		t.Errorf("the error page's scripts do not carry the nonce")
+	}
+}
+
+// The kitchen sink is a development page: a site that is not in development
+// does not have it.
+func TestNoKitchenSinkOutsideDevelopment(t *testing.T) {
+	_, h := newApp(t)
+	if rec := do(h, "GET", "/kitchen-sink", nil); rec.Code != 404 {
+		t.Fatalf("/kitchen-sink = %d outside development", rec.Code)
 	}
 }

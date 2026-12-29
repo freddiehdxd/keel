@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 )
 
@@ -21,16 +23,54 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, c templ.Component) 
 	}
 }
 
+// show writes a page of the site inside its layout.
+func (a *App) show(w http.ResponseWriter, r *http.Request, p ui.Page, content templ.Component) {
+	a.render(w, r, a.frame(r, p, content))
+}
+
 // home serves the home page.
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
-	p := a.page(r, "Keel starter")
-	p.Description = "A site built on Keel: Go, templ, Tailwind and htmx, with no Node."
-	a.render(w, r, homePage(p, auth.CurrentUser(r.Context())))
+	p := a.view(w, r, "Keel starter", "A site built on Keel: Go, templ, Tailwind and htmx, with no Node.")
+	// Structured data tells search engines what the site is and who runs it.
+	p.JSONLD = []any{
+		seo.WebSite(Name, a.SEO.Abs("/")),
+		seo.Organization(Name, a.SEO.Abs("/"), ""),
+	}
+	a.show(w, r, p, homePage())
+}
+
+// aboutPublished is when the about page was written. A real site reads such
+// dates from its content.
+var aboutPublished = time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+
+// about serves the sample content page. It carries every tag a search engine
+// or a link preview reads: description, canonical address, Open Graph,
+// Twitter card and structured data.
+func (a *App) about(w http.ResponseWriter, r *http.Request) {
+	p := a.view(w, r, "About · "+Name, "What Keel is, why it has no Node in it, and what every site built on it starts with.")
+	p.Type = "article"
+	p.Published, p.Modified = aboutPublished, aboutPublished
+	p.JSONLD = []any{
+		seo.Article(seo.ArticleData{Headline: "About " + Name, URL: p.Canonical, Published: aboutPublished, Modified: aboutPublished}),
+		seo.BreadcrumbList(seo.Crumb{Name: "Home", URL: a.SEO.Abs("/")}, seo.Crumb{Name: "About", URL: p.Canonical}),
+	}
+	a.show(w, r, p, aboutPage())
+}
+
+// sitemap lists the pages search engines should know about. A real site
+// adds its content here, read from the database.
+func (a *App) sitemap(context.Context) ([]seo.Entry, error) {
+	return []seo.Entry{
+		{Path: "/"},
+		{Path: "/about", LastMod: aboutPublished},
+	}, nil
 }
 
 // members serves a page only logged-in visitors can see.
 func (a *App) members(w http.ResponseWriter, r *http.Request) {
-	a.render(w, r, membersPage(a.page(r, "Members area"), auth.CurrentUser(r.Context())))
+	p := a.view(w, r, "Members area · "+Name, "")
+	p.NoIndex = true
+	a.show(w, r, p, membersPage(auth.CurrentUser(r.Context())))
 }
 
 // greetingData is what the greeting fragment shows.
@@ -60,7 +100,7 @@ func (a *App) greeting(w http.ResponseWriter, r *http.Request) {
 		"Hello from Keel").Scan(&d.Body, &d.PostgresVersion)
 	if err != nil {
 		a.Log.Error("greeting query failed", "error", err.Error())
-		http.Error(w, "The greeting could not be loaded. Try again.", http.StatusInternalServerError)
+		web.Error(w, r, http.StatusInternalServerError)
 		return
 	}
 	d.PostgresVersion, _, _ = strings.Cut(d.PostgresVersion, " ")

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -36,6 +37,9 @@ import (
 
 // Name is the site's name, shown on the account screens and in emails.
 const Name = "Keel Starter"
+
+// Locale is the site's language and region, as link previews want it.
+const Locale = "en_GB"
 
 // Stylesheet is the asset name of the site's built CSS.
 const Stylesheet = "css/site.css"
@@ -61,6 +65,7 @@ type Config struct {
 	SMTP       *mail.Config // nil in development, where mail is captured
 	Turnstile  cloudflare.TurnstileConfig
 	Google     *auth.GoogleConfig
+	SEO        seo.Config
 	ReloadFile string
 }
 
@@ -75,6 +80,7 @@ func LoadConfig(l *config.Loader) Config {
 		Redis:      kredis.LoadConfig(l),
 		ReloadFile: l.String("KEEL_RELOAD_FILE", config.Optional()),
 	}
+	cfg.SEO = seo.LoadConfig(l, cfg.Env)
 	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
 	cfg.Google = auth.LoadGoogleConfig(l)
 	if devmode.Enabled(cfg.Env) {
@@ -109,6 +115,9 @@ type App struct {
 	Assets *web.Assets
 	// Site is the site's public address, from SITE_URL.
 	Site web.SiteConfig
+	// SEO holds what every page tells search engines and link previews:
+	// the site's name and address, and whether it may be indexed at all.
+	SEO seo.Site
 	// Env is the mode the site runs in.
 	Env config.Env
 	// Log is the site's logger.
@@ -137,6 +146,7 @@ var mailDir = filepath.Join(".keel", "mail")
 // when the server has stopped.
 func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) (*App, error) {
 	a := &App{Pool: pool, Site: cfg.Site, Env: cfg.Env, Log: log, ReloadFile: cfg.ReloadFile}
+	a.SEO = seo.Site{Name: Name, URL: cfg.Site.URL, Locale: Locale, NoIndex: cfg.SEO.NoIndex}
 
 	var err error
 	if a.Redis, err = kredis.Open(ctx, cfg.Redis); err != nil {
@@ -201,19 +211,25 @@ func (a *App) Routes() http.Handler {
 	}
 
 	r := chi.NewRouter()
-	// Order matters: the request ID and the visitor's address come first so
-	// the log line has them; panic recovery sits inside logging so a panic is
-	// logged as a 500; the security headers, the cross-site check and the
-	// host check run before any handler.
+	// Order matters. The error pages come first, so every refusal below is
+	// answered in the site's look. The request ID and the visitor's address
+	// come next so the log line has them. The security headers run before
+	// panic recovery, so the error page a panic produces carries the page's
+	// nonce. Then the cross-site check and the host check, before any
+	// handler, and the one-time messages.
 	r.Use(
+		web.Errors(ui.ErrorPages(a.page)),
 		web.RequestID,
 		web.ClientIP,
 		web.LogRequests(a.Log),
-		web.Recover(a.Log),
 		web.SecureHeaders(policy),
+		web.Recover(a.Log),
 		web.CSRF,
 		web.RequireHost(a.Site, a.Env, "/healthz", "/readyz"),
+		web.Flash(a.Site.Secure()),
 	)
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusNotFound) })
+	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusMethodNotAllowed) })
 
 	health := web.NewHealth(a.Log)
 	health.Add("database", func(ctx context.Context) error { return a.Pool.Ping(ctx) })
@@ -221,6 +237,8 @@ func (a *App) Routes() http.Handler {
 	r.Get("/healthz", health.Live)
 	r.Get("/readyz", health.Ready)
 	r.Handle(web.StaticPrefix+"*", a.Assets.Handler())
+	r.Method(http.MethodGet, "/sitemap.xml", seo.SitemapHandler(a.SEO, a.Log, a.sitemap))
+	r.Method(http.MethodGet, "/robots.txt", seo.RobotsHandler(a.SEO))
 
 	// Everything below knows who is logged in. Static files and health
 	// checks above do not need to, and so never touch the session store.
@@ -228,6 +246,7 @@ func (a *App) Routes() http.Handler {
 		r.Use(a.Auth.LoadUser)
 
 		r.Get("/", a.home)
+		r.Get("/about", a.about)
 		r.Get("/fragments/greeting", a.greeting)
 		r.With(a.Auth.RequireLogin(authweb.LoginPath)).Get("/members", a.members)
 
@@ -238,6 +257,7 @@ func (a *App) Routes() http.Handler {
 			SiteName:  Name,
 			Page:      a.page,
 			Log:       a.Log,
+			Layout:    a.frame,
 		}
 		authweb.Mount(r, accounts)
 
@@ -250,12 +270,52 @@ func (a *App) Routes() http.Handler {
 	return r
 }
 
-// page returns the layout settings shared by every page.
+// page returns the layout settings shared by every page: the head tags for
+// the page at this address, the stylesheet and the assets. It is also what
+// Keel's own screens (accounts, errors, the kitchen sink) are given.
 func (a *App) page(r *http.Request, title string) ui.Page {
 	return ui.Page{
-		Meta:       seo.Meta{Title: title},
+		Meta:       a.SEO.Page(r.URL.Path, title, ""),
 		Stylesheet: Stylesheet,
 		Assets:     a.Assets,
 		Dev:        devmode.Enabled(a.Env),
 	}
+}
+
+// view is page for the site's own pages: it adds the page's description and
+// takes the one-time messages, which then show as toasts.
+func (a *App) view(w http.ResponseWriter, r *http.Request, title, description string) ui.Page {
+	p := a.page(r, title)
+	p.Description = description
+	p.Messages = web.TakeFlash(w, r)
+	return p
+}
+
+// frame puts content inside the site's layout: the navigation, with the
+// current page marked and the right links for this visitor, and the footer.
+func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.Component {
+	links := []ui.NavItem{
+		{Label: "Home", Href: "/"},
+		{Label: "About", Href: "/about"},
+		{Label: "Members", Href: "/members"},
+	}
+	for i := range links {
+		links[i].Current = links[i].Href == r.URL.Path
+	}
+	user := auth.CurrentUser(r.Context())
+	account := []ui.NavItem{{Label: "Log in", Href: "/login"}, {Label: "Create account", Href: "/signup"}}
+	if user != nil {
+		account = []ui.NavItem{{Label: "Your account", Href: "/account"}, {Label: "Members area", Href: "/members"}}
+	}
+	shell := ui.ShellProps{
+		Navbar: ui.NavbarProps{Brand: Name, Links: links, End: navEnd(user)},
+		Footer: ui.FooterProps{
+			Columns: []ui.FooterColumn{
+				{Title: "Site", Links: []ui.NavItem{{Label: "Home", Href: "/"}, {Label: "About", Href: "/about"}}},
+				{Title: "Account", Links: account},
+			},
+			Note: "Built on Keel: Go, templ, Tailwind and htmx. No Node.",
+		},
+	}
+	return layout(p, shell, content)
 }

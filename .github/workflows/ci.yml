@@ -47,6 +47,9 @@ jobs:
     env:
       KEEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       KEEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      # Nothing may be skipped here: the database, Redis and the browser
+      # test (the runner has Chrome) must all run.
+      KEEL_TEST_REQUIRE: postgres,redis,browser
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,7 +89,7 @@ jobs:
       # Windows build here would be a supply-chain risk for little gain. The
       # Redis-backed tests skip visibly on this job; they run in the Linux
       # job and on the developer's own Windows machine.
-      KEEL_TEST_REQUIRE: postgres
+      KEEL_TEST_REQUIRE: postgres,browser
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
