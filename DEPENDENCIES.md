@@ -18,7 +18,7 @@ chi, templ, pgx v5, go-redis, AWS SDK for Go v2 (S3 client only), stripe-go,
 
 | Module | Version | Used by | Why it is here | To remove it |
 |--------|---------|---------|----------------|--------------|
-| `github.com/a-h/templ` | v0.3.1118 | `ui` | Type-checked HTML components with escaping by default. Only its small runtime is linked into a site. | Rewrite every component with `html/template`, losing compile-time checks. Large. |
+| `github.com/a-h/templ` | v0.3.1118 | `ui`, `ui/kitchensink`, `seo`, `authweb`, `devmode` | Type-checked HTML components with escaping by default. Only its small runtime is linked into a site. | Rewrite every component with `html/template`, losing compile-time checks. Large. |
 | `github.com/jackc/pgx/v5` | v5.11.0 | `db`, `keeltest`, `auth` | Postgres driver and connection pool. A database driver is exactly the kind of code that is less safe to write ourselves. | Switch to another driver. `database/sql` has no driver in the standard library, so one dependency is unavoidable. |
 | `github.com/redis/go-redis/v9` | v9.24.1 | `kredis`, `ratelimit`, `auth`, `keeltest` | Redis client with a connection pool, for sessions and rate limits. | Write a small client for the handful of commands Keel uses. Feasible (the protocol is simple) but a pool and reconnects are easy to get wrong. It brings three indirect modules. |
 | `golang.org/x/crypto` | v0.62.0 | `auth` | argon2id password hashing. Cryptography is never hand-written. | None that is safe. The standard library has no argon2. |
@@ -67,6 +67,7 @@ none appears in `go.mod`.
 |------|---------|-------------------|--------------------|
 | Tailwind CSS standalone CLI | 4.3.5 | `devkit` downloads the binary for the current platform from Tailwind's GitHub release, over HTTPS, into the user cache directory. | SHA-256 of every platform's binary is recorded in `devkit/tailwind.go` and checked before each use. A mismatch is never executed. |
 | templ generator | same as the templ runtime in `go.mod` | `go run github.com/a-h/templ/cmd/templ@<version>` | Go's checksum database. The version is read from `go.mod`, and a build fails if generated code was stamped by another version. |
+| Chrome or Edge | whatever is installed | Not fetched. One test starts a browser that is already on the machine; without one the test is skipped (CI requires it). | It only ever loads a page served by the test itself, on 127.0.0.1. |
 | govulncheck | v1.11.0 | `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0` | Go's checksum database. |
 | htmx | 4.0.2 | Vendored as one file, `ui/assets/vendor/htmx.min.js`, from `https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js`. No CDN. | SHA-256 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`, recorded in `ui/ui.go` and recomputed by a test. |
 

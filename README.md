@@ -23,7 +23,7 @@ so run sites on your own machine until then. See
 |--------|------------|
 | `config` | Typed settings from environment variables. |
 | `db` | Postgres pool and migration runner. |
-| `web` | Server lifecycle, security headers, CSRF, client IP, health checks, htmx helpers, static assets. |
+| `web` | Server lifecycle, security headers, CSRF, client IP, error pages, one-time messages, health checks, htmx helpers, static assets. |
 | `kredis` | The Redis connection, with a per-site key prefix. |
 | `ratelimit` | Limits by client or account, kept in Redis. |
 | `mail` | Email: SMTP, a development capture, a background queue. |
@@ -31,9 +31,11 @@ so run sites on your own machine until then. See
 | `authweb` | The account screens, their handlers and the account emails. |
 | `cloudflare` | Turnstile verification, cache headers, cache purge. |
 | `devmode` | The gate for dev-only code, and the dev-only mail viewer. |
-| `ui` | templ components, design tokens, vendored htmx. |
+| `ui` | templ components, design tokens, the vendored htmx file and Keel's own component script. |
+| `ui/kitchensink` | The development page that shows every component, and the browser test of the script. |
+| `seo` | Head tags (title, description, canonical, Open Graph, Twitter card, JSON-LD), `sitemap.xml` and `robots.txt`. |
 | `devkit` | The dev task runner every site's `cmd/dev` calls. |
-| `keeltest` | Helpers for tests that need a real Postgres. |
+| `keeltest` | Helpers for tests that need a real Postgres, Redis or mail server. |
 | `example` | A working site built on Keel. It becomes the `keel-starter` template in phase 10. |
 | `docs` | Design documents and build plans, one per phase. |
 
@@ -89,7 +91,8 @@ itself), PostgreSQL and Redis.
 | Address | What it shows |
 |---------|---------------|
 | http://127.0.0.1:8080/dev/mail | Every email the site would have sent. Nothing is really sent in development; open the verification or reset message here and follow its link. |
-| http://127.0.0.1:8080/dev/looks | Every component and the log-in screen with the current theme. Change a token in `assets/css/theme.css` and see the result here. |
+| http://127.0.0.1:8080/kitchen-sink | Every component in every state, with live htmx examples, in light and dark. Change a token in `assets/css/theme.css` and see the result here. |
+| http://127.0.0.1:8080/kitchen-sink/selftest | The same page, running Keel's component checks in your browser and listing the results at the foot. Open it in Safari or Firefox to check a browser the automated test does not use. |
 
 The sign-up, log-in and reset forms show Cloudflare's Turnstile check using
 Cloudflare's test keys, which always pass and need an internet connection. To
@@ -102,6 +105,39 @@ console with the redirect address `http://127.0.0.1:8080/auth/google/callback`.
 If you would sooner use containers than a native Postgres, `example/compose.yaml`
 runs Postgres and Redis on ports that do not clash with native ones; the
 matching URLs are in `.env.example`.
+
+## Components, theme and page tags
+
+Everything a page is made of comes from `ui`. Open `/kitchen-sink` to see all
+of it.
+
+- **Layout:** `ui.Base` is the HTML shell; `ui.Shell` adds the navbar, the
+  footer and a skip link. The example site wraps them once in
+  `internal/site/home.templ` (`layout`) and uses that on every page.
+- **Theme:** every colour, radius, shadow and timing is a `--keel-*` token in
+  `ui/css/keel.css`. A site overrides tokens in `assets/css/theme.css` and
+  nowhere else. Each colour is written once as `light-dark(light, dark)`.
+  The page follows the visitor's system setting; `ui.ThemeSwitch` lets them
+  choose, and the choice is kept in their browser.
+- **Interaction:** the modal, dropdown menu, tabs, toasts, confirm dialog and
+  theme switch are plain web components in one hand-written file,
+  `ui/assets/js/keel.js`. There is no build step and no dependency.
+- **Telling the visitor something:** call `web.Notify(w, r, kind, text)`. On
+  an htmx request that stays on the page it shows as a toast at once; after
+  a redirect it shows on the next page. Both need the `web.Flash`
+  middleware.
+- **Errors:** call `web.Error(w, r, status)`. With
+  `web.Errors(ui.ErrorPages(page))` mounted first, every refusal, Keel's own
+  included, is a page in the site's look, and a toast on an htmx request.
+- **Page tags:** `ui.Page` embeds `seo.Meta`. Start from
+  `seo.Site.Page(path, title, description)`, which fills in the canonical
+  address, then add an image or JSON-LD. `seo.SitemapHandler` and
+  `seo.RobotsHandler` serve the two files. Set `SITE_NOINDEX=true` on a
+  staging copy.
+
+Browsers from spring 2024 on are supported (Chrome 123, Firefox 125, Safari
+17.5), because the tokens use `light-dark()` and the menu uses the Popover
+API.
 
 ## Dev commands
 
@@ -133,6 +169,11 @@ Tests use a real Postgres and a real Redis, never mocks.
   random key prefix and deletes only those keys afterwards. Nothing is ever
   flushed, so the Redis can hold other data.
 - Email: tests send through a small mail server they start themselves.
+- Browser: Keel's component script is tested in a real browser. One test
+  starts an installed Chrome or Edge without a window, loads the kitchen
+  sink behind the real security headers, and runs about fifty checks. It
+  uses no library and downloads nothing. It is skipped when neither browser
+  is found; set `KEEL_TEST_BROWSER` to a browser's path to point it at one.
 
 ## Using Keel from a site in another folder
 

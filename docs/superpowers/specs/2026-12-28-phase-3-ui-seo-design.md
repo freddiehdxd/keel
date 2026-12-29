@@ -534,6 +534,36 @@ setting).
   badge, spinner, breadcrumbs and page header. No tooltip, date picker or
   combobox.
 
+## Changes made while building
+
+- **The browser test does not use `--dump-dom`.** Chrome delivers a dialog's
+  `close` event with an animation frame, and frames do not advance under the
+  fast-forward mode `--dump-dom` needs. The test now runs the browser in
+  real time; the self-test posts its results to the test server. It takes
+  about two seconds.
+- **`/kitchen-sink/selftest` can be run by hand.** It lists its results at
+  the foot of the page, so the same checks can be run in Safari or Firefox.
+- **Focus returns to a modal's opener from the script**, not only from the
+  browser, because a click does not focus a button in every browser. The
+  browser test found this.
+- **The flash cookie holds up to four messages of 200 characters**, capped
+  at 3,800 bytes, not the one kilobyte first written. One kilobyte would cut
+  ordinary messages in non-Latin scripts.
+- **One sentence per status.** Keel's refusals used to carry a sentence per
+  cause (cross-origin, role). They now share the status's sentence, so one
+  renderer covers all of them.
+- **`ui.ErrorFor` and `ui.NewPager` and `ui.MenuSeparator` were added.**
+  `ErrorFor` lets a site build its own error pages from Keel's words.
+- **The error page is bare** (no navigation), so it can still be shown when
+  the session store or the database is what failed.
+- **`seo` imports `web`** for `web.Error`, as well as `config`, and is listed
+  for Tailwind's scan because it has a template.
+- **The example site runs the security headers before panic recovery**, so
+  the page a panic produces carries the nonce.
+- **The sortable table example keeps ordinary links** and uses htmx 4's
+  inherited attributes to replace only the table; without scripts it reloads
+  the page.
+
 ## The brief's list, for the builder
 
 The owner's brief for `ui` names: button, input, form field with errors,

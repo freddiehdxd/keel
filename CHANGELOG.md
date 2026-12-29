@@ -8,6 +8,57 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 
 ## Unreleased
 
+### Added (phase 3: components, SEO and the kitchen sink)
+
+- `ui`: `Textarea`, `Select`, `RadioGroup`, a loading state for `Button`,
+  `Spinner`, `Badge`, `AlertTitled` and the warning kind, `Flashes`,
+  `EmptyState`, `ErrorPage`, `ErrorPages`, `ErrorFor`, `Modal`, `Menu`,
+  `Confirm`, `Tabs`, `NavTabs`, `Breadcrumbs`, `Table`, `SortTh`,
+  `Pagination`, `Pager`, `Sort`, `URLWith`, `Navbar`, `Footer`,
+  `PageHeader`, `Shell`, `ThemeSwitch` and `Icon`.
+- `ui`: one hand-written script, `keel.js`, behind the modal, menu, tabs,
+  toasts, confirm dialog and theme switch, and `theme.js`, which applies the
+  visitor's theme before the page is painted. `ui.Base` loads both and
+  renders the toast region and the confirm dialog on every page.
+- `ui`: each colour token is written once with `light-dark()`;
+  `data-theme="light"` or `"dark"` forces a form on any element. New tokens:
+  `control-line`, `warning`, `warning-surface`, `warning-line`, `overlay`,
+  `shadow-pop`, `duration-fast`, `duration-base`, `ease-out`. A test checks
+  contrast in both forms.
+- `seo`: `Meta`, `Head`, `Site`, JSON-LD builders, `SitemapHandler`,
+  `RobotsHandler`, and the optional `SITE_NOINDEX` setting.
+- `web`: `Errors`, `Error` and `ErrorPages` (one way to answer every
+  refusal); `Flash`, `Notify` and `TakeFlash` (one-time messages).
+- `ui/kitchensink`: the `/kitchen-sink` development page, and a test that
+  runs the components in an installed Chrome or Edge.
+
+### Changed in phase 3
+
+- **Breaking:** `ui.Page` embeds `seo.Meta`. `p.Title`, `p.Description` and
+  `p.NoIndex` still read and assign, but a literal is now
+  `ui.Page{Meta: seo.Meta{Title: "…"}, …}`.
+- **Breaking:** `web.Recover(log)` no longer takes a page; it answers through
+  `web.Error`. `ratelimit.TooMany` and `ratelimit.Unavailable` take the
+  request as well.
+- **Breaking:** the account screens show what happened through the flash
+  cookie; the `?notice=` parameter is gone. `authweb.Mount` wraps its routes
+  in `web.Flash`; a site mounts `web.Flash` itself to show messages on its
+  own pages.
+- **Breaking:** `/dev/looks` and `authweb.MountLooks` are removed; use
+  `kitchensink.Mount`.
+- **Breaking for themes:** tokens are `light-dark(light, dark)` values, so a
+  theme overrides a colour once instead of in two blocks. Inputs and
+  secondary buttons use the new `control-line` token (3:1 against the page).
+  The light value of `ink-faint` is darker.
+- Refusals from the cross-origin check, the host check, the rate limiter, the
+  role check and panic recovery now share one sentence per status; with
+  `web.Errors` mounted they are pages in the site's look.
+- `authweb.Config` gained `Layout`, which puts the account screen inside the
+  site's own frame. Ending a session asks first.
+- Browsers older than spring 2024 (before Chrome 123, Firefox 125, Safari
+  17.5) are no longer supported.
+- `keeltest`: `KEEL_TEST_REQUIRE` accepts `browser`.
+
 ### Added (phase 2: accounts and the security baseline)
 
 - `web`: `SecureHeaders` (a strict Content Security Policy with a nonce per

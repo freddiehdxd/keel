@@ -80,13 +80,23 @@ phase 10, run sites on your own machine only.
 |------------|--------------|-------|
 | Content Security Policy | `default-src 'none'`; scripts only with a per-request nonce; styles, fonts, images and connections from the site; forms only to the site; no framing. Extra sources must be plain HTTPS origins. | `web/security.go` (`SecureHeaders`) |
 | No eval | Templates may not use the three htmx features that need `eval`; a test scans every template. | `internal/deps/htmx_test.go` |
-| No inline code | Pages carry no inline scripts, styles or handlers; tests check every screen. | `ui/ui_test.go`, `authweb/authweb_test.go` (`TestScreensHaveNoInlineCode`) |
+| No inline code | Pages carry no inline scripts, styles or handlers; tests check every screen, every component and the kitchen sink. | `ui/ui_test.go`, `ui/components_test.go`, `ui/kitchensink/on_test.go`, `authweb/authweb_test.go` |
 | Cached pages | Publicly cached pages use a fixed policy without a nonce, and a response that sets a cookie is never marked cacheable. | `web/security.go` (`StaticPolicy`), `cloudflare/cache.go` (`CachePublic`) |
 | Other headers | HSTS (production), `nosniff`, referrer policy, `X-Frame-Options`, Permissions-Policy, Cross-Origin-Opener-Policy. | `web/security.go` |
 | CSRF | State-changing requests from another origin are refused by the standard library's cross-origin protection. Logout and every account action are POSTs. | `web/security.go` (`CSRF`), `authweb/authweb.go` (`Mount`) |
 | Host check | In production, requests for any host but the site's own are refused. | `web/site.go` (`RequireHost`) |
 | Safe return paths | The "next" address after login must be a path on this site. | `authweb/authweb.go` (`safeNext`) |
-| Fixed notices | Messages shown after a redirect come from a fixed list of codes, never from the URL's text. | `authweb/authweb.go` (`notices`) |
+| One-time messages | What happened after an action travels in a short-lived cookie (`HttpOnly`, `SameSite=Lax`, `__Host-` on HTTPS), not in the address, so a link cannot make the site say it. The cookie is not signed: its text is only ever shown escaped, to the browser that holds it, and is capped in size and count. A page that shows one is marked `no-store`. | `web/flash.go` (`Flash`, `Notify`, `TakeFlash`), `authweb/authweb.go` (`notify`) |
+| Toasts are text | A toast's text is set with `textContent`, never as HTML, and the header that carries it is ASCII-escaped JSON. | `ui/assets/js/keel.js` (`KeelToaster.show`), `web/messages.go` (`toastHeader`) |
+| Keel's own script is constrained | `keel.js` and `theme.js` may not use `eval`, build HTML from strings, make network requests, or touch storage beyond the one theme key. A test scans both files. | `ui/script_test.go` (`TestScriptsObeyTheRules`) |
+| Script tested under the policy | The components are exercised in a real browser behind the real Content Security Policy; any violation fails the test. | `ui/kitchensink/on_test.go` (`TestComponentsInARealBrowser`), `ui/assets/dev/selftest.js` |
+| Error pages reflect nothing | Error pages show fixed text chosen by status. Nothing from the request is echoed. A failure while rendering one falls back to plain text. | `web/errors.go` (`Error`), `ui/feedback.go` (`ErrorPages`) |
+| Errors on htmx requests | A failed htmx request gets a toast and `HX-Reswap: none`, never a page swapped into part of another page. | `web/errors.go` (`Error`) |
+| Sort keys are an allowlist | A table's sort column from the address must be one the page lists, exactly; page numbers must be plain positive numbers and are capped. | `ui/paging.go` (`ParseSort`, `ParsePage`, `NewPager`) |
+| Head tags and JSON-LD | Every value in the head is escaped; addresses that are not http or https are left out; JSON-LD is encoded so a value cannot close its script element. JSON-LD is data, not code, and needs no nonce. | `seo/head.templ` (`Head`), `seo/seo.go` (`webAddress`) |
+| Staging stays out of search engines | Only a production site is indexable, and `SITE_NOINDEX=true` turns it off there too: every page is marked `noindex`, `robots.txt` disallows everything, the sitemap is empty. | `seo/seo.go` (`LoadConfig`, `Site.Page`), `seo/files.go` |
+| Actions are never links | Menu items that change something (log out) are POST forms, so the cross-origin check covers them. | `ui/overlay.templ` (`MenuButton`) |
+| Confirm is a convenience | The confirm dialog needs the script. Anything that must not happen by one click has a server-side step as well: account deletion asks for the word DELETE. | `ui/overlay.go` (`Confirm`), `authweb/handlers.go` |
 | Output escaping | Screens are templ components, which escape all dynamic text. Nothing bypasses it. Links go through `templ.URL`, which refuses `javascript:` addresses. | `ui/components.templ`, `authweb/screens.templ` |
 | Form size limit | Posted forms are capped at 64 KB. | `authweb/authweb.go` (`form`) |
 | Not indexed | Account screens ask search engines not to index them. | `authweb/authweb.go` (`write`) |
@@ -130,6 +140,7 @@ and `auth/sessions.go`.
 | Server timeouts | Header, read, write and idle timeouts and a header size limit are always set. | `web/server.go` (`serve`) |
 | Graceful shutdown | Open requests finish before exit; streams are told the server is stopping. | `web/server.go` (`serve`, `ShuttingDown`) |
 | Dev code absent from production | Dev-only code is compiled only with the `keeldev` build tag; the build command passes an explicit empty `-tags=`. | `devmode/`, `ui/assets_dev.go`, `authweb/looks_on.go`, `devkit/build.go` (`compileProduction`) |
+| No kitchen sink in production | `/kitchen-sink`, its example routes and the self-test script are compiled only into development builds; tests check the production build and the production binary for them. | `ui/kitchensink/off.go`, `ui/kitchensink/off_test.go`, `example/cmd/server/e2e_test.go` |
 | A binary runs only in the mode it was built for | A binary built with dev code exits unless `KEEL_ENV=development`. A production build exits unless `KEEL_ENV` is `production` or unset, so it can never run with another mode's weaker settings. | `devmode/devmode.go` (`Check`) |
 | Production by default | An unset `KEEL_ENV` means production. | `config/loader.go` (`Env`) |
 | Secrets from the environment only | The server reads the process environment and never a `.env` file. | `config/loader.go`, `devkit/env.go` |
@@ -152,6 +163,8 @@ and `auth/sessions.go`.
 | Standard-library-only tooling | `devkit` and `config` may import only the standard library. | `internal/deps/deps_test.go` |
 | Pinned, verified Tailwind | The Tailwind binary is fetched over HTTPS from GitHub's release hosts and its SHA-256 is checked before every use. | `devkit/tailwind.go` |
 | Vendored htmx | htmx is one file in the repo with a recorded SHA-256 that a test recomputes. No CDN. | `ui/ui.go`, `ui/ui_test.go` |
+| No JavaScript dependencies | Keel's interactive components are one hand-written file with no imports and no build step. | `ui/assets/js/keel.js` |
+| The browser test adds no dependency | The browser test starts a browser already installed on the machine with `os/exec`. Nothing is downloaded and no library is imported. | `ui/kitchensink/on_test.go` (`browser`) |
 | One outside script | Turnstile's script is the only script loaded from another origin; Cloudflare does not allow it to be self-hosted. It loads only on forms that show the widget, with the page's nonce. | `ui/components.templ` (`Turnstile`) |
 | One templ version | The generator version is read from `go.mod`; a build fails if generated code was stamped by another version. | `devkit/templ.go` |
 | Pinned CI actions | GitHub Actions are referenced by commit hash, with read-only permissions. | `.github/workflows/ci.yml` |
