@@ -34,6 +34,8 @@ so run sites on your own machine until then. See
 | `ui` | templ components, design tokens, the vendored htmx file and Keel's own component script. |
 | `ui/kitchensink` | The development page that shows every component, and the browser test of the script. |
 | `seo` | Head tags (title, description, canonical, Open Graph, Twitter card, JSON-LD), `sitemap.xml` and `robots.txt`. |
+| `storage` | File uploads straight from the browser to Cloudflare R2, checked on the server; signed links; image resizing; a folder driver for development. |
+| `storageweb` | The upload endpoints and the dropzone component. |
 | `devkit` | The dev task runner every site's `cmd/dev` calls. |
 | `keeltest` | Helpers for tests that need a real Postgres, Redis or mail server. |
 | `example` | A working site built on Keel. It becomes the `keel-starter` template in phase 10. |
@@ -139,6 +141,81 @@ Browsers from spring 2024 on are supported (Chrome 123, Firefox 125, Safari
 17.5), because the tokens use `light-dark()` and the menu uses the Popover
 API.
 
+## File uploads
+
+A visitor's file goes from their browser straight to Cloudflare R2, in parts,
+through signed links that each work for one part for fifteen minutes. The
+file's bytes never pass through the Go server. The server decides everything
+that matters: it picks the object's key, works out the type from the file's
+own first bytes before anything is uploaded, asks R2 which parts arrived, and
+checks the finished object again before the file counts as ready.
+
+In development nothing needs setting up: files are kept in the folder
+`.keel/storage` and the site stands in for R2 (`STORAGE_DRIVER=disk`, the
+default there). Log in to the example site and open `/files`.
+
+A site declares each kind of upload it accepts in Go, as the example does in
+`internal/site/site.go` (`NewFiles`):
+
+```go
+files.Register(storage.Kind{
+    Name:    "avatar",
+    MaxSize: 5 << 20,
+    Types:   storage.Images,
+    Variants: []storage.Variant{{Name: "small", Width: 64, Height: 64, Fit: storage.Cover}},
+    DropOriginal: true, // keep only the resized copies: no photo metadata is stored
+})
+```
+
+and puts a dropzone on a page:
+
+```go
+@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: "avatar", Assets: a.Assets})
+```
+
+The dropzone handles drag and drop, several files, progress, pause, resume,
+cancel and retry, and previews pictures and video. An upload that was
+interrupted, even by closing the browser, carries on where it stopped when
+the same file is added again within a day. When a file is ready the element
+fires `keel:uploaded`; the example reloads its list with
+`hx-trigger="keel:uploaded from:body"`. `files.URL` gives a signed link to
+show or download a private file. Uploading needs JavaScript, because R2 does
+not accept plain HTML form uploads.
+
+What it does not do: virus scanning; WebP or AVIF output and HEIC input
+(resized pictures are JPEG, or PNG when transparent); a storage quota per
+account (use `Kind.Allow`). Resizing a picture takes memory in proportion to
+its pixel count, up to about 300 MB for a moment at the default limit of 24
+megapixels, so pictures are resized one at a time; set `Kind.MaxPixels` lower
+for avatars.
+
+### Setting up R2
+
+1. In the Cloudflare dashboard, create a bucket for development and, later,
+   one for production. Leave them private.
+2. Under "Manage R2 API Tokens", create a token with the permission "Object
+   Read & Write", limited to that bucket. Put its access key id and secret,
+   the account's S3 address and the bucket's name in `example\.env`
+   (`R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`)
+   and set `STORAGE_DRIVER=r2`.
+3. Run the check. It uploads, downloads and deletes one tiny object and asks
+   R2 the question a browser asks before it may upload. If the bucket's CORS
+   rule is missing, it prints the exact rule to paste into the bucket's
+   settings:
+
+   ```powershell
+   go run ./cmd/server check-storage
+   ```
+
+4. In the bucket's settings, add an object lifecycle rule that aborts
+   incomplete multipart uploads after one day. Keel removes abandoned uploads
+   itself; this is a second net.
+
+Files meant for everyone (a public profile picture, say) can go in a second,
+public bucket served from its own custom domain: set `R2_PUBLIC_BUCKET` and
+`R2_PUBLIC_URL` and mark the kind `Public`. A file is copied there only after
+it has passed every check.
+
 ## Dev commands
 
 Run these in `example/` (or in any site built on Keel):
@@ -174,6 +251,15 @@ Tests use a real Postgres and a real Redis, never mocks.
   sink behind the real security headers, and runs 77 checks. It
   uses no library and downloads nothing. It is skipped when neither browser
   is found; set `KEEL_TEST_BROWSER` to a browser's path to point it at one.
+  The upload dropzone is tested the same way, with 56 checks: the browser
+  sends real parts to a stand-in storage server at another address, so the
+  browser's cross-site rules are exercised too.
+- Storage: the tests run against the folder driver and against a small
+  stand-in for R2 that lives in the test and checks every signature. Keel's
+  request signing is also checked against Amazon's published examples. To
+  run the same driver tests against a real R2 bucket, set the four
+  `KEEL_TEST_R2_*` values described in `example\.env.example`; without them
+  that one test is skipped. Use a bucket made for testing.
 
 ## Using Keel from a site in another folder
 

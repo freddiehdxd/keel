@@ -12,13 +12,21 @@ Adding anything that is not on the approved list needs the owner's yes first.
 chi, templ, pgx v5, go-redis, AWS SDK for Go v2 (S3 client only), stripe-go,
 `golang.org/x/crypto`, `golang.org/x/oauth2`, `golang.org/x/image`.
 
+The AWS SDK is approved but not used. Keel talks to Cloudflare R2 with a
+small client of its own (`storage/r2.go`, about 700 lines with its signer),
+which the owner chose on 2026-12-28 after it was measured: the SDK's S3 client
+would have added 12 modules, 80 packages and about 221,000 lines to every
+site's binary, and 7 MB to its size, for eleven operations. The client sits
+behind one interface (`storage.Driver`), so switching to the SDK later would
+replace one file.
+
 ## Direct dependencies in use
 
 ### Keel module (`github.com/freddiehdxd/keel`)
 
 | Module | Version | Used by | Why it is here | To remove it |
 |--------|---------|---------|----------------|--------------|
-| `github.com/a-h/templ` | v0.3.1118 | `ui`, `ui/kitchensink`, `seo`, `authweb`, `devmode` | Type-checked HTML components with escaping by default. Only its small runtime is linked into a site. | Rewrite every component with `html/template`, losing compile-time checks. Large. |
+| `github.com/a-h/templ` | v0.3.1118 | `ui`, `ui/kitchensink`, `seo`, `authweb`, `storageweb`, `devmode` | Type-checked HTML components with escaping by default. Only its small runtime is linked into a site. | Rewrite every component with `html/template`, losing compile-time checks. Large. |
 | `github.com/jackc/pgx/v5` | v5.11.0 | `db`, `keeltest`, `auth` | Postgres driver and connection pool. A database driver is exactly the kind of code that is less safe to write ourselves. | Switch to another driver. `database/sql` has no driver in the standard library, so one dependency is unavoidable. |
 | `github.com/redis/go-redis/v9` | v9.24.1 | `kredis`, `ratelimit`, `auth`, `keeltest` | Redis client with a connection pool, for sessions and rate limits. | Write a small client for the handful of commands Keel uses. Feasible (the protocol is simple) but a pool and reconnects are easy to get wrong. It brings three indirect modules. |
 | `golang.org/x/crypto` | v0.62.0 | `auth` | argon2id password hashing. Cryptography is never hand-written. | None that is safe. The standard library has no argon2. |

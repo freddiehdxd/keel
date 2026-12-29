@@ -8,6 +8,40 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 
 ## Unreleased
 
+### Added (phase 4: file storage and the upload dropzone)
+
+- `storage`: uploads straight from the browser to Cloudflare R2 in parts,
+  with resume; `Service` (`Register`, `Begin`, `PartLinks`, `Complete`,
+  `Status`, `Cancel`, `File`, `FilesOf`, `URL`, `Delete`, `DeleteOwner`,
+  `Sweep`, `Run`), `Kind`, `Variant`, type detection (`Detect`, `Images`,
+  `Video`, `PDF`), image resizing, and `Check`. Tables `keel.files`,
+  `keel.file_variants` and `keel.file_owners_gone` (migration source
+  `keel/storage`).
+- `storage`: two drivers behind `Driver`: `R2`, Keel's own S3 client, and
+  `Disk`, a folder for development and tests. `storage/s3fake` is a stand-in
+  S3 server for tests.
+- `storageweb`: the JSON upload endpoints (`Mount`) and the `Dropzone`
+  component with its script, `<keel-upload>`.
+- `web.SecurityOptions`: `MediaSources` and `LocalPreviews`. The policy now
+  always has `media-src 'self'`.
+- `ui`: `ButtonClass`, the icons `upload`, `file`, `pause`, `play`, `retry`
+  and `trash`, and styles for a progress bar.
+- `keeltest`: `Browser`, `StartBrowser` and `BrowserRun.AwaitReport`, shared
+  by the two real-browser tests.
+- Settings: `STORAGE_DRIVER`, `STORAGE_DIR`, `R2_ENDPOINT`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BUCKET`,
+  `R2_PUBLIC_URL`.
+- Example site: a members' files page with a profile picture and a file
+  list, and the `check-storage` command.
+- Dependency: `golang.org/x/image` v0.49.0.
+
+### Changed (phase 4)
+
+- A site that uses `storage` must list `storage.Migrations` among its
+  migration sources, add `storageweb.Assets` to its asset layers, and pass
+  `Files.Policy()` to `web.SecureHeaders`. A production build of such a site
+  needs the four `R2_*` settings to start.
+
 ### Added (phase 3: components, SEO and the kitchen sink)
 
 - `ui`: `Textarea`, `Select`, `RadioGroup`, a loading state for `Button`,

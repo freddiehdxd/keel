@@ -105,6 +105,28 @@ phase 10, run sites on your own machine only.
 | Form size limit | Posted forms are capped at 64 KB. | `authweb/authweb.go` (`form`) |
 | Not indexed | Account screens ask search engines not to index them. | `authweb/authweb.go` (`write`) |
 
+## File uploads
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Bytes never pass through the server | A file goes from the browser to R2 through signed links. The Go server hands out instructions and checks results. | `storage/begin.go`, `storageweb/storageweb.go` |
+| Keys the visitor cannot choose | The object key is `<kind>/<year>/<month>/<26 random characters>.<ext>`, made by the server. The extension comes from the detected type. The visitor's file name is cleaned and kept only as text. | `storage/begin.go` (`start`), `storage/storage.go` (`cleanName`) |
+| Type from the bytes, twice | The type is worked out from the file's first 4 KiB by Keel's own signature table, before anything is uploaded, and must be on the kind's list. The same check runs again on the stored object; a mismatch deletes it. The browser's stated type is never used. SVG and HTML are in no list. | `storage/sniff.go`, `storage/begin.go`, `storage/complete.go` |
+| Size limit | Every kind has a required size limit, checked when the upload starts. Every part link fixes its exact `Content-Length`. Before the parts are joined, R2's own list must show each part at exactly the agreed size. | `storage/begin.go`, `storage/complete.go` |
+| Links for one part, briefly | A signed link is for one part number of one upload, lasts 15 minutes, and stops working when the upload is finished or cancelled, so a checked file cannot be overwritten through an old link. Links are only made for part numbers that belong to the upload. | `storage/r2.go` (`SignPart`), `storage/begin.go` (`PartLinks`) |
+| Parts are not taken on trust | The server asks R2 which parts arrived and joins exactly that list; a part replaced in between makes the join fail. | `storage/complete.go` |
+| Private by default | Everything is uploaded to the private bucket. A public kind is copied to the public bucket only after every check has passed. | `storage/complete.go` |
+| Signed downloads | A private file is read through a signed link for one object, 15 minutes by default, 24 hours at most. `storage` never decides who may ask: the site checks ownership first, and answers "not found" for someone else's file. | `storage/files.go` (`URL`), `example/internal/site/handlers.go` (`ownFile`) |
+| Other accounts see nothing | Every endpoint is tied to the logged-in account; another account's upload id gets 404, the same as one that does not exist. Ids in URLs are 128 random bits, not row numbers. | `storage/storage.go` (`load`), `storageweb/storageweb.go` |
+| Pictures cannot exhaust memory | A picture's stated dimensions are checked against the kind's pixel limit (24 megapixels by default) before any pixel is decoded, files over 64 MiB are not decoded at all, and one picture is resized at a time. | `storage/image.go`, `storage/complete.go` |
+| No metadata in resized pictures | Variants are encoded afresh, so they carry no EXIF data such as GPS position. `DropOriginal` deletes the uploaded picture and keeps only the variants. | `storage/image.go`, `storage/complete.go` |
+| Abuse limits | Starting uploads is limited to 60 an hour per account. An account has at most 20 unfinished uploads; unfinished uploads are removed after 24 hours. Request bodies are capped at 64 KiB and unknown JSON fields are refused. Refused uploads are logged with the account and the reason. | `storageweb/storageweb.go`, `storage/begin.go`, `storage/sweep.go` |
+| Deleting an account deletes its files | The account's files are marked for deletion in the same transaction that deletes the account, and no upload can start for it afterwards. | `storage/files.go` (`DeleteOwner`) |
+| Own request signing, tested | Keel signs R2 requests itself with HMAC-SHA256 from the standard library. A signing mistake makes R2 refuse a request; it cannot make R2 accept one. The signer is tested against Amazon's published examples and against signatures made by the AWS SDK. The secret is used only as an HMAC key and never appears in a URL, a log or an error. | `storage/internal/sigv4`, `storage/r2_test.go` |
+| The dropzone's script | Same written rules as `keel.js`, with one difference: it makes network requests in exactly two places, to the endpoint the server rendered and to a link that endpoint returned. Part requests carry no cookies and no extra headers. A test enforces all of it. | `storageweb/assets/js/upload.js`, `storageweb/script_test.go` |
+| Policy additions are narrow | `connect-src`, `img-src` and `media-src` gain the storage address only. `LocalPreviews` adds `blob:` to pictures and media and to nothing else. | `web/security.go`, `storage/r2.go` (`Policy`) |
+| The folder driver stays in development | `STORAGE_DRIVER=disk` is reported as a settings problem by a production build. Its links are HMAC-signed and expire; its files are served with `nosniff`, a sandbox policy and no caching; its keys cannot leave the folder. | `storage/config.go`, `storage/disk.go` |
+
 ## Google login
 
 | Protection | What it does | Where |
@@ -209,6 +231,29 @@ and `auth/sessions.go`.
   is not.
 - `CREATE SCHEMA IF NOT EXISTS keel` runs on every migrate, which needs the
   CREATE privilege on the database. Server roles are decided in phase 10.
+
+### File uploads
+
+- A logged-in account can fill the part links it was given with data that is
+  then thrown away. If R2 does not enforce a signed `Content-Length` (this is
+  not in Cloudflare's documentation; the real-bucket test checks it), one
+  part could be as large as 5 GiB until cleanup removes it. The cap on
+  unfinished uploads, the 24-hour cleanup and the bucket's lifecycle rule
+  bound this. Either way an oversized upload never becomes a file.
+- Resuming identifies a file by its size, name and a hash of its first and
+  last 64 KiB, not of the whole file. Two different files of one account that
+  agree on all of those would be joined into one. Nobody else is affected.
+- `Kind.OnComplete` can run more than once for a file if the server stops at
+  the wrong moment. It must be safe to repeat.
+- There is no virus scanning. Stored files are served from the storage
+  service's own address, never from the site's, so a stored file cannot act
+  as a page of the site; with the folder driver they are served by the site
+  with a sandbox policy instead.
+- Private pictures shown in a page use signed links that change on every
+  page load, so browsers do not cache them. Use a public kind for pictures
+  that everyone may see.
+- R2's own behaviour is covered by a stand-in server written from the
+  documentation, until the tests are run against a real bucket.
 
 ## Reporting a problem
 
