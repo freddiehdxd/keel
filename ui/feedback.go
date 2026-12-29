@@ -133,6 +133,11 @@ func ErrorPages(page func(r *http.Request, title string) Page) web.ErrorPages {
 		Page: func(w http.ResponseWriter, r *http.Request, status int) {
 			props := ErrorFor(r.Context(), status)
 			p := page(r, props.Title)
+			if p.Assets == nil {
+				// Base needs assets even for the minimal error page.
+				http.Error(w, props.Body, status)
+				return
+			}
 			p.NoIndex = true
 			p.Canonical = ""
 			p.Messages = nil

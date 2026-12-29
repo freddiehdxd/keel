@@ -59,6 +59,10 @@ their own **Breaking** heading in the release that makes them.
 
 ### Fixed
 
+- Live reload picks up file changes made while the browser receives the
+  initial connection event.
+- Error pages fall back to plain text when the layout has no assets,
+  avoiding a nil pointer dereference during rendering.
 - With reduced motion enabled, closing the cookie banner returns focus to
   the settings button immediately, and theme changes take effect without
   waiting for another frame.

@@ -160,10 +160,19 @@ func TestErrorPagesEndToEnd(t *testing.T) {
 	}
 }
 
+func TestErrorPageWithoutAssetsFallsBackDirectly(t *testing.T) {
+	pages := ErrorPages(func(*http.Request, string) Page { return Page{} })
+	rec := httptest.NewRecorder()
+	pages.Page(rec, httptest.NewRequest("GET", "/x", nil), 404)
+	if rec.Code != 404 || rec.Body.String() != ErrorFor(t.Context(), 404).Body+"\n" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("got %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}
+
 // A layout that fails while rendering the error page must not leave the
 // visitor with nothing.
 func TestErrorPagesSurviveABrokenLayout(t *testing.T) {
-	pages := ErrorPages(func(*http.Request, string) Page { return Page{} }) // no assets: rendering panics
+	pages := ErrorPages(func(*http.Request, string) Page { panic("broken layout") })
 	rec := httptest.NewRecorder()
 	web.Errors(pages)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		web.Error(w, r, 404)

@@ -55,12 +55,14 @@ func reloadStream(reloadFile string) http.HandlerFunc {
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Accel-Buffering", "no")
 
+		// Snapshot before advertising readiness. A change during the first
+		// flush must still be visible to the next poll.
+		last := read()
 		fmt.Fprintf(w, "event: hello\ndata: %s\n\n", startID)
 		if err := rc.Flush(); err != nil {
 			return
 		}
 
-		last := read()
 		poll := time.NewTicker(150 * time.Millisecond)
 		defer poll.Stop()
 		heartbeat := time.NewTicker(15 * time.Second)

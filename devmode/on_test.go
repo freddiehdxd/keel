@@ -57,6 +57,37 @@ func TestDevBuildRefusesToRunOutsideDevelopment(t *testing.T) {
 	}
 }
 
+type reloadRecorder struct {
+	*httptest.ResponseRecorder
+	onFlush func()
+}
+
+func (w reloadRecorder) Flush() {
+	w.ResponseRecorder.Flush()
+	w.onFlush()
+}
+
+func TestReloadDuringHelloFlush(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "reload")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	// Change the file before the first flush returns, as a fast client can.
+	w := reloadRecorder{rec, func() {
+		if strings.Contains(rec.Body.String(), "event: reload\n") {
+			cancel()
+			return
+		}
+		if err := os.WriteFile(file, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	reloadStream(file)(w, httptest.NewRequestWithContext(ctx, "GET", ReloadPath, nil))
+	if !strings.Contains(rec.Body.String(), "event: reload\n") {
+		t.Fatalf("missed the change during hello: %q", rec.Body.String())
+	}
+}
+
 func TestReloadStreamSendsHelloThenReload(t *testing.T) {
 	reloadFile := filepath.Join(t.TempDir(), "reload")
 	r := &fakeRouter{}
