@@ -47,13 +47,10 @@ func (h *handler) signup(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, status, title, signupScreen(v))
 		return
 	}
-	err := h.Auth.SignUp(r.Context(), v.Email, r.PostFormValue("password"), h.Auth.MetaFrom(r))
+	err := h.Auth.SignUp(r.Context(), v.Email, h.Auth.MetaFrom(r))
 	switch {
 	case errors.Is(err, auth.ErrInvalidEmail):
 		v.EmailError = ui.T(r.Context(), "auth.invalid_email")
-		h.page(w, r, http.StatusUnprocessableEntity, title, signupScreen(v))
-	case errors.Is(err, auth.ErrWeakPassword):
-		v.PasswordError = weakMessage(r, err)
 		h.page(w, r, http.StatusUnprocessableEntity, title, signupScreen(v))
 	case err != nil:
 		h.failure(w, r, err)
@@ -76,11 +73,22 @@ func (h *handler) badLink(w http.ResponseWriter, r *http.Request, again string) 
 		messageScreen(ui.T(ctx, "auth.badlink.title"), ui.T(ctx, "auth.badlink.body"), "", again, ui.T(ctx, "auth.badlink.again")))
 }
 
+// verifyForm is the page a sign-up link opens. The link proves the address;
+// the person chooses the password here. Looking at the page does not use the
+// link.
 func (h *handler) verifyForm(w http.ResponseWriter, r *http.Request) {
 	tokenPage(w)
-	ctx := r.Context()
-	h.page(w, r, http.StatusOK, ui.T(ctx, "auth.verify.title"),
-		confirmScreen(ui.T(ctx, "auth.verify.title"), ui.T(ctx, "auth.verify.body"), ui.T(ctx, "auth.verify.submit"), pathVerify, r.URL.Query().Get("token")))
+	token := r.URL.Query().Get("token")
+	email, err := h.Auth.SignUpEmail(r.Context(), token)
+	switch {
+	case errors.Is(err, auth.ErrInvalidToken):
+		h.badLink(w, r, pathSignup)
+	case err != nil:
+		h.failure(w, r, err)
+	default:
+		v := formView{Token: token, Email: email, Autofocus: true}
+		h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.verify.title"), setPasswordScreen(v))
+	}
 }
 
 func (h *handler) verify(w http.ResponseWriter, r *http.Request) {
@@ -88,8 +96,18 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	err := h.Auth.VerifySignUp(r.Context(), r.PostFormValue("token"), h.Auth.MetaFrom(r))
+	token := r.PostFormValue("token")
+	err := h.Auth.VerifySignUp(r.Context(), token, r.PostFormValue("password"), h.Auth.MetaFrom(r))
 	switch {
+	case errors.Is(err, auth.ErrWeakPassword):
+		// The link is still good; show the form again with what to fix.
+		email, emailErr := h.Auth.SignUpEmail(r.Context(), token)
+		if emailErr != nil {
+			h.badLink(w, r, pathSignup)
+			return
+		}
+		v := formView{Token: token, Email: email, PasswordError: weakMessage(r, err), Autofocus: true}
+		h.page(w, r, http.StatusUnprocessableEntity, ui.T(r.Context(), "auth.verify.title"), setPasswordScreen(v))
 	case errors.Is(err, auth.ErrInvalidToken):
 		h.badLink(w, r, pathSignup)
 	case err != nil:
@@ -155,7 +173,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 // and, for a browser not seen before, the device cookie.
 func (h *handler) startBrowserSession(w http.ResponseWriter, r *http.Request, res auth.LoginResult) {
 	if old := h.Auth.SessionToken(r); old != "" && old != res.SessionToken {
-		_ = h.Auth.Logout(r.Context(), old)
+		_ = h.Auth.Logout(r.Context(), old, h.Auth.MetaFrom(r))
 	}
 	h.Auth.SetSession(w, res.SessionToken)
 	if res.DeviceToken != "" {
@@ -164,7 +182,7 @@ func (h *handler) startBrowserSession(w http.ResponseWriter, r *http.Request, re
 }
 
 func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
-	if err := h.Auth.Logout(r.Context(), h.Auth.SessionToken(r)); err != nil {
+	if err := h.Auth.Logout(r.Context(), h.Auth.SessionToken(r), h.Auth.MetaFrom(r)); err != nil {
 		h.failure(w, r, err)
 		return
 	}
@@ -400,16 +418,16 @@ func (h *handler) emailConfirm(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	err := h.Auth.ConfirmEmailChange(r.Context(), r.PostFormValue("token"), h.Auth.MetaFrom(r))
+	// The link alone is not enough: the request must come from a live
+	// session of the same account (the route requires a login).
+	err := h.Auth.ConfirmEmailChange(r.Context(), h.Auth.SessionToken(r), r.PostFormValue("token"), h.Auth.MetaFrom(r))
 	switch {
 	case errors.Is(err, auth.ErrInvalidToken):
 		h.badLink(w, r, pathAccount)
 	case err != nil:
 		h.failure(w, r, err)
-	case auth.CurrentUser(r.Context()) != nil:
-		redirect(w, r, withNotice(pathAccount, "email-changed"))
 	default:
-		redirect(w, r, withNotice(pathLogin, "email-changed"))
+		redirect(w, r, withNotice(pathAccount, "email-changed"))
 	}
 }
 
@@ -417,14 +435,14 @@ func (h *handler) endSession(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	if err := h.Auth.EndSession(r.Context(), auth.CurrentUser(r.Context()), r.PostFormValue("id")); h.failure(w, r, err) {
+	if err := h.Auth.EndSession(r.Context(), auth.CurrentUser(r.Context()), r.PostFormValue("id"), h.Auth.MetaFrom(r)); h.failure(w, r, err) {
 		return
 	}
 	redirect(w, r, withNotice(pathAccount, "session-ended"))
 }
 
 func (h *handler) endOtherSessions(w http.ResponseWriter, r *http.Request) {
-	if err := h.Auth.EndOtherSessions(r.Context(), auth.CurrentUser(r.Context()), h.Auth.SessionToken(r)); h.failure(w, r, err) {
+	if err := h.Auth.EndOtherSessions(r.Context(), auth.CurrentUser(r.Context()), h.Auth.SessionToken(r), h.Auth.MetaFrom(r)); h.failure(w, r, err) {
 		return
 	}
 	redirect(w, r, withNotice(pathAccount, "others-ended"))
@@ -453,18 +471,32 @@ func (h *handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 
 // ---- Google
 
-// googleStateCookie holds the state of a Google login in progress.
-const googleStateCookie = "keel_google_state"
+// The cookie that holds the state of a Google login in progress. Like the
+// session cookie it carries the __Host- prefix, so a sibling subdomain
+// cannot plant a state of its own and steer the login; the plain name is
+// used only in development over plain HTTP.
+const (
+	googleStateCookie         = "__Host-keel_google_state"
+	googleStateCookieInsecure = "keel_google_state"
+)
+
+// stateCookieName returns the name of the Google state cookie.
+func (h *handler) stateCookieName() string {
+	if h.Auth.CookiesSecure() {
+		return googleStateCookie
+	}
+	return googleStateCookieInsecure
+}
 
 // stateCookie builds the short-lived cookie that ties a Google login to the
 // browser that started it.
 func (h *handler) stateCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name:     googleStateCookie,
+		Name:     h.stateCookieName(),
 		Value:    value,
-		Path:     "/auth/google",
+		Path:     "/",
 		MaxAge:   maxAge,
-		Secure:   h.Auth.SessionCookieName() != "keel_session",
+		Secure:   h.Auth.CookiesSecure(),
 		HttpOnly: true,
 		// Lax, not Strict: the cookie must come back on the redirect from
 		// Google, which is a cross-site navigation.
@@ -485,7 +517,7 @@ func (h *handler) googleStart(w http.ResponseWriter, r *http.Request) {
 func (h *handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 	tokenPage(w)
 	cookie := ""
-	if c, err := r.Cookie(googleStateCookie); err == nil {
+	if c, err := r.Cookie(h.stateCookieName()); err == nil {
 		cookie = c.Value
 	}
 	http.SetCookie(w, h.stateCookie(r, "", -1))
@@ -495,6 +527,8 @@ func (h *handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, auth.ErrGoogleUnverified):
 		redirect(w, r, withNotice(pathLogin, "google-unverified"))
+	case errors.Is(err, auth.ErrGoogleConflict):
+		redirect(w, r, withNotice(pathLogin, "google-existing"))
 	case errors.Is(err, auth.ErrSuspended):
 		redirect(w, r, withNotice(pathLogin, "suspended"))
 	case errors.Is(err, auth.ErrInvalidToken):

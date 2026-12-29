@@ -131,8 +131,10 @@ func Mount(r Router, c Config) {
 	post(pathConfirm, member(limited("confirm", 20, time.Hour, h.confirm)))
 	post(pathAccountPassword, member(h.changePassword))
 	post(pathAccountEmail, member(limited("email-change", 10, time.Hour, h.changeEmail)))
-	get(pathEmailConfirm, h.emailConfirmForm)
-	post(pathEmailConfirm, limited("email-confirm", 20, time.Hour, h.emailConfirm))
+	// Confirming an email change needs a login as well as the link. A
+	// logged-out visitor is sent to log in and brought back to the link.
+	get(pathEmailConfirm, member(h.emailConfirmForm))
+	post(pathEmailConfirm, member(limited("email-confirm", 20, time.Hour, h.emailConfirm)))
 	post(pathSessionEnd, member(h.endSession))
 	post(pathSessionEndOthers, member(h.endOtherSessions))
 	post(pathAccountDelete, member(h.deleteAccount))
@@ -195,6 +197,7 @@ var notices = map[string]struct {
 	"reset":             {ui.AlertSuccess, "auth.notice.reset"},
 	"google-failed":     {ui.AlertError, "auth.notice.google_failed"},
 	"google-unverified": {ui.AlertError, "auth.notice.google_unverified"},
+	"google-existing":   {ui.AlertError, "auth.notice.google_existing"},
 	"logged-out":        {ui.AlertNotice, "auth.notice.logged_out"},
 	"deleted":           {ui.AlertNotice, "auth.notice.deleted"},
 	"email-sent":        {ui.AlertSuccess, "auth.notice.email_sent"},

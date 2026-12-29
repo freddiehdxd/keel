@@ -33,6 +33,11 @@ func (s *Service) SessionCookieName() string {
 	return sessionCookie
 }
 
+// CookiesSecure reports whether cookies carry the Secure flag and the
+// __Host- prefix. It is false only in a development build on plain HTTP.
+// Packages that set cookies of their own alongside the session follow it.
+func (s *Service) CookiesSecure() bool { return !s.opts.Insecure }
+
 // DeviceCookieName returns the name of the device cookie.
 func (s *Service) DeviceCookieName() string {
 	if s.opts.Insecure {

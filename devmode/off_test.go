@@ -26,7 +26,10 @@ func TestProductionBuildHasNoDevMode(t *testing.T) {
 		if Enabled(env) {
 			t.Errorf("Enabled(%s) is true in a production build", env)
 		}
-		if err := Check(env); err != nil {
+		// A production build runs as production and as nothing else. Started
+		// in another mode it would run with that mode's weaker settings (no
+		// HSTS, no host check, test keys) but without being a dev build.
+		if err := Check(env); (err != nil) != (env != config.Production) {
 			t.Errorf("Check(%s) = %v in a production build", env, err)
 		}
 		r := &fakeRouter{}

@@ -361,6 +361,21 @@ func TestBadDatabaseURLDoesNotLeakPassword(t *testing.T) {
 	}
 }
 
+// A production build runs as production only. Started in another mode it
+// would have that mode's weaker settings without being a dev build.
+func TestProductionBinaryRefusesOtherModes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the server binary")
+	}
+	bin := buildServer(t, "")
+	for _, mode := range []string{"KEEL_ENV=development", "KEEL_ENV=test"} {
+		out, code := runServer(t, bin, baseEnv("DATABASE_URL=postgres://u:p@127.0.0.1:1/db", mode), "check")
+		if code == 0 || !strings.Contains(out, "production build") {
+			t.Fatalf("a production build ran with %s: exit %d\n%s", mode, code, out)
+		}
+	}
+}
+
 func TestDevBinaryRefusesToRunAsProduction(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the server binary")
@@ -486,7 +501,7 @@ func TestAccountJourneyOnTheProductionBinary(t *testing.T) {
 		t.Fatal("the bot check is shown although it is turned off")
 	}
 
-	if status, loc, body, _ := b.do("POST", "/signup", url.Values{"email": {email}, "password": {password}}); status != 303 || loc != "/signup/sent" {
+	if status, loc, body, _ := b.do("POST", "/signup", url.Values{"email": {email}}); status != 303 || loc != "/signup/sent" {
 		t.Fatalf("sign up: %d -> %q\n%s", status, loc, body)
 	}
 	// The verification email arrives over SMTP, and its link points at the
@@ -501,10 +516,11 @@ func TestAccountJourneyOnTheProductionBinary(t *testing.T) {
 		t.Fatalf("verification link %q does not point at the site (%s)", link, base)
 	}
 	token := u.Query().Get("token")
-	if status, _, _, _ := b.do("GET", "/verify?token="+url.QueryEscape(token), nil); status != 200 {
+	// The link opens a page that asks for the account's password.
+	if status, _, body, _ := b.do("GET", "/verify?token="+url.QueryEscape(token), nil); status != 200 || !strings.Contains(body, "Choose a password") || !strings.Contains(body, email) {
 		t.Fatalf("verify page: %d", status)
 	}
-	if status, loc, _, _ := b.do("POST", "/verify", url.Values{"token": {token}}); status != 303 || loc != "/login?notice=verified" {
+	if status, loc, _, _ := b.do("POST", "/verify", url.Values{"token": {token}, "password": {password}}); status != 303 || loc != "/login?notice=verified" {
 		t.Fatalf("verify: %d -> %q", status, loc)
 	}
 

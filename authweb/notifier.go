@@ -170,3 +170,13 @@ func (n *notifier) EmailChanged(ctx context.Context, toOld string) {
 		paragraphs: []string{ui.T(ctx, "auth.mail.emailchanged.body", n.siteName), ui.T(ctx, "auth.mail.emailchanged.after")},
 	})
 }
+
+// GoogleLinked implements auth.Notifier.
+func (n *notifier) GoogleLinked(ctx context.Context, to string) {
+	n.send(ctx, to, email{
+		subject:    ui.T(ctx, "auth.mail.googlelinked.subject", n.siteName),
+		paragraphs: []string{ui.T(ctx, "auth.mail.googlelinked.body", n.siteName), ui.T(ctx, "auth.mail.googlelinked.after")},
+		link:       n.site.Abs(pathForgot),
+		button:     ui.T(ctx, "auth.mail.googlelinked.button"),
+	})
+}

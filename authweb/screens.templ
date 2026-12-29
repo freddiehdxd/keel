@@ -60,7 +60,6 @@ templ signupScreen(v formView) {
 			@googleChoice(v.Google)
 			<form method="post" action={ templ.URL(pathSignup) } class="flex flex-col gap-5">
 				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: v.Autofocus})
-				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true})
 				@ui.Turnstile(v.SiteKey)
 				@ui.Button(ui.ButtonProps{Full: true}) {
 					{ ui.T(ctx, "auth.signup.submit") }
@@ -110,6 +109,29 @@ templ confirmScreen(title, body, submit, action, token string) {
 				{ submit }
 			}
 		</form>
+	}
+}
+
+// setPasswordScreen is the page a sign-up link opens: the address is
+// confirmed by the link, and the person chooses the account's password here.
+// The link is only used when this form is posted, so a mail scanner that
+// fetches every link cannot use it up.
+templ setPasswordScreen(v formView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<div class="flex flex-col gap-2">
+				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.verify.title") }</h1>
+				<p class="text-ink-muted">{ ui.T(ctx, "auth.verify.body", v.Email) }</p>
+			</div>
+			@flash(v.Notice, v.Error)
+			<form method="post" action={ templ.URL(pathVerify) } class="flex flex-col gap-5">
+				<input type="hidden" name="token" value={ v.Token }/>
+				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true, Autofocus: v.Autofocus})
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.verify.submit") }
+				}
+			</form>
+		</div>
 	}
 }
 

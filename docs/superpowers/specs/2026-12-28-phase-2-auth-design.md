@@ -408,6 +408,39 @@ site that does not use Google or Cloudflare purge sets nothing for them.
 - A database migrated before phase 1's `search_path` fix needs its site
   tables moved from the `keel` schema to `public` once.
 
+### Changes after the independent review
+
+A fresh reviewer read the finished branch and found one critical and seven
+important defects. All were fixed, each with a test that failed first.
+
+- **The sign-up form asks for the address only.** The password is chosen on
+  the page the emailed link opens. Before, a sign-up carried its password, so
+  someone who started a sign-up for another person's address would have known
+  the account's password if that person opened the wrong email.
+- **A password reset or change revokes everything older**: other sessions,
+  other browsers' device cookies, and every unused emailed link, including a
+  pending email change, which previously survived a reset and let an attacker
+  finish moving the account.
+- **Confirming an email change needs a login** as well as the link.
+- **Revocation no longer depends on Redis.** The account records when its
+  password last changed, and older sessions are refused even if Redis could
+  not delete them.
+- **Login limits are counted before the password is checked**, in one atomic
+  step, and given back on success. Before, simultaneous guesses could all be
+  checked before any was counted.
+- **Clients are counted by IPv4 address or IPv6 /64 network.**
+- **Google login never replaces a linked identity**, and attaches to an
+  existing account by address only when Google runs the mailbox (a
+  `gmail.com` address or the account's Workspace domain). The owner is
+  emailed when a link is made.
+- **Request text is cleaned before it is stored.** A malformed User-Agent
+  used to make security-event writes fail silently.
+- **Only ASCII email addresses are accepted.**
+- **Pages for a logged-in visitor are `no-store` by default.**
+- **A production build refuses to start in any mode but production.**
+- The Google state cookie carries the `__Host-` prefix, and logout and
+  session-ending events record the request's IP and user agent.
+
 ## Left to the builder
 
 File and function names, the Lua script's exact form, table indexes, the

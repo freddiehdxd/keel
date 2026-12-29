@@ -28,7 +28,9 @@ phase 10, run sites on your own machine only.
 | New ID on login and privilege change | Every login gets a new session; confirming identity and changing the password replace the session's ID. | `auth/sessions.go` (`rotate`), `auth/flows.go` |
 | Lifetimes | A session ends after 14 days unused or 60 days in total. | `auth/sessions.go` (`expired`, `ttl`) |
 | Session list and "log out everywhere" | The account page lists sessions and can end one or all others. One account can never end another's. | `auth/sessions.go` (`Sessions`, `EndSession`, `EndOtherSessions`) |
-| Password change ends other sessions | Changing or resetting a password ends every other session. | `auth/flows.go` (`ChangePassword`, `ResetPassword`) |
+| Password change revokes everything older | Changing or resetting a password ends every other session, deletes other browsers' device cookies and kills every unused emailed link of the account, including a pending email change. | `auth/store.go` (`revokeCredentials`), `auth/flows.go` (`ChangePassword`, `ResetPassword`) |
+| Revocation does not depend on Redis | The account records the time its password last changed; a session authenticated before it is dead even if Redis could not delete it. | `auth/sessions.go` (`Authenticate`), `keel.users.sessions_valid_after` |
+| Logged-in pages are not cached | Any response for a logged-in visitor is marked `no-store` unless the handler says otherwise. | `auth/middleware.go` (`LoadUser`) |
 | Recent login for sensitive actions | Changing email or password and deleting the account need a login within ten minutes; otherwise the person confirms with their password or through Google. | `auth/flows.go` (`recent`, `ConfirmIdentity`), `auth/google.go` |
 | Malformed cookies are harmless | A cookie that is not exactly the shape of a session ID never reaches Redis and means "logged out". | `auth/store.go` (`validToken`), `auth/sessions.go` (`Authenticate`) |
 | Session store down is not "logged out" | If Redis cannot be reached, a request with a session cookie gets a 503. | `auth/middleware.go` (`LoadUser`) |
@@ -38,10 +40,11 @@ phase 10, run sites on your own machine only.
 | Protection | What it does | Where |
 |------------|--------------|-------|
 | Sign up | Always answers "check your email". A known address gets an email saying it already has an account. | `auth/flows.go` (`SignUp`), `authweb/handlers.go` (`signup`) |
-| Accounts exist only after verification | A sign-up is held as pending until its emailed link is used, so nobody can register someone else's address with their own password. | `auth/flows.go` (`SignUp`, `VerifySignUp`) |
+| Accounts exist only after verification | A sign-up keeps only the address. The account is created, and its password chosen, on the page the emailed link opens, so starting a sign-up for someone else's address gains nothing whichever email they open. | `auth/flows.go` (`SignUp`, `VerifySignUp`), `authweb/handlers.go` (`verifyForm`, `verify`) |
 | Login | One error and one status for a wrong address and a wrong password. An unknown address costs one password hash. | `auth/flows.go` (`Login`), `authweb/handlers.go` (`login`) |
 | Password reset | Always answers "if that address has an account, a link is on its way". | `auth/flows.go` (`RequestPasswordReset`), `authweb/handlers.go` (`forgot`) |
-| Email change | Same answer whether the new address is free or taken. | `auth/flows.go` (`RequestEmailChange`) |
+| Email change | Same answer whether the new address is free or taken. Confirming needs the link and a live session of the same account. | `auth/flows.go` (`RequestEmailChange`, `ConfirmEmailChange`) |
+| ASCII addresses only | Addresses with letters outside ASCII are refused: some lower-case to or look like ASCII letters, and mail to them could not be delivered. | `auth/auth.go` (`NormalizeEmail`) |
 | Email after the response | Mail is queued and sent after the response, so timing does not show whether an email was sent. | `mail/queue.go`, `authweb/notifier.go` |
 
 ## Tokens in emailed links
@@ -51,7 +54,7 @@ phase 10, run sites on your own machine only.
 | Random, hashed, single use | Tokens are 32 random bytes; only their SHA-256 is stored; one SQL statement marks a token used, so two simultaneous uses cannot both succeed. | `auth/store.go` (`randomToken`, `newToken`, `useToken`) |
 | Short lived | Verification 24 hours; reset and email change one hour. | `auth/store.go` (`signUpLinkLife`, `shortLinkLife`) |
 | Looked up by hash | A token is found by its hash, so the secret is never compared byte by byte against stored data. The Google state value is compared in constant time. | `auth/store.go` (`tokenHash`), `auth/google.go` (`GoogleCallback`) |
-| Link scanners cannot spend a link | An emailed link opens a page with a button; only the button's POST uses the token. | `authweb/handlers.go` (`verifyForm`, `emailConfirmForm`) |
+| Link scanners cannot spend a link | An emailed link opens a page with a form; only posting it uses the token. A refused attempt (a weak password, the wrong account) does not spend it either. | `authweb/handlers.go` (`verifyForm`, `emailConfirmForm`), `auth/store.go` (`peekToken`) |
 | Links use the site's own address | Links are built from `SITE_URL`, never from the request's Host header. | `web/site.go` (`Abs`), `authweb/notifier.go` (`link`) |
 | No Referer leak | Pages reached through a token send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. | `authweb/authweb.go` (`tokenPage`, `write`) |
 
@@ -60,9 +63,11 @@ phase 10, run sites on your own machine only.
 | Protection | What it does | Where |
 |------------|--------------|-------|
 | Limits by client | Sign up 5 per hour, login 10 per minute, reset 5 per hour, per client IP. | `authweb/authweb.go` (`Mount`), `ratelimit/ratelimit.go` (`ByIP`) |
-| Login backoff | Per address and client: the fifth failure in a row starts a 30-second wait that doubles up to 15 minutes; attempts during the wait are refused without checking the password. Identical for addresses with no account. | `auth/flows.go` (`Login`, `loginBackoff`), `ratelimit/ratelimit.go` (`Fail`, `Wait`) |
+| Login backoff | Per address and client: the fifth attempt in a row starts a 30-second wait that doubles up to 15 minutes; attempts during a wait are refused without checking the password. Identical for addresses with no account. The "confirm it is you" step is limited the same way. | `auth/flows.go` (`Login`, `ConfirmIdentity`, `loginBackoff`), `ratelimit/ratelimit.go` (`Attempt`) |
 | Spread-out guessing | After 20 failures on one address in an hour, logins are refused unless the browser carries that account's device cookie, so the owner is not locked out. A reset clears it. | `auth/flows.go` (`Login`, `ResetPassword`), `auth/store.go` (`deviceKnown`) |
-| Email caps | At most three emails per address per hour from sign up, reset and email change; over the cap the answer is unchanged and nothing is sent. | `auth/flows.go` (`mailAllowed`) |
+| Counted before checked | Both limits are taken in one atomic step before the password is looked at, and given back on success, so a burst of simultaneous guesses cannot get ahead of the count. | `ratelimit/ratelimit.go` (`Attempt`, `Allow`, `Refund`), `auth/flows.go` (`Login`) |
+| Clients, not addresses | A client is one IPv4 address or one IPv6 /64 network, so a host cannot step around a limit by rotating addresses. | `ratelimit/ratelimit.go` (`IPKey`) |
+| Email caps | At most three emails per hour: per address for sign up and reset, per account for email change. Over the cap the answer is unchanged and nothing is sent. | `auth/flows.go` (`mailAllowed`) |
 | Fails closed | When Redis is unreachable, limits answer 503; they never let a request through unchecked. | `ratelimit/ratelimit.go` (`ErrUnavailable`, `ByKey`) |
 | Keys hashed, prefixed, expiring | Limit keys are hashed, start with the site's prefix and always expire. | `ratelimit/ratelimit.go` (`redisKey`), `kredis/kredis.go` (`Key`) |
 | Turnstile | Sign up, login and reset verify a Turnstile token server-side. Failure or an unreachable Cloudflare refuses the form. The token must be for this site's host. | `cloudflare/turnstile.go` (`Verify`), `authweb/authweb.go` (`botCheck`) |
@@ -91,8 +96,10 @@ phase 10, run sites on your own machine only.
 | Protection | What it does | Where |
 |------------|--------------|-------|
 | Authorisation-code flow with PKCE | The secret half of the PKCE pair stays in Redis for ten minutes and is used once. | `auth/google.go` (`GoogleStart`, `GoogleCallback`) |
-| State tied to the browser | The state in the callback must equal a cookie set when the login started. | `authweb/handlers.go` (`googleStart`, `googleCallback`) |
+| State tied to the browser | The state in the callback must equal a cookie set when the login started. The cookie carries the `__Host-` prefix. | `authweb/handlers.go` (`googleStart`, `googleCallback`, `stateCookie`) |
 | Verified email only | Google must report the address as verified. | `auth/google.go` (`googleProfile.verified`) |
+| A linked identity is never replaced | An account linked to one Google account cannot be re-linked to another. | `auth/google.go` (`googleAccount`) |
+| Linking by address only when Google runs the mailbox | An existing account is linked by address only for `gmail.com` addresses or the account's own Workspace domain. For any other address a "verified" flag is a fact about the past, so the login is refused and the person uses their password. The owner is emailed when a link is made. | `auth/google.go` (`authoritative`, `googleAccount`), `authweb/notifier.go` (`GoogleLinked`) |
 | Profile from Google directly | The profile is read with the token received straight from Google over TLS. | `auth/google.go` (`googleProfile`) |
 
 ## Email
@@ -109,8 +116,11 @@ phase 10, run sites on your own machine only.
 Sign up, login, failed login, logout, password change and reset, email
 change, session ended, identity confirmed, account deleted and Google linked
 are written to `keel.security_events` with the time, IP and user agent, and
-never a secret. Rows outlive the account they are about.
-Where: `auth/store.go` (`event`), called throughout `auth/flows.go`.
+never a secret. Rows outlive the account they are about. Text taken from the
+request (the user agent) is cleaned before it is stored, so a malformed header
+cannot make a write fail, and a write inside a transaction uses a savepoint.
+Where: `auth/store.go` (`event`, `cleanText`), called throughout `auth/flows.go`
+and `auth/sessions.go`.
 
 ## Foundation (phase 1)
 
@@ -120,7 +130,7 @@ Where: `auth/store.go` (`event`), called throughout `auth/flows.go`.
 | Server timeouts | Header, read, write and idle timeouts and a header size limit are always set. | `web/server.go` (`serve`) |
 | Graceful shutdown | Open requests finish before exit; streams are told the server is stopping. | `web/server.go` (`serve`, `ShuttingDown`) |
 | Dev code absent from production | Dev-only code is compiled only with the `keeldev` build tag; the build command passes an explicit empty `-tags=`. | `devmode/`, `ui/assets_dev.go`, `authweb/looks_on.go`, `devkit/build.go` (`compileProduction`) |
-| Dev binary refuses production | A binary built with dev code exits unless `KEEL_ENV=development`. | `devmode/devmode.go` (`Check`) |
+| A binary runs only in the mode it was built for | A binary built with dev code exits unless `KEEL_ENV=development`. A production build exits unless `KEEL_ENV` is `production` or unset, so it can never run with another mode's weaker settings. | `devmode/devmode.go` (`Check`) |
 | Production by default | An unset `KEEL_ENV` means production. | `config/loader.go` (`Env`) |
 | Secrets from the environment only | The server reads the process environment and never a `.env` file. | `config/loader.go`, `devkit/env.go` |
 | Secrets never printed | `Secret` prints as `[redacted]` everywhere. Config errors name settings and never include values. | `config/secret.go`, `config/loader.go` (`Err`) |
@@ -161,6 +171,14 @@ Where: `auth/store.go` (`event`), called throughout `auth/flows.go`.
   need a large data file or a call to an outside service.
 - Mail is queued in memory until phase 5. A message waiting when the process
   is killed is lost; the person asks again.
+- Used and expired rows in `keel.auth_tokens`, old rows in `keel.devices`
+  and `keel.security_events` are not cleaned up yet; that needs the job queue
+  in phase 5. The token rows hold only hashes.
+- An account whose address is not run by Google cannot link a Google account
+  yet. A "link Google" action for a logged-in account comes with the account
+  security settings in phase 7.
+- A few visitor-facing strings (wait durations, the plain 403, 421, 429 and
+  503 bodies) do not go through the translation lookup yet.
 - The first admin is created by the development seed. A command to grant the
   admin role on a server comes with the admin panel in phase 7.
 - On the Windows CI job the Redis-backed tests do not run; they run on the

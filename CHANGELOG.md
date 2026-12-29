@@ -16,7 +16,8 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 - `kredis`: the Redis connection with a required per-site key prefix.
 - `ratelimit`: limits and login backoff in Redis, failing closed.
 - `mail`: SMTP sender, development capture, background queue.
-- `auth`: sign up (pending until the emailed link is used), log in, log out,
+- `auth`: sign up (the password is chosen on the page the emailed link
+  opens), log in, log out,
   password reset, change email, change password, delete account, Google
   login, sessions, roles and the security event log.
 - `authweb`: the account screens, their handlers and the account emails.

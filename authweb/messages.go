@@ -31,13 +31,13 @@ func init() {
 		"auth.signup.have":        "Already have an account?",
 		"auth.signup.login":       "Log in",
 		"auth.signup.sent.title":  "Check your email",
-		"auth.signup.sent.body":   "If that address can be used for a new account, we have sent it a link. Open the link to finish creating your account. It works once and expires in 24 hours.",
+		"auth.signup.sent.body":   "If that address can be used for a new account, we have sent it a link. Open the link to choose a password and finish creating your account. It works once and expires in 24 hours.",
 		"auth.signup.sent.nomail": "No email after a few minutes? Check the spam folder, or sign up again to get a new link.",
 
 		// Verify
-		"auth.verify.title":  "Confirm your email",
-		"auth.verify.body":   "Select the button to confirm your email address and finish creating your account.",
-		"auth.verify.submit": "Confirm email address",
+		"auth.verify.title":  "Choose a password",
+		"auth.verify.body":   "Your email address %s is confirmed. Choose a password to finish creating your account.", // %s is the address
+		"auth.verify.submit": "Create account",
 
 		// Links that no longer work
 		"auth.badlink.title": "This link does not work any more",
@@ -59,6 +59,7 @@ func init() {
 		"auth.notice.reset":             "Your password was changed. Log in with the new one.",
 		"auth.notice.google_failed":     "Logging in with Google did not work. Please try again.",
 		"auth.notice.google_unverified": "Google has not confirmed an email address for that account, so it cannot be used to log in here.",
+		"auth.notice.google_existing":   "That email address already has an account here. Log in with its password.",
 		"auth.notice.logged_out":        "You are logged out.",
 		"auth.notice.deleted":           "Your account was deleted.",
 		"auth.notice.email_sent":        "We sent a confirmation link to the new address. Your email changes when that link is used.",
@@ -114,9 +115,9 @@ func init() {
 
 		// Emails. %s is the site's name.
 		"auth.mail.verify.subject":       "Confirm your email for %s",
-		"auth.mail.verify.body":          "Open this link to finish creating your %s account:",
+		"auth.mail.verify.body":          "Open this link to choose a password and finish creating your %s account:",
 		"auth.mail.verify.after":         "The link works once and expires in 24 hours. If you did not sign up, you can ignore this email: no account is created unless the link is used.",
-		"auth.mail.verify.button":        "Confirm email address",
+		"auth.mail.verify.button":        "Finish creating account",
 		"auth.mail.exists.subject":       "You already have a %s account",
 		"auth.mail.exists.body":          "Someone, probably you, tried to sign up for %s or switch an account to this email address. This address already has an account, so nothing was changed.",
 		"auth.mail.exists.login":         "Log in:",
@@ -144,6 +145,11 @@ func init() {
 		"auth.mail.emailchanged.subject": "The email for your %s account was changed",
 		"auth.mail.emailchanged.body":    "The email address of your %s account was just changed to a different one. This address no longer logs in to it.",
 		"auth.mail.emailchanged.after":   "If that was not you, contact us straight away.",
+
+		"auth.mail.googlelinked.subject": "A Google account can now log in to your %s account",
+		"auth.mail.googlelinked.body":    "A Google account with this email address was just used to log in to your %s account, and is now linked to it.",
+		"auth.mail.googlelinked.after":   "If that was you, there is nothing to do. If not, choose a new password now and contact us:",
+		"auth.mail.googlelinked.button":  "Reset password",
 
 		// The dev-only page for comparing looks
 		"auth.looks.title": "Looks",

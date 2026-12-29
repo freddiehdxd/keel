@@ -196,11 +196,11 @@ const password = "correct horse battery"
 func (s *site) register(email string) {
 	s.t.Helper()
 	c := s.newClient()
-	if r := s.do(c, "POST", pathSignup, url.Values{"email": {email}, "password": {password}}); r.status != 303 {
+	if r := s.do(c, "POST", pathSignup, url.Values{"email": {email}}); r.status != 303 {
 		s.t.Fatalf("sign up: %d\n%s", r.status, r.body)
 	}
 	u := link(s.t, s.mail.last(s.t, email), pathVerify)
-	if r := s.do(c, "POST", pathVerify, url.Values{"token": {u.Query().Get("token")}}); r.status != 303 {
+	if r := s.do(c, "POST", pathVerify, url.Values{"token": {u.Query().Get("token")}, "password": {password}}); r.status != 303 {
 		s.t.Fatalf("verify: %d\n%s", r.status, r.body)
 	}
 }
@@ -216,7 +216,7 @@ func TestTheWholeJourney(t *testing.T) {
 	if r := s.get(pathSignup); r.status != 200 || !strings.Contains(r.body, "Create your account") {
 		t.Fatalf("sign-up page: %d", r.status)
 	}
-	r := s.post(pathSignup, url.Values{"email": {"Ana@Example.com"}, "password": {password}})
+	r := s.post(pathSignup, url.Values{"email": {"Ana@Example.com"}})
 	if r.status != 303 || r.location != pathSignupSent {
 		t.Fatalf("sign up: %d -> %q\n%s", r.status, r.location, r.body)
 	}
@@ -224,20 +224,25 @@ func TestTheWholeJourney(t *testing.T) {
 		t.Fatalf("sent page: %d", r.status)
 	}
 
-	// The link in the email opens a page with a button; only the button's
-	// POST uses the link.
+	// The link in the email opens a page that asks for a password; only
+	// posting that form uses the link.
 	msg := s.mail.last(t, "Ana@Example.com")
 	verify := link(t, msg, pathVerify)
 	if verify.Scheme != "https" || verify.Host != "example.com" {
 		t.Fatalf("the emailed link points at %s; it must use the site's own address", verify)
 	}
-	if !strings.Contains(msg.HTML, "Confirm email address") || !strings.Contains(msg.Subject, "Test Site") {
+	if !strings.Contains(msg.HTML, "Finish creating account") || !strings.Contains(msg.Subject, "Test Site") {
 		t.Fatalf("verification email: %q\n%s", msg.Subject, msg.HTML)
 	}
 	token := verify.Query().Get("token")
 	page := s.get(pathVerify + "?token=" + url.QueryEscape(token))
-	if page.status != 200 || !strings.Contains(page.body, `name="token" value="`+token+`"`) || !strings.Contains(page.body, `method="post"`) {
+	if page.status != 200 || !strings.Contains(page.body, `name="token" value="`+token+`"`) || !strings.Contains(page.body, `method="post"`) ||
+		!strings.Contains(page.body, `name="password"`) || !strings.Contains(page.body, "Ana@Example.com") {
 		t.Fatalf("verify page: %d\n%s", page.status, page.body)
+	}
+	// Opening the page any number of times does not use the link.
+	if again := s.get(pathVerify + "?token=" + url.QueryEscape(token)); again.status != 200 {
+		t.Fatalf("opening the link a second time: %d", again.status)
 	}
 	if page.header.Get("Referrer-Policy") != "no-referrer" || page.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("a page reached by an emailed link: Referrer-Policy %q, Cache-Control %q", page.header.Get("Referrer-Policy"), page.header.Get("Cache-Control"))
@@ -246,12 +251,20 @@ func TestTheWholeJourney(t *testing.T) {
 	if r := s.logIn(s.newClient(), "ana@example.com", password); r.status != 401 {
 		t.Fatalf("login before verifying: %d", r.status)
 	}
-	r = s.post(pathVerify, url.Values{"token": {token}})
+	// A password that cannot be used is refused without spending the link.
+	r = s.post(pathVerify, url.Values{"token": {token}, "password": {"short"}})
+	if r.status != 422 || !strings.Contains(r.body, "use at least 10 characters") || !strings.Contains(r.body, `name="token" value="`+token+`"`) {
+		t.Fatalf("weak password on the verify page: %d\n%s", r.status, r.body)
+	}
+	r = s.post(pathVerify, url.Values{"token": {token}, "password": {password}})
 	if r.status != 303 || r.location != "/login?notice=verified" {
 		t.Fatalf("verify: %d -> %q", r.status, r.location)
 	}
-	if r := s.post(pathVerify, url.Values{"token": {token}}); r.status != http.StatusGone || !strings.Contains(r.body, "does not work any more") {
+	if r := s.post(pathVerify, url.Values{"token": {token}, "password": {password}}); r.status != http.StatusGone || !strings.Contains(r.body, "does not work any more") {
 		t.Fatalf("using the link twice: %d", r.status)
+	}
+	if r := s.get(pathVerify + "?token=" + url.QueryEscape(token)); r.status != http.StatusGone {
+		t.Fatalf("opening a used link: %d", r.status)
 	}
 
 	// Log in.
@@ -346,15 +359,24 @@ func TestTheWholeJourney(t *testing.T) {
 func blank(r response, email string) string {
 	body := strings.ReplaceAll(r.body, email, "EMAIL")
 	body = regexp.MustCompile(`nonce="[^"]+"`).ReplaceAllString(body, `nonce="N"`)
-	return itoa(r.status) + " " + r.location + "\n" + body
+	// Headers that could give the game away: what is cached, whether a wait
+	// is announced, and which cookies are set (by name).
+	var cookies []string
+	for _, c := range r.header.Values("Set-Cookie") {
+		name, _, _ := strings.Cut(c, "=")
+		cookies = append(cookies, name)
+	}
+	headers := "cache=" + r.header.Get("Cache-Control") + " retry=" + r.header.Get("Retry-After") +
+		" referrer=" + r.header.Get("Referrer-Policy") + " cookies=" + strings.Join(cookies, ",")
+	return itoa(r.status) + " " + r.location + "\n" + headers + "\n" + body
 }
 
 func TestKnownAndUnknownAddressesGetIdenticalResponses(t *testing.T) {
 	s := newSite(t, siteOptions{})
 	s.register("known@example.com")
 
-	known := s.do(s.newClient(), "POST", pathSignup, url.Values{"email": {"known@example.com"}, "password": {password}})
-	unknown := s.do(s.newClient(), "POST", pathSignup, url.Values{"email": {"fresh@example.com"}, "password": {password}})
+	known := s.do(s.newClient(), "POST", pathSignup, url.Values{"email": {"known@example.com"}})
+	unknown := s.do(s.newClient(), "POST", pathSignup, url.Values{"email": {"fresh@example.com"}})
 	if blank(known, "known@example.com") != blank(unknown, "fresh@example.com") {
 		t.Errorf("sign up differs:\nknown:   %s\nunknown: %s", blank(known, "known@example.com"), blank(unknown, "fresh@example.com"))
 	}
@@ -379,18 +401,25 @@ func TestKnownAndUnknownAddressesGetIdenticalResponses(t *testing.T) {
 
 func TestInputIsValidatedAndEscaped(t *testing.T) {
 	s := newSite(t, siteOptions{})
-	r := s.post(pathSignup, url.Values{"email": {`"><script>alert(1)</script>`}, "password": {password}})
+	r := s.post(pathSignup, url.Values{"email": {`"><script>alert(1)</script>`}})
 	if r.status != 422 || !strings.Contains(r.body, "Enter a valid email address") {
 		t.Fatalf("malformed address: %d", r.status)
 	}
 	if strings.Contains(r.body, "<script>alert(1)") {
 		t.Fatal("the address was echoed back unescaped")
 	}
-	if strings.Contains(r.body, password) {
-		t.Fatal("the password was echoed back into the page")
-	}
 	if s.mail.count() != 0 {
 		t.Fatal("an email was sent for an invalid sign-up")
+	}
+	// A refused password is never echoed back into the page.
+	s.post(pathSignup, url.Values{"email": {"p@example.com"}})
+	token := link(t, s.mail.last(t, "p@example.com"), pathVerify).Query().Get("token")
+	r = s.post(pathVerify, url.Values{"token": {token}, "password": {"p@example.com"}})
+	if r.status != 422 || !strings.Contains(r.body, "cannot be your email address") {
+		t.Fatalf("the address as password: %d", r.status)
+	}
+	if strings.Contains(r.body, `value="p@example.com"`) {
+		t.Fatal("the password was echoed back into the page")
 	}
 }
 
@@ -453,9 +482,20 @@ func fakeTurnstile(t *testing.T, answer string, status int) *cloudflare.Turnstil
 		_, _ = io.WriteString(w, answer)
 	}))
 	t.Cleanup(srv.Close)
-	ts := cloudflare.NewTurnstile(cloudflare.TurnstileConfig{SiteKey: "site-key-123", Secret: "secret"}, "example.com", nil)
-	cloudflare.SetTurnstileEndpointForTest(ts, srv.URL)
-	return ts
+	// Send what would go to Cloudflare to the local server instead.
+	target, _ := url.Parse(srv.URL)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: redirectTo{target}}
+	return cloudflare.NewTurnstile(cloudflare.TurnstileConfig{SiteKey: "site-key-123", Secret: "secret"}, "example.com", client)
+}
+
+// redirectTo is an HTTP transport that sends every request to one server,
+// whatever address it was meant for.
+type redirectTo struct{ target *url.URL }
+
+func (rt redirectTo) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.URL.Scheme, req.URL.Host = rt.target.Scheme, rt.target.Host
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 func TestBotCheckGuardsTheFormsThatSendEmail(t *testing.T) {
@@ -510,7 +550,7 @@ func TestFormsAreRateLimitedByClient(t *testing.T) {
 	s := newSite(t, siteOptions{})
 	var last response
 	for i := 0; i < 6; i++ {
-		last = s.do(s.newClient(), "POST", pathSignup, url.Values{"email": {"p" + itoa(i) + "@example.com"}, "password": {password}})
+		last = s.do(s.newClient(), "POST", pathSignup, url.Values{"email": {"p" + itoa(i) + "@example.com"}})
 	}
 	if last.status != http.StatusTooManyRequests || last.header.Get("Retry-After") == "" {
 		t.Fatalf("the sixth sign-up in an hour from one client: %d", last.status)
@@ -584,7 +624,17 @@ func TestSensitiveActionsAskToConfirmAfterTenMinutes(t *testing.T) {
 		t.Fatalf("email change after confirming: %d -> %q", r.status, r.location)
 	}
 	confirm := link(t, s.mail.last(t, "new@example.com"), pathEmailConfirm)
-	if p := s.get(pathEmailConfirm + "?token=" + url.QueryEscape(confirm.Query().Get("token"))); p.status != 200 || p.header.Get("Referrer-Policy") != "no-referrer" {
+	confirmPath := pathEmailConfirm + "?token=" + url.QueryEscape(confirm.Query().Get("token"))
+	// The link alone is not enough: someone who is not logged in is sent to
+	// log in first and brought back to it afterwards.
+	stranger := s.newClient()
+	if r := s.do(stranger, "GET", confirmPath, nil); r.status != 303 || r.location != "/login?next="+url.QueryEscape(confirmPath) {
+		t.Fatalf("the email-change link without a login: %d -> %q", r.status, r.location)
+	}
+	if r := s.do(stranger, "POST", pathEmailConfirm, url.Values{"token": {confirm.Query().Get("token")}}); r.status != 303 || !strings.HasPrefix(r.location, "/login") {
+		t.Fatalf("posting the email-change link without a login: %d -> %q", r.status, r.location)
+	}
+	if p := s.get(confirmPath); p.status != 200 || p.header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("email confirm page: %d", p.status)
 	}
 	if r := s.post(pathEmailConfirm, url.Values{"token": {confirm.Query().Get("token")}}); r.status != 303 || r.location != "/account?notice=email-changed" {
@@ -675,7 +725,7 @@ func TestSecureCookies(t *testing.T) {
 
 func TestOversizedFormIsRefused(t *testing.T) {
 	s := newSite(t, siteOptions{})
-	r := s.post(pathSignup, url.Values{"email": {"p@example.com"}, "password": {strings.Repeat("x", 200_000)}})
+	r := s.post(pathSignup, url.Values{"email": {"p@example.com"}, "padding": {strings.Repeat("x", 200_000)}})
 	if r.status != http.StatusBadRequest {
 		t.Fatalf("a 200 KB form: %d", r.status)
 	}
@@ -685,11 +735,13 @@ func TestScreensHaveNoInlineCode(t *testing.T) {
 	s := newSite(t, siteOptions{})
 	s.register("p@example.com")
 	s.logIn(s.client, "p@example.com", password)
-	for _, p := range []string{pathAccount, pathConfirm} {
+	for _, p := range []string{pathAccount, pathConfirm, pathEmailConfirm + "?token=x"} {
 		checkNoInline(t, p, s.get(p).body)
 	}
 	fresh := s.newClient()
-	for _, p := range []string{pathSignup, pathSignupSent, pathLogin, pathForgot, pathForgotSent, pathVerify + "?token=x", pathReset + "?token=x", pathEmailConfirm + "?token=x"} {
+	s.do(fresh, "POST", pathSignup, url.Values{"email": {"pending@example.com"}})
+	pending := link(t, s.mail.last(t, "pending@example.com"), pathVerify).Query().Get("token")
+	for _, p := range []string{pathSignup, pathSignupSent, pathLogin, pathForgot, pathForgotSent, pathVerify + "?token=" + url.QueryEscape(pending), pathReset + "?token=x"} {
 		r := s.do(fresh, "GET", p, nil)
 		if r.status != 200 {
 			t.Errorf("%s: %d", p, r.status)
