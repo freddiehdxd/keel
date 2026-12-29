@@ -1,0 +1,61 @@
+package seo
+
+import "strconv"
+
+// Head renders the head tags for a page: the title, the description, the
+// canonical address, the robots tag, the Open Graph and Twitter card tags,
+// and one JSON-LD block for each structured data value. Put it inside
+// <head>. Every value is escaped; addresses that are not http or https are
+// left out.
+templ Head(m Meta) {
+	<title>{ m.Title }</title>
+	if m.Description != "" {
+		<meta name="description" content={ m.Description }/>
+	}
+	if webAddress(m.Canonical) != "" {
+		<link rel="canonical" href={ templ.SafeURL(webAddress(m.Canonical)) }/>
+	}
+	if m.NoIndex {
+		<meta name="robots" content="noindex"/>
+	}
+	<meta property="og:type" content={ m.ogType() }/>
+	<meta property="og:title" content={ m.Title }/>
+	if m.Description != "" {
+		<meta property="og:description" content={ m.Description }/>
+	}
+	if webAddress(m.Canonical) != "" {
+		<meta property="og:url" content={ webAddress(m.Canonical) }/>
+	}
+	if m.SiteName != "" {
+		<meta property="og:site_name" content={ m.SiteName }/>
+	}
+	if m.Locale != "" {
+		<meta property="og:locale" content={ m.Locale }/>
+	}
+	if webAddress(m.Image.URL) != "" {
+		<meta property="og:image" content={ webAddress(m.Image.URL) }/>
+		if m.Image.Width > 0 && m.Image.Height > 0 {
+			<meta property="og:image:width" content={ strconv.Itoa(m.Image.Width) }/>
+			<meta property="og:image:height" content={ strconv.Itoa(m.Image.Height) }/>
+		}
+		if m.Image.Alt != "" {
+			<meta property="og:image:alt" content={ m.Image.Alt }/>
+		}
+	}
+	if m.article() && !m.Published.IsZero() {
+		<meta property="article:published_time" content={ stamp(m.Published) }/>
+	}
+	if m.article() && !m.Modified.IsZero() {
+		<meta property="article:modified_time" content={ stamp(m.Modified) }/>
+	}
+	<meta name="twitter:card" content={ m.twitterCard() }/>
+	if m.TwitterSite != "" {
+		<meta name="twitter:site" content={ m.TwitterSite }/>
+	}
+	for _, v := range m.JSONLD {
+		// A JSON-LD block is data, not code: the browser does not run it, so
+		// it needs no nonce. The JSON encoder escapes <, > and &, so a value
+		// cannot close the script element.
+		@templ.JSONScript("", v).WithType("application/ld+json")
+	}
+}

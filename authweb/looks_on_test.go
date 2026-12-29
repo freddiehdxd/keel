@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 
 	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 )
@@ -25,7 +26,7 @@ func TestLooksPageInDevelopment(t *testing.T) {
 		SiteName: "Test Site",
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Page: func(r *http.Request, title string) ui.Page {
-			return ui.Page{Title: title, Assets: assets}
+			return ui.Page{Meta: seo.Meta{Title: title}, Assets: assets}
 		},
 	}
 	// Not in production or test mode, even in a dev build.

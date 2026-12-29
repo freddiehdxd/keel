@@ -12,6 +12,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/web"
 )
 
@@ -146,10 +147,10 @@ func TestTurnstileWidget(t *testing.T) {
 
 func TestNoIndex(t *testing.T) {
 	a := testAssets(t)
-	if out := render(t, Page{Title: "t", Assets: a, NoIndex: true}, ""); !strings.Contains(out, `<meta name="robots" content="noindex">`) {
+	if out := render(t, Page{Meta: seo.Meta{Title: "t", NoIndex: true}, Assets: a}, ""); !strings.Contains(out, `<meta name="robots" content="noindex">`) {
 		t.Errorf("NoIndex:\n%s", out)
 	}
-	if out := render(t, Page{Title: "t", Assets: a}, ""); strings.Contains(out, "noindex") {
+	if out := render(t, Page{Meta: seo.Meta{Title: "t"}, Assets: a}, ""); strings.Contains(out, "noindex") {
 		t.Errorf("a normal page asks not to be indexed:\n%s", out)
 	}
 }

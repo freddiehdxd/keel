@@ -25,6 +25,7 @@ import (
 	"github.com/freddiehdxd/keel/kredis"
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/ratelimit"
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 
@@ -251,7 +252,7 @@ func (a *App) Routes() http.Handler {
 // page returns the layout settings shared by every page.
 func (a *App) page(r *http.Request, title string) ui.Page {
 	return ui.Page{
-		Title:      title,
+		Meta:       seo.Meta{Title: title},
 		Stylesheet: Stylesheet,
 		Assets:     a.Assets,
 		Dev:        devmode.Enabled(a.Env),

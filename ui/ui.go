@@ -1,6 +1,6 @@
-// Package ui is Keel's templ component library. In phase 1 it holds the base
-// page layout, the design-token CSS and the vendored htmx file; the full
-// component set arrives in later phases.
+// Package ui is Keel's templ component library: the base page layout, the
+// design tokens, the components, the vendored htmx file and the one script
+// that gives the interactive components their behaviour.
 //
 // Pages contain no inline scripts, inline styles or inline event handlers, so
 // they work under a strict Content Security Policy.
@@ -12,6 +12,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/web"
 )
 
@@ -41,10 +42,11 @@ func mustSub(fsys fs.FS, dir string) fs.FS {
 
 // Page describes one HTML page for the Base layout.
 type Page struct {
-	// Title is the document title.
-	Title string
-	// Description is the meta description; empty leaves the tag out.
-	Description string
+	// Meta describes the page to browsers, search engines and link
+	// previews: its title, description, canonical address and the rest.
+	// Its fields are promoted, so p.Title and p.NoIndex read and assign
+	// directly. A site usually starts from seo.Site.Page.
+	seo.Meta
 	// Lang is the document language. Empty means "en".
 	Lang string
 	// Stylesheet is the asset name of the site's CSS. Empty means
@@ -54,9 +56,10 @@ type Page struct {
 	Assets *web.Assets
 	// Dev adds the live-reload script. Set it to devmode.Enabled(env).
 	Dev bool
-	// NoIndex asks search engines not to index the page. Account screens
-	// set it.
-	NoIndex bool
+	// Messages are one-time messages to show as toasts when the page
+	// loads. Set it to web.TakeFlash(w, r). Screens that show their
+	// messages inside the page (ui.Flashes) leave it empty.
+	Messages []web.Message
 }
 
 // lang returns the document language.

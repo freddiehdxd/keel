@@ -24,6 +24,7 @@ import (
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/ratelimit"
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 )
@@ -127,8 +128,10 @@ func newSite(t *testing.T, o siteOptions) *site {
 		Turnstile: o.turnstile,
 		Limiter:   limiter,
 		SiteName:  "Test Site",
-		Page:      func(r *http.Request, title string) ui.Page { return ui.Page{Title: title, Assets: assets} },
-		Log:       log,
+		Page: func(r *http.Request, title string) ui.Page {
+			return ui.Page{Meta: seo.Meta{Title: title}, Assets: assets}
+		},
+		Log: log,
 	})
 	m.Handle("GET /members", s.auth.RequireLogin(LoginPath)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "members area for "+auth.CurrentUser(r.Context()).Email)

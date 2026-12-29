@@ -16,6 +16,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/web"
 )
 
@@ -57,7 +58,7 @@ func testAssets(t *testing.T) *web.Assets {
 }
 
 func TestBaseRendersHashedAssets(t *testing.T) {
-	html := render(t, Page{Title: "Hello <b>", Description: `A "quoted" page`, Assets: testAssets(t)}, "<main>content</main>")
+	html := render(t, Page{Meta: seo.Meta{Title: "Hello <b>", Description: `A "quoted" page`}, Assets: testAssets(t)}, "<main>content</main>")
 
 	for _, want := range []*regexp.Regexp{
 		regexp.MustCompile(`<link rel="stylesheet" href="/static/css/site\.[0-9a-f]{12}\.css"`),
@@ -83,7 +84,7 @@ func TestBaseRendersHashedAssets(t *testing.T) {
 // A strict Content Security Policy arrives in phase 2. Pages must not depend
 // on inline code or inline styles.
 func TestBaseHasNoInlineCode(t *testing.T) {
-	html := render(t, Page{Title: "t", Assets: testAssets(t), Dev: true}, "")
+	html := render(t, Page{Meta: seo.Meta{Title: "t"}, Assets: testAssets(t), Dev: true}, "")
 	if strings.Contains(html, "<style") {
 		t.Error("inline <style> element")
 	}
@@ -109,7 +110,7 @@ func TestBaseLangAndStylesheetOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	html := render(t, Page{Title: "t", Lang: "es", Stylesheet: "css/other.css", Assets: a}, "")
+	html := render(t, Page{Meta: seo.Meta{Title: "t"}, Lang: "es", Stylesheet: "css/other.css", Assets: a}, "")
 	if !strings.Contains(html, `<html lang="es">`) || !regexp.MustCompile(`/static/css/other\.[0-9a-f]{12}\.css`).MatchString(html) {
 		t.Fatalf("overrides were ignored:\n%s", html)
 	}
@@ -123,7 +124,7 @@ func TestBaseScriptsCarryTheNonce(t *testing.T) {
 	h := web.SecureHeaders(web.SecurityOptions{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		nonce = web.Nonce(r.Context())
 		var buf bytes.Buffer
-		if err := Base(Page{Title: "t", Assets: assets, Dev: true}).Render(r.Context(), &buf); err != nil {
+		if err := Base(Page{Meta: seo.Meta{Title: "t"}, Assets: assets, Dev: true}).Render(r.Context(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		html = buf.String()
@@ -144,8 +145,34 @@ func TestBaseScriptsCarryTheNonce(t *testing.T) {
 }
 
 func TestBaseWithoutPolicyHasNoNonceAttribute(t *testing.T) {
-	html := render(t, Page{Title: "t", Assets: testAssets(t)}, "")
+	html := render(t, Page{Meta: seo.Meta{Title: "t"}, Assets: testAssets(t)}, "")
 	if strings.Contains(html, "nonce") {
 		t.Fatalf("an empty nonce attribute was rendered:\n%s", html)
+	}
+}
+
+// The head is described by seo.Meta and rendered once, by seo.Head.
+func TestBaseRendersTheHeadFromMeta(t *testing.T) {
+	p := Page{Assets: testAssets(t)}
+	p.Title = "Pricing"
+	p.Canonical = "https://example.com/pricing"
+	p.NoIndex = true
+	html := render(t, p, "")
+	for _, want := range []string{
+		`<title>Pricing</title>`,
+		`<link rel="canonical" href="https://example.com/pricing">`,
+		`<meta name="robots" content="noindex">`,
+		`<meta property="og:title" content="Pricing">`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Count(html, "<title>") != 1 || strings.Count(html, `name="robots"`) != 1 {
+		t.Error("a head tag is rendered twice")
+	}
+	// The character set must come before anything a browser has to decode.
+	if strings.Index(html, `<meta charset="utf-8">`) > strings.Index(html, "<title>") {
+		t.Error("the title comes before the character set")
 	}
 }
