@@ -59,6 +59,9 @@ their own **Breaking** heading in the release that makes them.
 
 ### Fixed
 
+- With reduced motion enabled, closing the cookie banner returns focus to
+  the settings button immediately, and theme changes take effect without
+  waiting for another frame.
 - Development tabs share one live-reload connection per origin in browsers
   with Web Locks and BroadcastChannel. Opening more tabs no longer stalls
   navigation when the HTTP/1.1 connection pool fills up.

@@ -32,6 +32,11 @@ import (
 // banner the way a visitor would (refuse, reopen, accept, choose), reloads
 // between answers, and posts what it found back here.
 func TestBannerInARealBrowser(t *testing.T) {
+	t.Run("default", func(t *testing.T) { testBanner(t) })
+	t.Run("reduced motion", func(t *testing.T) { testBanner(t, "--force-prefers-reduced-motion") })
+}
+
+func testBanner(t *testing.T, flags ...string) {
 	keeltest.Browser(t) // skip, or fail when a browser is required, before any setup
 
 	tokens, err := os.ReadFile(filepath.Join("..", "ui", "css", "keel.css"))
@@ -130,7 +135,7 @@ func TestBannerInARealBrowser(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	run := keeltest.StartBrowser(t, srv.URL+"/test")
+	run := keeltest.StartBrowser(t, srv.URL+"/test", flags...)
 	body := run.AwaitReport(t, report, 90*time.Second)
 
 	var results []struct {
