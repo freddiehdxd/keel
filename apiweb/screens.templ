@@ -1,0 +1,222 @@
+package apiweb
+
+import "github.com/freddiehdxd/keel/ui"
+
+// plainShell is the frame of the page when the site gives no layout of its
+// own: one column that starts at the top.
+templ plainShell(p ui.Page) {
+	@ui.Base(p) {
+		<div class="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 py-10 sm:py-14">
+			{ children... }
+		</div>
+	}
+}
+
+// screen is the token page: a new token if one was just made, the list, and
+// the form to create one.
+templ screen(v view) {
+	<div class="flex flex-col gap-8">
+		if v.Back != "" {
+			<p class="text-sm">
+				@ui.TextLink(v.Back) {
+					{ ui.T(ctx, "api.tokens.back") }
+				}
+			</p>
+		}
+		@ui.PageHeader(ui.T(ctx, "api.tokens.title"), ui.T(ctx, "api.tokens.lead"))
+		@ui.Flashes(v.Messages)
+		if v.New != "" {
+			@newToken(v)
+		}
+		@tokenList(v)
+		@createForm(v)
+	</div>
+}
+
+// newToken shows a token that was just made. This is the only place the
+// token itself is ever rendered: once, as the value of one field, so that
+// selecting the field's text selects the token and nothing else.
+templ newToken(v view) {
+	@ui.AlertTitled(ui.AlertSuccess, ui.T(ctx, "api.tokens.new.title")) {
+		<p>{ ui.T(ctx, "api.tokens.new.body", v.NewName) }</p>
+		<keel-copy class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+			<div class="min-w-0 flex-1">
+				@ui.Field(ui.FieldProps{
+					Name:         "new-token",
+					Label:        ui.T(ctx, "api.tokens.new.label"),
+					Value:        v.New,
+					Autocomplete: "off",
+					Attrs:        templ.Attributes{"readonly": true, "spellcheck": "false", "autocapitalize": "none", "data-copy-field": true},
+				})
+			</div>
+			@ui.Button(ui.ButtonProps{
+				Kind: ui.ButtonSecondary,
+				Type: "button",
+				Attrs: templ.Attributes{
+					"hidden":           true,
+					"data-copy-button": true,
+					"data-copied":      ui.T(ctx, "api.tokens.new.copied"),
+					"data-manual":      ui.T(ctx, "api.tokens.new.manual"),
+				},
+			}) {
+				{ ui.T(ctx, "api.tokens.new.copy") }
+			}
+			<span data-copy-status class="sr-only" role="status" aria-live="polite"></span>
+		</keel-copy>
+	}
+	if v.Script != "" {
+		<script src={ v.Script } defer { scriptAttrs(ctx)... }></script>
+	}
+}
+
+// tokenList is the account's tokens. Only the first characters of each are
+// known; the rest was never stored.
+templ tokenList(v view) {
+	if len(v.Tokens) == 0 {
+		@ui.EmptyState(ui.EmptyProps{Title: ui.T(ctx, "api.tokens.list.empty.title"), Body: ui.T(ctx, "api.tokens.list.empty.body")})
+	} else {
+		<div class="flex flex-col gap-4">
+			@ui.Table(ui.T(ctx, "api.tokens.list.caption")) {
+				@ui.THead() {
+					<tr>
+						@ui.Th() {
+							{ ui.T(ctx, "api.tokens.list.name") }
+						}
+						@ui.Th() {
+							{ ui.T(ctx, "api.tokens.list.token") }
+						}
+						@ui.Th() {
+							{ ui.T(ctx, "api.tokens.list.scopes") }
+						}
+						@ui.Th() {
+							{ ui.T(ctx, "api.tokens.list.created") }
+						}
+						@ui.Th() {
+							{ ui.T(ctx, "api.tokens.list.last_used") }
+						}
+						@ui.Th() {
+							{ ui.T(ctx, "api.tokens.list.expires") }
+						}
+						@ui.Th() {
+							<span class="sr-only">{ ui.T(ctx, "api.tokens.list.actions") }</span>
+						}
+					</tr>
+				}
+				@ui.TBody() {
+					for _, t := range v.Tokens {
+						@ui.Tr() {
+							@ui.Td() {
+								<span class="block min-w-36 font-medium">{ t.Name }</span>
+							}
+							@ui.Td() {
+								<code class="font-mono text-xs whitespace-nowrap text-ink-muted">{ t.Prefix }…</code>
+							}
+							@ui.Td() {
+								if len(t.Scopes) == 0 {
+									<span class="text-ink-muted">{ ui.T(ctx, "api.tokens.list.no_scopes") }</span>
+								} else {
+									<span class="flex flex-wrap gap-1">
+										for _, scope := range t.Scopes {
+											@ui.Badge(ui.BadgeNeutral) {
+												{ scope }
+											}
+										}
+									</span>
+								}
+							}
+							@ui.Td() {
+								<span class="whitespace-nowrap">{ t.Created }</span>
+							}
+							@ui.Td() {
+								if t.LastUsed == "" {
+									<span class="whitespace-nowrap text-ink-muted">{ ui.T(ctx, "api.tokens.list.never_used") }</span>
+								} else {
+									<span class="whitespace-nowrap">{ t.LastUsed }</span>
+								}
+							}
+							@ui.Td() {
+								if t.Expired {
+									@ui.Badge(ui.BadgeDanger) {
+										{ ui.T(ctx, "api.tokens.list.expired") }
+									}
+								} else if t.Expires == "" {
+									<span class="whitespace-nowrap text-ink-muted">{ ui.T(ctx, "api.tokens.list.never_expires") }</span>
+								} else {
+									<span class="whitespace-nowrap">{ t.Expires }</span>
+								}
+							}
+							@ui.Td() {
+								<form method="post" action={ templ.URL(v.Path + "/revoke") } class="flex justify-end" { ui.Confirm(ui.T(ctx, "api.tokens.revoke.confirm", t.Name))... }>
+									<input type="hidden" name="id" value={ t.ID }/>
+									@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
+										{ ui.T(ctx, "api.tokens.revoke") }
+									}
+								</form>
+							}
+						}
+					}
+				}
+			}
+			if len(v.Tokens) > 1 {
+				<form method="post" action={ templ.URL(v.Path + "/revoke-all") } { ui.Confirm(ui.T(ctx, "api.tokens.revoke_all.confirm"))... }>
+					@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+						{ ui.T(ctx, "api.tokens.revoke_all") }
+					}
+				</form>
+			}
+		</div>
+	}
+}
+
+// createForm is the form that makes a token, or, when the login is not
+// recent enough, the way to the screen that confirms it is them.
+templ createForm(v view) {
+	<section class="flex flex-col gap-4 border-t border-line pt-8">
+		<h2 class="text-lg font-semibold tracking-tight text-ink">{ ui.T(ctx, "api.tokens.create.title") }</h2>
+		if v.NeedsConfirm {
+			<p class="text-ink-muted">{ ui.T(ctx, "api.tokens.confirm.body") }</p>
+			<div>
+				@ui.LinkButton(v.ConfirmHref, ui.ButtonSecondary, false) {
+					{ ui.T(ctx, "api.tokens.confirm.link") }
+				}
+			</div>
+		} else {
+			if v.Error != "" {
+				@ui.Alert(ui.AlertError) {
+					{ v.Error }
+				}
+			}
+			<form method="post" action={ templ.URL(v.Path) } class="flex max-w-md flex-col gap-5">
+				@ui.Field(ui.FieldProps{
+					Name:         "name",
+					Label:        ui.T(ctx, "api.tokens.create.name"),
+					Hint:         ui.T(ctx, "api.tokens.create.name_hint"),
+					Value:        v.Name,
+					Error:        v.NameError,
+					Autocomplete: "off",
+					Required:     true,
+					Attrs:        templ.Attributes{"maxlength": "80"},
+				})
+				if len(v.Scopes) > 0 {
+					<fieldset class="flex flex-col gap-2">
+						<legend class="mb-2 text-sm font-medium text-ink">{ ui.T(ctx, "api.tokens.create.scopes") }</legend>
+						for _, s := range v.Scopes {
+							@ui.Checkbox(s.Field, s.Label, s.Checked)
+						}
+					</fieldset>
+				}
+				@ui.Select(ui.SelectProps{
+					Name:    "expires",
+					Label:   ui.T(ctx, "api.tokens.create.expires"),
+					Value:   v.Expires,
+					Options: expiryOptions(ctx),
+				})
+				<div>
+					@ui.Button(ui.ButtonProps{}) {
+						{ ui.T(ctx, "api.tokens.create.submit") }
+					}
+				</div>
+			</form>
+		}
+	</section>
+}
