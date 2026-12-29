@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -110,5 +112,40 @@ func TestBaseLangAndStylesheetOverrides(t *testing.T) {
 	html := render(t, Page{Title: "t", Lang: "es", Stylesheet: "css/other.css", Assets: a}, "")
 	if !strings.Contains(html, `<html lang="es">`) || !regexp.MustCompile(`/static/css/other\.[0-9a-f]{12}\.css`).MatchString(html) {
 		t.Fatalf("overrides were ignored:\n%s", html)
+	}
+}
+
+// Under the Content Security Policy a script runs only if it carries the
+// request's nonce.
+func TestBaseScriptsCarryTheNonce(t *testing.T) {
+	assets := testAssets(t)
+	var html, nonce string
+	h := web.SecureHeaders(web.SecurityOptions{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nonce = web.Nonce(r.Context())
+		var buf bytes.Buffer
+		if err := Base(Page{Title: "t", Assets: assets, Dev: true}).Render(r.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		html = buf.String()
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	if nonce == "" {
+		t.Fatal("no nonce in the request context")
+	}
+	scripts := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
+	if len(scripts) != 2 {
+		t.Fatalf("found %d script tags, want 2:\n%s", len(scripts), html)
+	}
+	for _, tag := range scripts {
+		if !strings.Contains(tag, `nonce="`+nonce+`"`) {
+			t.Errorf("script tag has no nonce: %s", tag)
+		}
+	}
+}
+
+func TestBaseWithoutPolicyHasNoNonceAttribute(t *testing.T) {
+	html := render(t, Page{Title: "t", Assets: testAssets(t)}, "")
+	if strings.Contains(html, "nonce") {
+		t.Fatalf("an empty nonce attribute was rendered:\n%s", html)
 	}
 }

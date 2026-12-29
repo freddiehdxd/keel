@@ -49,6 +49,8 @@ type App struct {
 	Pool *pgxpool.Pool
 	// Assets resolves and serves static files.
 	Assets *web.Assets
+	// Site is the site's public address, from SITE_URL.
+	Site web.SiteConfig
 	// Env is the mode the site runs in.
 	Env config.Env
 	// Log is the site's logger.
@@ -61,7 +63,19 @@ type App struct {
 // Routes returns the site's HTTP handler.
 func (a *App) Routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(web.RequestID, web.LogRequests(a.Log), web.Recover(a.Log, nil))
+	// Order matters: the request ID and the visitor's address come first so
+	// the log line has them; panic recovery sits inside logging so a panic is
+	// logged as a 500; the security headers, the cross-site check and the
+	// host check run before any handler.
+	r.Use(
+		web.RequestID,
+		web.ClientIP,
+		web.LogRequests(a.Log),
+		web.Recover(a.Log, nil),
+		web.SecureHeaders(web.SecurityOptions{Env: a.Env}),
+		web.CSRF,
+		web.RequireHost(a.Site, a.Env, "/healthz", "/readyz"),
+	)
 
 	health := web.NewHealth(a.Log)
 	health.Add("database", func(ctx context.Context) error { return a.Pool.Ping(ctx) })

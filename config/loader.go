@@ -81,6 +81,11 @@ func Optional() Option {
 	return func(s *spec) { s.optional = true }
 }
 
+// Problem records a validation problem found by a package's LoadConfig, so it
+// is reported together with everything else by Err. The message must name the
+// setting and must not contain its value.
+func (l *Loader) Problem(message string) { l.fail(message) }
+
 // fail records one problem, once per message.
 func (l *Loader) fail(msg string) {
 	if l.seen[msg] {

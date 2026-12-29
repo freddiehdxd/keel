@@ -42,6 +42,7 @@ func run(args []string) int {
 	env := l.Env()
 	dbCfg := db.LoadConfig(l)
 	webCfg := web.LoadConfig(l)
+	siteCfg := web.LoadSiteConfig(l)
 	reloadFile := l.String("KEEL_RELOAD_FILE", config.Optional())
 	if err := l.Err(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -125,7 +126,7 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		app := &site.App{Pool: pool, Assets: staticFiles, Env: env, Log: log, ReloadFile: reloadFile}
+		app := &site.App{Pool: pool, Assets: staticFiles, Site: siteCfg, Env: env, Log: log, ReloadFile: reloadFile}
 		if err := web.Run(ctx, webCfg, app.Routes(), log); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

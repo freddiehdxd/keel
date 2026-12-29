@@ -85,7 +85,8 @@ func (r *recorder) Flush() {
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // LogRequests logs one line per request with the method, path, status,
-// response size, duration and request ID. The query string is never logged,
+// response size, duration, request ID and client IP (when ClientIP runs
+// before it). The query string is never logged,
 // because it can carry tokens. Responses with a 5xx status are logged as
 // errors.
 func LogRequests(log *slog.Logger) func(http.Handler) http.Handler {
@@ -105,6 +106,7 @@ func LogRequests(log *slog.Logger) func(http.Handler) http.Handler {
 					slog.Int64("bytes", rec.bytes),
 					slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 					slog.String("request_id", RequestIDFrom(r.Context())),
+					slog.String("ip", ClientIPFrom(r.Context())),
 				)
 			}()
 			next.ServeHTTP(rec, r)

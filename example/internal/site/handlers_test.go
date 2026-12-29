@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -28,9 +29,14 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	siteURL, err := url.Parse("http://127.0.0.1:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
 	app := &site.App{
 		Pool:   pool,
 		Assets: assets,
+		Site:   web.SiteConfig{URL: siteURL},
 		Env:    config.Test,
 		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -110,6 +116,29 @@ func TestGreetingFragmentOpenedDirectlyGoesHome(t *testing.T) {
 	rec := do(h, "GET", "/fragments/greeting", nil)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("a browser opening the fragment URL got %d %q, want a redirect home", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestSecurityHeadersAndCrossSiteCheck(t *testing.T) {
+	_, h := newApp(t)
+	rec := do(h, "GET", "/", nil)
+	csp := rec.Header().Get("Content-Security-Policy")
+	nonce := regexp.MustCompile(`'nonce-([^']+)'`).FindStringSubmatch(csp)
+	if nonce == nil {
+		t.Fatalf("no nonce in the policy: %q", csp)
+	}
+	for _, tag := range regexp.MustCompile(`<script[^>]*>`).FindAllString(rec.Body.String(), -1) {
+		if !strings.Contains(tag, `nonce="`+nonce[1]+`"`) {
+			t.Errorf("script tag lacks the policy's nonce: %s", tag)
+		}
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("security headers missing: %v", rec.Header())
+	}
+	// A state-changing request from another site is refused before routing.
+	rec = do(h, "POST", "/", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST = %d, want 403", rec.Code)
 	}
 }
 

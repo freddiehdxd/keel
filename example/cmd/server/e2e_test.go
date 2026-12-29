@@ -71,11 +71,13 @@ func baseEnv(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(key) {
-		case "KEEL_ENV", "PORT", "DATABASE_URL", "DATABASE_MAX_CONNS", "SHUTDOWN_TIMEOUT", "KEEL_RELOAD_FILE":
+		case "KEEL_ENV", "PORT", "DATABASE_URL", "DATABASE_MAX_CONNS", "SHUTDOWN_TIMEOUT", "KEEL_RELOAD_FILE", "SITE_URL":
 			continue
 		}
 		env = append(env, kv)
 	}
+	// A placeholder address; startServer replaces it with the real one.
+	env = append(env, "SITE_URL=http://127.0.0.1:1")
 	return append(env, extra...)
 }
 
@@ -123,7 +125,7 @@ func startServer(t *testing.T, bin string, env []string) (baseURL string, output
 	t.Helper()
 	port := freePort(t)
 	cmd := exec.Command(bin)
-	cmd.Env = append(env, fmt.Sprintf("PORT=%d", port))
+	cmd.Env = append(env, fmt.Sprintf("PORT=%d", port), fmt.Sprintf("SITE_URL=http://127.0.0.1:%d", port))
 	output = &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
@@ -226,6 +228,29 @@ func TestProductionBinary(t *testing.T) {
 			t.Fatal("the stylesheet lacks Keel's design tokens")
 		}
 
+		// In production a request for another host is refused, but the
+		// health routes still answer local probes.
+		wrongHost, _ := http.NewRequest("GET", base+"/", nil)
+		wrongHost.Host = "evil.example"
+		if resp, err := http.DefaultClient.Do(wrongHost); err != nil {
+			t.Fatal(err)
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusMisdirectedRequest {
+				t.Fatalf("a request for another host returned %d, want 421", resp.StatusCode)
+			}
+		}
+		probe, _ := http.NewRequest("GET", base+"/healthz", nil)
+		probe.Host = "10.0.0.5"
+		if resp, err := http.DefaultClient.Do(probe); err != nil {
+			t.Fatal(err)
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Fatalf("health probe by IP returned %d", resp.StatusCode)
+			}
+		}
+
 		if code, _, _ := fetch(t, base+"/dev/reload"); code != 404 {
 			t.Fatalf("/dev/reload returned %d from a production binary", code)
 		}
@@ -272,6 +297,7 @@ func TestMissingSettingsAreReportedTogetherWithoutValues(t *testing.T) {
 		t.Fatalf("exit %d, want 2:\n%s", code, out)
 	}
 	for _, key := range []string{"DATABASE_URL", "PORT", "SHUTDOWN_TIMEOUT"} {
+		// SITE_URL is present in baseEnv; its own rules are tested in web.
 		if !strings.Contains(out, key) {
 			t.Errorf("output does not name %s:\n%s", key, out)
 		}

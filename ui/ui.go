@@ -7,7 +7,10 @@
 package ui
 
 import (
+	"context"
 	"io/fs"
+
+	"github.com/a-h/templ"
 
 	"github.com/freddiehdxd/keel/web"
 )
@@ -67,4 +70,14 @@ func (p Page) stylesheet() string {
 		return "css/site.css"
 	}
 	return p.Stylesheet
+}
+
+// nonceAttrs returns the nonce attribute for a script tag, or nothing when
+// the request has no Content Security Policy nonce (a publicly cached page,
+// or a site that does not use web.SecureHeaders).
+func nonceAttrs(ctx context.Context) templ.Attributes {
+	if nonce := web.Nonce(ctx); nonce != "" {
+		return templ.Attributes{"nonce": nonce}
+	}
+	return nil
 }

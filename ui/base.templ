@@ -14,9 +14,9 @@ templ Base(p Page) {
 				<meta name="description" content={ p.Description }/>
 			}
 			<link rel="stylesheet" href={ p.Assets.Path(p.stylesheet()) }/>
-			<script src={ p.Assets.Path("vendor/htmx.min.js") } defer></script>
+			<script src={ p.Assets.Path("vendor/htmx.min.js") } defer { nonceAttrs(ctx)... }></script>
 			if p.Dev {
-				<script src={ p.Assets.Path("dev/reload.js") } defer></script>
+				<script src={ p.Assets.Path("dev/reload.js") } defer { nonceAttrs(ctx)... }></script>
 			}
 		</head>
 		<body class="min-h-dvh bg-surface font-sans text-ink antialiased">

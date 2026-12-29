@@ -279,3 +279,14 @@ func TestParseDotEnvEmptyValueWithComment(t *testing.T) {
 		}
 	}
 }
+
+func TestProblemIsReportedWithTheRest(t *testing.T) {
+	l := loaderFrom(map[string]string{})
+	_ = l.String("MISSING")
+	l.Problem("SITE_URL must start with https://")
+	l.Problem("SITE_URL must start with https://")
+	err := l.Err()
+	if err == nil || !strings.Contains(err.Error(), "MISSING") || strings.Count(err.Error(), "SITE_URL must start") != 1 {
+		t.Fatalf("err = %v", err)
+	}
+}
