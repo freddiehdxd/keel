@@ -1,68 +1,177 @@
 # Security
 
 This file lists each protection Keel provides and where it lives in the code,
-so it can be audited. It covers what exists today. Each phase adds its section.
+so it can be audited. It covers what exists today. Each phase adds to it.
 
-Phase 1 is the foundation only. Authentication, sessions, CSRF protection, the
-Content Security Policy and other security headers, rate limiting and trusted
-client IP handling are **not built yet**; they arrive in phase 2. Do not put a
-phase 1 site on the internet.
+Not built yet: two-factor login and the admin panel (phase 7), upload
+protections (phase 4), payment webhooks (phase 6), API tokens (phase 9), and
+the Nginx configuration that puts a site on the internet (phase 10). Until
+phase 10, run sites on your own machine only.
 
-## What phase 1 provides
+## Passwords
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| argon2id | Passwords are hashed with argon2id (64 MiB, 2 passes, 2 threads) and stored in the standard encoded form with their settings. | `auth/password.go` (`hasher.hash`) |
+| Rehash on login | A hash made with weaker settings than today's is replaced when its owner next logs in. | `auth/password.go` (`verify`), `auth/flows.go` (`Login`) |
+| Hashing is bounded | At most two hashes run at once per site, so a burst of logins cannot exhaust memory. A stored hash that asks for absurd memory is refused. | `auth/password.go` (`derive`, `parseHash`) |
+| Password rules | 10 to 128 characters, not the email address, not a simple run or repeat, not on a short list of common passwords. | `auth/password.go` (`CheckPassword`) |
+| Never echoed | A password field never renders its value back into a page. | `ui/components.go` (`inputAttrs`) |
+
+## Sessions and cookies
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Server-side sessions | A session is a record in Redis. The cookie holds only a random 32-byte ID. | `auth/sessions.go` |
+| Stored hashed | Redis keys are the SHA-256 of the session ID, so a copy of Redis holds no usable cookies. | `auth/sessions.go` (`sessionID`), `auth/store.go` (`tokenHash`) |
+| Locked-down cookies | `Secure`, `HttpOnly`, `SameSite=Lax`, no `Domain`, and the `__Host-` name prefix. The plain-HTTP form exists only in a development build. | `auth/middleware.go` (`cookie`), `example/internal/site/site.go` (`Insecure: devmode.Enabled`) |
+| New ID on login and privilege change | Every login gets a new session; confirming identity and changing the password replace the session's ID. | `auth/sessions.go` (`rotate`), `auth/flows.go` |
+| Lifetimes | A session ends after 14 days unused or 60 days in total. | `auth/sessions.go` (`expired`, `ttl`) |
+| Session list and "log out everywhere" | The account page lists sessions and can end one or all others. One account can never end another's. | `auth/sessions.go` (`Sessions`, `EndSession`, `EndOtherSessions`) |
+| Password change ends other sessions | Changing or resetting a password ends every other session. | `auth/flows.go` (`ChangePassword`, `ResetPassword`) |
+| Recent login for sensitive actions | Changing email or password and deleting the account need a login within ten minutes; otherwise the person confirms with their password or through Google. | `auth/flows.go` (`recent`, `ConfirmIdentity`), `auth/google.go` |
+| Malformed cookies are harmless | A cookie that is not exactly the shape of a session ID never reaches Redis and means "logged out". | `auth/store.go` (`validToken`), `auth/sessions.go` (`Authenticate`) |
+| Session store down is not "logged out" | If Redis cannot be reached, a request with a session cookie gets a 503. | `auth/middleware.go` (`LoadUser`) |
+
+## No account enumeration
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Sign up | Always answers "check your email". A known address gets an email saying it already has an account. | `auth/flows.go` (`SignUp`), `authweb/handlers.go` (`signup`) |
+| Accounts exist only after verification | A sign-up is held as pending until its emailed link is used, so nobody can register someone else's address with their own password. | `auth/flows.go` (`SignUp`, `VerifySignUp`) |
+| Login | One error and one status for a wrong address and a wrong password. An unknown address costs one password hash. | `auth/flows.go` (`Login`), `authweb/handlers.go` (`login`) |
+| Password reset | Always answers "if that address has an account, a link is on its way". | `auth/flows.go` (`RequestPasswordReset`), `authweb/handlers.go` (`forgot`) |
+| Email change | Same answer whether the new address is free or taken. | `auth/flows.go` (`RequestEmailChange`) |
+| Email after the response | Mail is queued and sent after the response, so timing does not show whether an email was sent. | `mail/queue.go`, `authweb/notifier.go` |
+
+## Tokens in emailed links
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Random, hashed, single use | Tokens are 32 random bytes; only their SHA-256 is stored; one SQL statement marks a token used, so two simultaneous uses cannot both succeed. | `auth/store.go` (`randomToken`, `newToken`, `useToken`) |
+| Short lived | Verification 24 hours; reset and email change one hour. | `auth/store.go` (`signUpLinkLife`, `shortLinkLife`) |
+| Looked up by hash | A token is found by its hash, so the secret is never compared byte by byte against stored data. The Google state value is compared in constant time. | `auth/store.go` (`tokenHash`), `auth/google.go` (`GoogleCallback`) |
+| Link scanners cannot spend a link | An emailed link opens a page with a button; only the button's POST uses the token. | `authweb/handlers.go` (`verifyForm`, `emailConfirmForm`) |
+| Links use the site's own address | Links are built from `SITE_URL`, never from the request's Host header. | `web/site.go` (`Abs`), `authweb/notifier.go` (`link`) |
+| No Referer leak | Pages reached through a token send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. | `authweb/authweb.go` (`tokenPage`, `write`) |
+
+## Rate limiting and bot checks
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Limits by client | Sign up 5 per hour, login 10 per minute, reset 5 per hour, per client IP. | `authweb/authweb.go` (`Mount`), `ratelimit/ratelimit.go` (`ByIP`) |
+| Login backoff | Per address and client: the fifth failure in a row starts a 30-second wait that doubles up to 15 minutes; attempts during the wait are refused without checking the password. Identical for addresses with no account. | `auth/flows.go` (`Login`, `loginBackoff`), `ratelimit/ratelimit.go` (`Fail`, `Wait`) |
+| Spread-out guessing | After 20 failures on one address in an hour, logins are refused unless the browser carries that account's device cookie, so the owner is not locked out. A reset clears it. | `auth/flows.go` (`Login`, `ResetPassword`), `auth/store.go` (`deviceKnown`) |
+| Email caps | At most three emails per address per hour from sign up, reset and email change; over the cap the answer is unchanged and nothing is sent. | `auth/flows.go` (`mailAllowed`) |
+| Fails closed | When Redis is unreachable, limits answer 503; they never let a request through unchecked. | `ratelimit/ratelimit.go` (`ErrUnavailable`, `ByKey`) |
+| Keys hashed, prefixed, expiring | Limit keys are hashed, start with the site's prefix and always expire. | `ratelimit/ratelimit.go` (`redisKey`), `kredis/kredis.go` (`Key`) |
+| Turnstile | Sign up, login and reset verify a Turnstile token server-side. Failure or an unreachable Cloudflare refuses the form. The token must be for this site's host. | `cloudflare/turnstile.go` (`Verify`), `authweb/authweb.go` (`botCheck`) |
+| Turnstile cannot be forgotten | In production the site refuses to start without Turnstile keys unless it is switched off explicitly; Cloudflare's test keys are refused. | `cloudflare/turnstile.go` (`LoadTurnstileConfig`) |
+| Visitors cannot fake their IP | The client IP comes from `X-Real-IP` only when the connection is from loopback (Nginx); `X-Forwarded-For` is never read. | `web/clientip.go` |
+
+## Browser protections
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Content Security Policy | `default-src 'none'`; scripts only with a per-request nonce; styles, fonts, images and connections from the site; forms only to the site; no framing. Extra sources must be plain HTTPS origins. | `web/security.go` (`SecureHeaders`) |
+| No eval | Templates may not use the three htmx features that need `eval`; a test scans every template. | `internal/deps/htmx_test.go` |
+| No inline code | Pages carry no inline scripts, styles or handlers; tests check every screen. | `ui/ui_test.go`, `authweb/authweb_test.go` (`TestScreensHaveNoInlineCode`) |
+| Cached pages | Publicly cached pages use a fixed policy without a nonce, and a response that sets a cookie is never marked cacheable. | `web/security.go` (`StaticPolicy`), `cloudflare/cache.go` (`CachePublic`) |
+| Other headers | HSTS (production), `nosniff`, referrer policy, `X-Frame-Options`, Permissions-Policy, Cross-Origin-Opener-Policy. | `web/security.go` |
+| CSRF | State-changing requests from another origin are refused by the standard library's cross-origin protection. Logout and every account action are POSTs. | `web/security.go` (`CSRF`), `authweb/authweb.go` (`Mount`) |
+| Host check | In production, requests for any host but the site's own are refused. | `web/site.go` (`RequireHost`) |
+| Safe return paths | The "next" address after login must be a path on this site. | `authweb/authweb.go` (`safeNext`) |
+| Fixed notices | Messages shown after a redirect come from a fixed list of codes, never from the URL's text. | `authweb/authweb.go` (`notices`) |
+| Output escaping | Screens are templ components, which escape all dynamic text. Nothing bypasses it. Links go through `templ.URL`, which refuses `javascript:` addresses. | `ui/components.templ`, `authweb/screens.templ` |
+| Form size limit | Posted forms are capped at 64 KB. | `authweb/authweb.go` (`form`) |
+| Not indexed | Account screens ask search engines not to index them. | `authweb/authweb.go` (`write`) |
+
+## Google login
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| Authorisation-code flow with PKCE | The secret half of the PKCE pair stays in Redis for ten minutes and is used once. | `auth/google.go` (`GoogleStart`, `GoogleCallback`) |
+| State tied to the browser | The state in the callback must equal a cookie set when the login started. | `authweb/handlers.go` (`googleStart`, `googleCallback`) |
+| Verified email only | Google must report the address as verified. | `auth/google.go` (`googleProfile.verified`) |
+| Profile from Google directly | The profile is read with the token received straight from Google over TLS. | `auth/google.go` (`googleProfile`) |
+
+## Email
+
+| Protection | What it does | Where |
+|------------|--------------|-------|
+| No header injection | Addresses and subjects with line breaks or control characters are refused; a recipient must be one plain address. | `mail/mail.go` (`Validate`) |
+| TLS for SMTP | Mail is sent only over an encrypted connection, unless the server is on this machine. | `mail/smtp.go` (`Send`) |
+| Nothing leaves in development | A development build captures mail to disk and shows it at `/dev/mail`. | `mail/capture.go`, `devmode/mail_on.go` |
+| Logs without personal data | Delivery failures are logged with a reason, never the address, subject or body. | `mail/queue.go` (`classify`) |
+
+## Security event log
+
+Sign up, login, failed login, logout, password change and reset, email
+change, session ended, identity confirmed, account deleted and Google linked
+are written to `keel.security_events` with the time, IP and user agent, and
+never a secret. Rows outlive the account they are about.
+Where: `auth/store.go` (`event`), called throughout `auth/flows.go`.
+
+## Foundation (phase 1)
 
 | Protection | What it does | Where |
 |------------|--------------|-------|
 | Loopback only | The server listens on `127.0.0.1` and nothing else. The address is a constant; only the port is a setting. | `web/server.go` (`loopback`, `listenLoopback`, `Run`) |
-| Server timeouts | Header, read, write and idle timeouts and a header size limit are always set, so slow clients cannot hold connections open. | `web/server.go` (`serve`) |
-| Graceful shutdown | On a stop signal, open requests finish before the process exits. Streaming responses are told the server is stopping so they end at once. | `web/server.go` (`serve`, `ShuttingDown`) |
-| Dev code absent from production | Dev-only code is compiled only with the `keeldev` build tag. The build command passes an explicit empty `-tags=`, which overrides a tag set in the `GOFLAGS` variable or stored with `go env -w`. | `devmode/on.go`, `devmode/off.go`, `ui/assets_dev.go`, `ui/assets_prod.go`, `devkit/build.go` (`compileProduction`) |
-| Dev binary refuses production | A binary built with dev code exits at startup unless `KEEL_ENV=development`. | `devmode/devmode.go` (`Check`), called in `example/cmd/server/main.go` |
+| Server timeouts | Header, read, write and idle timeouts and a header size limit are always set. | `web/server.go` (`serve`) |
+| Graceful shutdown | Open requests finish before exit; streams are told the server is stopping. | `web/server.go` (`serve`, `ShuttingDown`) |
+| Dev code absent from production | Dev-only code is compiled only with the `keeldev` build tag; the build command passes an explicit empty `-tags=`. | `devmode/`, `ui/assets_dev.go`, `authweb/looks_on.go`, `devkit/build.go` (`compileProduction`) |
+| Dev binary refuses production | A binary built with dev code exits unless `KEEL_ENV=development`. | `devmode/devmode.go` (`Check`) |
 | Production by default | An unset `KEEL_ENV` means production. | `config/loader.go` (`Env`) |
-| Secrets from the environment only | The server reads the process environment and never a `.env` file. `.env` is read only by the dev runner and is git-ignored. | `config/loader.go`, `devkit/env.go`, `.gitignore` |
-| Secrets never printed | The `Secret` type prints as `[redacted]` under every `fmt` verb, `slog` and JSON. Config errors name settings and never include values. | `config/secret.go`, `config/loader.go` (`Err`) |
-| Database URL kept out of errors | A bad connection string or a failed connection produces a fixed message chosen by error type; pgx's own text, which repeats the host, user and database (and, for a password with an unencoded `/` or `@`, pieces of the password), is dropped. The doctor command prints nothing from the URL either. | `db/db.go` (`Open`, `DescribeConnectError`), `devkit/doctor.go` |
-| Site tables stay out of Keel's schema | Every connection pins `search_path` to `public`, so a database role that happens to be named `keel` cannot read or write Keel's schema through unqualified names. | `db/db.go` (`PinSearchPath`), `db/migrate.go` (`Migrate`) |
-| Parameterized SQL | Every query passes values as parameters. The two statements that must name a database (`CREATE DATABASE`, `DROP DATABASE`, tests only) check the name against a strict pattern and quote it as an identifier. | `db/migrate.go`, `keeltest/db.go` (`checkTestDBName`), `example/internal/site/handlers.go` |
-| Migration integrity | Applied migrations are recorded with a checksum; an edited or removed applied file stops the run. Each file and its tracking row share one transaction. A database-level lock serializes runs. | `db/migrate.go` |
-| Migrations cannot half-apply | A file containing `BEGIN`, `COMMIT`, `ROLLBACK` or similar is rejected before anything runs, and the transaction state is checked again after each file. | `db/sqlscan.go` (`transactionControl`), `db/migrate.go` (`apply`) |
-| Migration session isolated | Migrations run on a connection that is closed afterwards, so session settings changed by a migration never reach the site's queries. | `db/migrate.go` (`Migrate`) |
-| No serving a stale schema | The server refuses to start while migrations are waiting. | `example/cmd/server/main.go` |
-| No serving a half-built binary | The server refuses to start if its stylesheet was not embedded. | `example/internal/site/site.go` (`CheckAssets`) |
-| Tests cannot touch real data | Tests use `KEEL_TEST_DATABASE_URL`, create a throwaway `keel_test_*` database, and refuse to create or drop any other name. | `keeltest/db.go` |
-| Output escaping | Pages are templ components, which escape all dynamic text and attributes. Nothing bypasses templ's escaping. | `ui/base.templ`, `example/internal/site/home.templ` |
-| No inline code in pages | Pages contain no inline scripts, styles or event handlers, so they are ready for a strict Content Security Policy. A test enforces it. | `ui/ui_test.go` (`TestBaseHasNoInlineCode`) |
-| Panics do not leak | A panic becomes a 500 with a fixed body; the panic value and stack go to the log only. | `web/middleware.go` (`Recover`) |
-| Health checks do not leak | A failed readiness check is named in the response; its error text goes to the log only. | `web/health.go` |
-| Query strings not logged | Request logs record the path without the query string, which can carry tokens. | `web/middleware.go` (`LogRequests`) |
-| Request IDs not client-controlled | The request ID is always generated on the server; an incoming `X-Request-ID` is ignored. | `web/middleware.go` (`RequestID`) |
-| Static file safety | Asset paths are validated, dotfiles are never served, only GET and HEAD are allowed, content types come from a fixed table, and `X-Content-Type-Options: nosniff` is set. | `web/assets.go` |
-| Cache poisoning guard | A static URL whose hash does not match the current file is 404, so a wrong file cannot be cached under a permanent URL. | `web/assets.go` (`Handler`) |
+| Secrets from the environment only | The server reads the process environment and never a `.env` file. | `config/loader.go`, `devkit/env.go` |
+| Secrets never printed | `Secret` prints as `[redacted]` everywhere. Config errors name settings and never include values. | `config/secret.go`, `config/loader.go` (`Err`) |
+| Connection strings kept out of errors | Postgres and Redis connection failures produce fixed messages with nothing from the URL. | `db/db.go` (`DescribeConnectError`), `kredis/kredis.go` (`describeError`) |
+| Parameterized SQL | Every query passes values as parameters. | `db/`, `auth/`, `example/internal/site/` |
+| Site tables stay out of Keel's schema | Every connection pins `search_path` to `public`. | `db/db.go` (`PinSearchPath`), `db/migrate.go` |
+| Migration integrity | Checksums, one transaction per file, a database lock, no transaction statements in files, a throwaway connection. | `db/migrate.go`, `db/sqlscan.go` |
+| No serving a stale schema or half-built binary | The server refuses to start with migrations waiting or without its stylesheet. | `example/cmd/server/main.go`, `example/internal/site/site.go` (`CheckAssets`) |
+| Tests cannot touch real data | Tests create throwaway `keel_test_*` databases and Redis keys under their own random prefix; they never flush. | `keeltest/db.go`, `keeltest/redis.go` |
+| Panics and health checks do not leak | A panic becomes a fixed 500; a failed readiness check is only named. Details go to the log. | `web/middleware.go` (`Recover`), `web/health.go` |
+| Query strings not logged | Request logs record the path only. | `web/middleware.go` (`LogRequests`) |
+| Static file safety | Paths validated, dotfiles never served, GET and HEAD only, fixed content types, `nosniff`, hash-checked URLs. | `web/assets.go` |
 
 ## Supply chain
 
 | Protection | What it does | Where |
 |------------|--------------|-------|
 | Approved dependencies only | A test fails if `go.mod` gains a direct dependency outside the approved list. | `internal/deps/deps_test.go` |
-| Standard-library-only tooling | `devkit` and `config` may import only the standard library; a test enforces it. | `internal/deps/deps_test.go` |
-| Pinned, verified Tailwind | The Tailwind binary is downloaded over HTTPS from GitHub's release hosts only, and its SHA-256 is checked before every use. | `devkit/tailwind.go` |
-| Vendored htmx | htmx is one file in the repo with a recorded SHA-256 that a test recomputes. No CDN. | `ui/ui.go`, `ui/ui_test.go` |
+| Standard-library-only tooling | `devkit` and `config` may import only the standard library. | `internal/deps/deps_test.go` |
+| Pinned, verified Tailwind | The Tailwind binary is fetched over HTTPS from GitHub's release hosts and its SHA-256 is checked before every use. | `devkit/tailwind.go` |
+| Vendored htmx and font | htmx and the Inter font are files in the repo with recorded SHA-256 values that tests recompute. | `ui/ui.go`, `ui/ui_test.go`, `ui/components_test.go` |
+| One outside script | Turnstile's script is the only script loaded from another origin; Cloudflare does not allow it to be self-hosted. It loads only on forms that show the widget, with the page's nonce. | `ui/components.templ` (`Turnstile`) |
 | One templ version | The generator version is read from `go.mod`; a build fails if generated code was stamped by another version. | `devkit/templ.go` |
 | Pinned CI actions | GitHub Actions are referenced by commit hash, with read-only permissions. | `.github/workflows/ci.yml` |
-| Line endings fixed | `.gitattributes` keeps checksummed files byte-identical on Windows and Linux. | `.gitattributes` |
 
-## Known gaps in phase 1
+## Known limits
 
-- Everything listed under "not built yet" above.
-- htmx 4 evaluates some attribute expressions with a `Function` constructor.
-  How that fits a strict Content Security Policy is decided in phase 2.
+- Another process on the same server can connect to a site's port directly
+  and send its own `X-Real-IP`. Closing that needs a Unix socket with file
+  permissions or a shared secret from Nginx; it is decided with the server
+  layout in phase 10.
+- The cross-origin check lets through requests that carry neither
+  `Sec-Fetch-Site` nor `Origin`. Every current browser sends one of them.
+- Links in emails carry their token in the URL, so the token appears in
+  Nginx's and Cloudflare's access logs. Tokens are single use and short
+  lived. Keeping them out of Nginx's log is part of phase 10.
+- The common-password list is short. Checking a large breached list would
+  need a large data file or a call to an outside service.
+- Mail is queued in memory until phase 5. A message waiting when the process
+  is killed is lost; the person asks again.
+- The first admin is created by the development seed. A command to grant the
+  admin role on a server comes with the admin panel in phase 7.
+- On the Windows CI job the Redis-backed tests do not run; they run on the
+  developer's Windows machine and in the Linux CI job.
 - If the dev runner is killed abruptly on Windows (not with Ctrl+C), the dev
   server it started can keep running and hold its port.
-- After a panic, response headers the handler had already set (such as
-  `Content-Length`) are kept on the 500 response.
-- `web.Recover` must sit inside `web.LogRequests` (the order the example site
-  uses) for a panic to be logged as status 500.
+- After a panic, response headers the handler had already set are kept on the
+  500 response. `web.Recover` must sit inside `web.LogRequests` for a panic to
+  be logged as status 500.
 - Embedded asset names are case-sensitive; on Windows the development server
-  is not, so a wrong-case name works locally and is 404 in production.
+  is not.
 - `CREATE SCHEMA IF NOT EXISTS keel` runs on every migrate, which needs the
   CREATE privilege on the database. Server roles are decided in phase 10.
 

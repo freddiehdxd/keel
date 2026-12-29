@@ -89,10 +89,10 @@ func (r *runner) cmdDoctor(ctx context.Context) error {
 		_ = conn.Close()
 		ok("Postgres is listening at the host and port in DATABASE_URL")
 		if err := r.serverCommand(ctx, "check"); err != nil {
-			bad("the site could not use the database (see the message above)",
-				"if the database does not exist, create it: createdb -h HOST -p PORT -U USER DBNAME. Otherwise check the user and password in DATABASE_URL; special characters in the password must be percent-encoded")
+			bad("the site could not use its database or Redis (see the message above)",
+				"if the database does not exist, create it: createdb -h HOST -p PORT -U USER DBNAME. Otherwise check DATABASE_URL (special characters in the password must be percent-encoded) and REDIS_URL")
 		} else {
-			ok("the site can log in to its database")
+			ok("the site can reach its database and Redis")
 		}
 	}
 

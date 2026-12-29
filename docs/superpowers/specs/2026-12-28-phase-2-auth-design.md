@@ -388,6 +388,26 @@ site that does not use Google or Cloudflare purge sets nothing for them.
 - On the Windows CI job the Redis-backed tests do not run. They run on the
   owner's Windows machine and in the Linux CI job.
 
+## Changes made while building
+
+- htmx 4's core works under the enforced policy; this was checked in a
+  browser. Option A stands with no fallback needed.
+- Tailwind was scanning only Keel's `ui` folder, so classes used by the
+  account screens were missing. `devkit` now lists every Keel folder with
+  markup, and a test fails if one is left out.
+- The two looks are "Harbor" (the default: cool blue-grey, cobalt accent,
+  soft shadows, system fonts) and "Graphite" (`data-look="b"`: neutral greys,
+  ink-black primary buttons, teal links, flat, Inter 4.1 vendored).
+- `auth.CreateVerifiedUser` was added for seeds and operator tools; it is
+  never reachable from a public form.
+- `config.Loader.Problem` lets a package report its own setting problems
+  together with the rest.
+- The device cookie is issued at every login from a browser that has none,
+  and a "new login" email is sent only when the account had logged in before.
+- Sign-up emails are capped at three per address per hour, like reset.
+- A database migrated before phase 1's `search_path` fix needs its site
+  tables moved from the `keel` schema to `public` once.
+
 ## Left to the builder
 
 File and function names, the Lua script's exact form, table indexes, the

@@ -8,6 +8,39 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 
 ## Unreleased
 
+### Added (phase 2: accounts and the security baseline)
+
+- `web`: `SecureHeaders` (a strict Content Security Policy with a nonce per
+  request, HSTS and the other security headers), `CSRF`, `ClientIP`,
+  `RequireHost`, `StaticPolicy` and the `SITE_URL` setting.
+- `kredis`: the Redis connection with a required per-site key prefix.
+- `ratelimit`: limits and login backoff in Redis, failing closed.
+- `mail`: SMTP sender, development capture, background queue.
+- `auth`: sign up (pending until the emailed link is used), log in, log out,
+  password reset, change email, change password, delete account, Google
+  login, sessions, roles and the security event log.
+- `authweb`: the account screens, their handlers and the account emails.
+- `cloudflare`: Turnstile verification, cache header helpers, cache purge.
+- `ui`: `Button`, `Field`, `Checkbox`, `Alert`, `Card`, `TextLink`,
+  `Turnstile`, the translation lookup `T`, and two looks to choose between.
+- `keeltest`: Redis helper and a test mail server.
+- `devmode`: the `/dev/mail` viewer. `authweb`: the `/dev/looks` page.
+- `devkit`: Tailwind now scans every Keel package that has markup.
+
+### Changed in phase 2
+
+- **Breaking for sites built on phase 1:** `SITE_URL`, `REDIS_URL`,
+  `REDIS_KEY_PREFIX` and `MAIL_FROM` are new required settings, and
+  `web.LogRequests` expects `web.ClientIP` before it.
+- `ui.Page` gained `Look` and `NoIndex`. The design tokens in `ui/css/keel.css`
+  were renamed and extended (`--keel-radius` became `--keel-radius-control`
+  and `--keel-radius-card`).
+- `keeltest`: `KEEL_TEST_REQUIRE` is now `1` or a list such as
+  `postgres,redis`.
+- A database migrated before the `search_path` fix in phase 1 may have site
+  tables in the `keel` schema; move them once with
+  `ALTER TABLE keel.<table> SET SCHEMA public`.
+
 ### Added (phase 1: foundation)
 
 - `config`: typed settings from environment variables. Every missing or

@@ -19,7 +19,10 @@ chi, templ, pgx v5, go-redis, AWS SDK for Go v2 (S3 client only), stripe-go,
 | Module | Version | Used by | Why it is here | To remove it |
 |--------|---------|---------|----------------|--------------|
 | `github.com/a-h/templ` | v0.3.1118 | `ui` | Type-checked HTML components with escaping by default. Only its small runtime is linked into a site. | Rewrite every component with `html/template`, losing compile-time checks. Large. |
-| `github.com/jackc/pgx/v5` | v5.11.0 | `db`, `keeltest` | Postgres driver and connection pool. A database driver is exactly the kind of code that is less safe to write ourselves. | Switch to another driver. `database/sql` has no driver in the standard library, so one dependency is unavoidable. |
+| `github.com/jackc/pgx/v5` | v5.11.0 | `db`, `keeltest`, `auth` | Postgres driver and connection pool. A database driver is exactly the kind of code that is less safe to write ourselves. | Switch to another driver. `database/sql` has no driver in the standard library, so one dependency is unavoidable. |
+| `github.com/redis/go-redis/v9` | v9.24.1 | `kredis`, `ratelimit`, `auth`, `keeltest` | Redis client with a connection pool, for sessions and rate limits. | Write a small client for the handful of commands Keel uses. Feasible (the protocol is simple) but a pool and reconnects are easy to get wrong. It brings three indirect modules. |
+| `golang.org/x/crypto` | v0.62.0 | `auth` | argon2id password hashing. Cryptography is never hand-written. | None that is safe. The standard library has no argon2. |
+| `golang.org/x/oauth2` | v0.38.0 | `auth` | The OAuth exchange and PKCE for Google login. Only the core package is imported; Google's endpoints are written out, so the Google cloud module it can depend on is not linked. | Write the code exchange by hand: one POST and PKCE, about a hundred lines. Feasible. |
 
 ### Example site (`github.com/freddiehdxd/keel-starter`)
 
@@ -42,8 +45,13 @@ Everything a built site binary contains beyond the standard library, from
 | `github.com/jackc/puddle/v2` | pgx | The connection pool. |
 | `golang.org/x/sync` | puddle | Semaphore used by the pool. |
 | `golang.org/x/text` | pgx | Unicode normalisation for SCRAM passwords. |
+| `github.com/cespare/xxhash/v2` | go-redis | Hashing for cluster key slots. |
+| `go.uber.org/atomic` | go-redis | Atomic counters. |
+| `golang.org/x/sys` | x/crypto, go-redis | CPU feature detection and system calls. |
 
-That is nine modules in total, counting chi, templ, pgx and Keel.
+That is fifteen modules in total in the phase 2 binary, counting the six
+direct ones (chi, templ, pgx, go-redis, x/crypto, x/oauth2) and Keel. It was
+nine after phase 1; Redis accounts for four of the six added.
 
 Keel's `go.mod` raises `golang.org/x/text` to v0.45.0, above the v0.29.0 that
 pgx v5.11.0 asks for, because govulncheck reports GO-2026-6629 and
@@ -60,12 +68,21 @@ none appears in `go.mod`.
 | Tailwind CSS standalone CLI | 4.3.5 | `devkit` downloads the binary for the current platform from Tailwind's GitHub release, over HTTPS, into the user cache directory. | SHA-256 of every platform's binary is recorded in `devkit/tailwind.go` and checked before each use. A mismatch is never executed. |
 | templ generator | same as the templ runtime in `go.mod` | `go run github.com/a-h/templ/cmd/templ@<version>` | Go's checksum database. The version is read from `go.mod`, and a build fails if generated code was stamped by another version. |
 | govulncheck | v1.11.0 | `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0` | Go's checksum database. |
+| Inter font | 4.1 | Vendored as one file, `ui/assets/fonts/InterVariable.woff2`, from `https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2`, with its SIL Open Font License beside it. Used by look B only. | SHA-256 `693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3`, recorded in `ui/ui.go` and recomputed by a test. |
 | htmx | 4.0.2 | Vendored as one file, `ui/assets/vendor/htmx.min.js`, from `https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js`. No CDN. | SHA-256 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`, recorded in `ui/ui.go` and recomputed by a test. |
 
 A note on the Tailwind binary: it is a large executable with a JavaScript
 runtime bundled inside. It meets the "no Node, no npm" rule, and it is pinned
 by checksum, but it is not a small auditable tool. It runs only on developer
 and CI machines, never on a server.
+
+## The one outside script
+
+Cloudflare Turnstile's widget script (`https://challenges.cloudflare.com/turnstile/v0/api.js`)
+is loaded from Cloudflare, because Cloudflare does not allow it to be
+self-hosted. It is the only exception to "no CDN script tags". It appears only
+on the sign-up, log-in and reset forms, only when Turnstile is on, and carries
+the page's Content Security Policy nonce. Turning Turnstile off removes it.
 
 ## Upgrading
 
