@@ -1,0 +1,398 @@
+package admin
+
+import (
+	"github.com/freddiehdxd/keel/ui"
+	"strconv"
+)
+
+const (
+	navLink  = "block rounded-control px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-[current=page]:bg-surface-sunken aria-[current=page]:text-ink"
+	textLink = "font-medium text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+)
+
+// layout is the frame of every page of the panel: the navigation at the
+// side (folded into a menu on a narrow screen), a bar with who is logged
+// in, and the page itself.
+templ layout(p ui.Page, v layoutView, content templ.Component) {
+	@ui.Base(p) {
+		<a href="#main" class="sr-only rounded-control bg-surface-raised px-4 py-2 text-sm font-medium text-ink shadow-pop focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">Skip to the content</a>
+		<div class="flex min-h-dvh flex-col md:flex-row">
+			<aside class="border-b border-line bg-surface-raised md:w-60 md:shrink-0 md:border-r md:border-b-0">
+				<div class="flex h-16 items-center gap-2 px-4">
+					<a href={ templ.URL(v.Home) } class="truncate rounded-sm text-base font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+						if v.Site != "" {
+							{ v.Site }
+						} else {
+							Admin
+						}
+					</a>
+					@ui.Badge(ui.BadgeNeutral) {
+						Admin
+					}
+				</div>
+				<details class="group border-t border-line md:hidden">
+					<summary class="cursor-pointer list-none px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">Menu</summary>
+					<div class="px-2 pb-4">
+						@navList(v.Nav)
+					</div>
+				</details>
+				<div class="hidden px-2 pb-6 md:block">
+					@navList(v.Nav)
+				</div>
+			</aside>
+			<div class="flex min-w-0 flex-1 flex-col">
+				<header class="flex min-h-16 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-b border-line bg-surface-raised px-4 py-2 sm:px-8">
+					if v.Email != "" {
+						<span class="truncate text-sm text-ink-muted">{ v.Email }</span>
+					}
+					<a href="/" class={ textLink + " text-sm" }>Back to the site</a>
+					@ui.ThemeSwitch()
+				</header>
+				<main id="main" class="flex-1 px-4 py-8 sm:px-8">
+					<div class="mx-auto flex w-full max-w-6xl flex-col gap-6">
+						@content
+					</div>
+				</main>
+			</div>
+		</div>
+	}
+}
+
+// navList is the panel's navigation.
+templ navList(groups []navGroup) {
+	<nav aria-label="Admin" class="flex flex-col gap-4">
+		for _, g := range groups {
+			<div class="flex flex-col gap-1">
+				if g.Title != "" {
+					<p class="px-3 pt-2 text-xs font-medium text-ink-faint">{ g.Title }</p>
+				}
+				<ul class="flex flex-col gap-0.5">
+					for _, item := range g.Items {
+						<li>
+							<a
+								href={ templ.URL(item.Href) }
+								class={ navLink }
+								if item.Current {
+									aria-current="page"
+								}
+							>{ item.Label }</a>
+						</li>
+					}
+				</ul>
+			</div>
+		}
+	</nav>
+}
+
+// listPage is a resource's table with its search, filters, bulk actions
+// and pages.
+templ listPage(v listView) {
+	@ui.PageHeader(v.Res.Title, v.Res.Intro) {
+		if !v.Res.NoExport {
+			@ui.LinkButton(v.exportHref(), ui.ButtonSecondary, false) {
+				Export CSV
+			}
+		}
+	}
+	if v.Header != nil {
+		@v.Header
+	}
+	if v.Res.Searchable || len(v.Res.Filters) > 0 {
+		<form method="get" action={ templ.URL(v.Base) } class="flex flex-wrap items-end gap-3">
+			if v.Res.Searchable {
+				<div class="w-full sm:w-72">
+					@ui.Field(ui.FieldProps{Name: "q", Label: "Search", Value: v.Query.Search, Type: "search"})
+				</div>
+			}
+			for _, f := range v.Res.Filters {
+				<div class="w-full sm:w-48">
+					@ui.Select(ui.SelectProps{Name: f.Key, Label: f.Label, Value: v.Query.Filters[f.Key], Options: filterOptions(f)})
+				</div>
+			}
+			if v.Query.Sort.Key != "" {
+				<input type="hidden" name="sort" value={ v.Query.Sort.String() }/>
+			}
+			@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+				Apply
+			}
+			if v.narrowed() {
+				<a href={ templ.URL(v.Base) } class={ textLink + " py-2 text-sm" }>Clear</a>
+			}
+		</form>
+	}
+	if len(v.Rows) == 0 {
+		if v.narrowed() {
+			@ui.EmptyState(ui.EmptyProps{Title: "Nothing matches", Body: "Try a different search or clear the filters."})
+		} else if v.Res.Empty != "" {
+			@ui.EmptyState(ui.EmptyProps{Title: "Nothing here yet", Body: v.Res.Empty})
+		} else {
+			@ui.EmptyState(ui.EmptyProps{Title: "Nothing here yet"})
+		}
+	} else if len(v.Bulk) > 0 {
+		<form method="post" action={ templ.URL(v.Base + "/actions") } class="flex flex-col gap-4" { ui.Confirm("Apply this to every ticked row?")... }>
+			<input type="hidden" name="back" value={ v.here() }/>
+			@rowsTable(v, true)
+			<div class="flex flex-wrap items-end gap-3">
+				<div class="w-full sm:w-64">
+					@ui.Select(ui.SelectProps{Name: "action", Label: "With the ticked rows", Options: bulkOptions(v.Bulk), Required: true})
+				</div>
+				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+					Apply
+				}
+			</div>
+		</form>
+	} else {
+		@rowsTable(v, false)
+	}
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		<p class="text-sm text-ink-muted">
+			{ strconv.Itoa(v.Pager.Total) }
+			if v.Pager.Total == 1 {
+				row
+			} else {
+				rows
+			}
+		</p>
+		@ui.Pagination(v.Pager, v.pageHref)
+	</div>
+}
+
+// rowsTable is the table itself.
+templ rowsTable(v listView, tick bool) {
+	@ui.Table(v.Res.Title) {
+		@ui.THead() {
+			<tr>
+				if tick {
+					@ui.Th() {
+						<span class="sr-only">Tick</span>
+					}
+				}
+				for _, c := range v.Res.Columns {
+					if c.Sort {
+						@ui.SortTh(c.Label, c.Key, v.Query.Sort, v.sortHref(c.Key))
+					} else {
+						@ui.Th() {
+							{ c.Label }
+						}
+					}
+				}
+			</tr>
+		}
+		@ui.TBody() {
+			for _, row := range v.Rows {
+				@ui.Tr() {
+					if tick {
+						@ui.Td() {
+							<input type="checkbox" name="id" value={ row.ID } aria-label={ "Tick row " + row.ID } class="size-4 rounded-sm border-control-line text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"/>
+						}
+					}
+					for i, c := range v.Res.Columns {
+						@ui.Td() {
+							if i == 0 && v.Res.Get != nil {
+								<a href={ templ.URL(v.Base + "/" + row.ID) } class={ textLink }>
+									@cell(c.Kind, row.Cells[c.Key], c.Badges[row.Cells[c.Key]], true)
+								</a>
+							} else {
+								@cell(c.Kind, row.Cells[c.Key], c.Badges[row.Cells[c.Key]], true)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// cell shows one value the way its kind asks. In a table long text is cut
+// short; the whole text is in its title.
+templ cell(kind CellKind, value string, badge ui.BadgeKind, inTable bool) {
+	switch kind {
+		case CellTime:
+			if value != "" {
+				<time datetime={ value } class="whitespace-nowrap">{ showTime(value) }</time>
+			}
+		case CellBadge:
+			if value != "" {
+				if badge == "" {
+					@ui.Badge(ui.BadgeNeutral) {
+						{ value }
+					}
+				} else {
+					@ui.Badge(badge) {
+						{ value }
+					}
+				}
+			}
+		case CellCode:
+			<code class="font-mono text-xs break-all">{ value }</code>
+		default:
+			if inTable {
+				<span class="block max-w-xs truncate" title={ value }>{ value }</span>
+			} else {
+				<span class="break-words whitespace-pre-wrap">{ value }</span>
+			}
+	}
+}
+
+// detailPage is one record: its facts, any further panels, and what can be
+// done to it.
+templ detailPage(v detailView) {
+	@ui.Breadcrumbs([]ui.NavItem{{Label: "Admin", Href: v.Root}, {Label: v.Res.Title, Href: v.Base}, {Label: v.Rec.Title}})
+	@ui.PageHeader(v.Rec.Title, "") {
+		if v.Res.Update != nil {
+			@ui.LinkButton(v.Base+"/"+v.Rec.ID+"/edit", ui.ButtonSecondary, false) {
+				Edit
+			}
+		}
+	}
+	if len(v.Rec.Details) > 0 {
+		@ui.Card() {
+			<dl class="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+				for _, d := range v.Rec.Details {
+					<dt class="text-sm font-medium text-ink-muted">{ d.Label }</dt>
+					<dd class="text-sm text-ink">
+						if d.Value == "" {
+							<span class="text-ink-faint">None</span>
+						} else {
+							@cell(d.Kind, d.Value, d.Badge, false)
+						}
+					</dd>
+				}
+			</dl>
+		}
+	}
+	for _, panel := range v.Rec.Panels {
+		@panel
+	}
+	if len(v.Actions) > 0 {
+		@ui.Card() {
+			<h2 class="mb-4 text-lg font-semibold text-ink">Actions</h2>
+			<div class="flex flex-col gap-4">
+				for _, act := range v.Actions {
+					<form
+						method="post"
+						action={ templ.URL(v.Base + "/" + v.Rec.ID + "/actions/" + act.Key) }
+						class="flex flex-wrap items-end gap-3"
+						if act.Confirm != "" {
+							{ ui.Confirm(act.Confirm)... }
+						}
+					>
+						if act.Input != "" {
+							<div class="w-full sm:w-96">
+								@ui.Field(ui.FieldProps{Name: "input-" + act.Key, Label: act.Input, Required: true})
+							</div>
+						}
+						@ui.Button(ui.ButtonProps{Kind: buttonKind(act)}) {
+							{ act.Label }
+						}
+					</form>
+				}
+			</div>
+		}
+	}
+}
+
+// editPage is a record's edit form.
+templ editPage(v editView) {
+	@ui.Breadcrumbs([]ui.NavItem{{Label: "Admin", Href: v.Root}, {Label: v.Res.Title, Href: v.Base}, {Label: v.Rec.Title, Href: v.Base + "/" + v.Rec.ID}, {Label: "Edit"}})
+	@ui.PageHeader("Edit "+v.Rec.Title, "")
+	if len(v.Problems) > 0 {
+		@ui.Alert(ui.AlertError) {
+			Nothing was saved. Fix the fields marked below and save again.
+		}
+	}
+	@ui.Card() {
+		<form method="post" action={ templ.URL(v.Base + "/" + v.Rec.ID) } class="flex max-w-xl flex-col gap-5">
+			for _, f := range v.Res.Fields {
+				switch f.Kind {
+					case FieldTextarea:
+						@ui.Textarea(ui.TextareaProps{Name: f.Key, Label: f.Label, Hint: f.Hint, Value: v.Values[f.Key], Error: v.Problems[f.Key], Required: f.Required})
+					case FieldSelect:
+						@ui.Select(ui.SelectProps{Name: f.Key, Label: f.Label, Hint: f.Hint, Value: v.Values[f.Key], Options: f.Options, Error: v.Problems[f.Key], Required: f.Required})
+					case FieldCheckbox:
+						<div class="flex flex-col gap-1">
+							@ui.Checkbox(f.Key, f.Label, v.Values[f.Key] == "true")
+							if f.Hint != "" {
+								<p class="text-sm text-ink-muted">{ f.Hint }</p>
+							}
+							if v.Problems[f.Key] != "" {
+								<p class="text-sm text-danger">{ v.Problems[f.Key] }</p>
+							}
+						</div>
+					case FieldNumber:
+						@ui.Field(ui.FieldProps{Name: f.Key, Label: f.Label, Hint: f.Hint, Value: v.Values[f.Key], Error: v.Problems[f.Key], Required: f.Required, Type: "number"})
+					default:
+						@ui.Field(ui.FieldProps{Name: f.Key, Label: f.Label, Hint: f.Hint, Value: v.Values[f.Key], Error: v.Problems[f.Key], Required: f.Required})
+				}
+			}
+			<div class="flex flex-wrap items-center gap-3">
+				@ui.Button(ui.ButtonProps{}) {
+					Save
+				}
+				<a href={ templ.URL(v.Base + "/" + v.Rec.ID) } class={ textLink + " text-sm" }>Cancel</a>
+			</div>
+		</form>
+	}
+}
+
+// Stats is a row of headline numbers.
+templ Stats(stats []Stat) {
+	<div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+		for _, s := range stats {
+			<div class="rounded-card border border-line bg-surface-raised p-5 shadow-control">
+				<p class="text-sm text-ink-muted">{ s.Label }</p>
+				<p class={ "mt-1 text-2xl font-semibold tracking-tight", templ.KV("text-danger", s.Warn), templ.KV("text-ink", !s.Warn) }>
+					if s.Href != "" {
+						<a href={ templ.URL(s.Href) } class="rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">{ s.Value }</a>
+					} else {
+						{ s.Value }
+					}
+				</p>
+				if s.Note != "" {
+					<p class="mt-1 text-xs text-ink-muted">{ s.Note }</p>
+				}
+			</div>
+		}
+	</div>
+}
+
+// Chart is a small bar chart drawn as SVG on the server: no script and no
+// chart library. Each bar carries its value as a tooltip, and the whole
+// chart is described in words for a screen reader.
+templ Chart(c ChartData) {
+	<figure class="rounded-card border border-line bg-surface-raised p-5 shadow-control">
+		<figcaption class="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+			<span class="text-sm font-medium text-ink">{ c.Title }</span>
+			<span class="text-sm text-ink-muted">
+				<span class="font-semibold text-ink">{ c.Total }</span>
+				if c.Note != "" {
+					{ " " + c.Note }
+				}
+			</span>
+		</figcaption>
+		if len(c.Points) == 0 {
+			<p class="text-sm text-ink-muted">Nothing to show yet.</p>
+		} else {
+			<svg viewBox={ viewBox() } preserveAspectRatio="none" role="img" aria-label={ c.label() } class="h-28 w-full">
+				for _, b := range c.bars() {
+					<rect x={ b.X } y={ b.Y } width={ b.W } height={ b.H } rx="1" class="fill-accent">
+						<title>{ b.Tip }</title>
+					</rect>
+				}
+				<line x1="0" x2={ num(chartW) } y1={ num(chartH) } y2={ num(chartH) } class="stroke-line-strong" stroke-width="1"></line>
+			</svg>
+			<div class="mt-2 flex justify-between text-xs text-ink-muted">
+				<span>{ c.first() }</span>
+				<span>{ c.last() }</span>
+			</div>
+		}
+	</figure>
+}
+
+// Panel is a titled card for a detail page's extra blocks.
+templ Panel(title string) {
+	@ui.Card() {
+		<h2 class="mb-4 text-lg font-semibold text-ink">{ title }</h2>
+		{ children... }
+	}
+}
