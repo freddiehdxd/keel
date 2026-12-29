@@ -147,3 +147,51 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// RecoverWith is Recover with a hook that is told about each panic, so a
+// site can raise an alert. It logs the panic and answers 500 exactly as
+// Recover does, then calls hook with the request and the recovered value.
+// The hook runs inside the panicking call, so debug.Stack still shows where
+// the panic came from. It must return quickly: the visitor's connection is
+// held open until it does. A hook that panics is logged and otherwise
+// ignored. The hook is not called for http.ErrAbortHandler. A nil hook makes
+// this the same as Recover.
+func RecoverWith(log *slog.Logger, hook func(r *http.Request, recovered any)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := record(w)
+			defer func() {
+				v := recover()
+				if v == nil {
+					return
+				}
+				if v == http.ErrAbortHandler {
+					panic(v)
+				}
+				log.LogAttrs(r.Context(), slog.LevelError, "panic in handler",
+					slog.Any("panic", v),
+					slog.String("method", r.Method),
+					slog.String("path", r.URL.Path),
+					slog.String("request_id", RequestIDFrom(r.Context())),
+					slog.String("stack", string(debug.Stack())),
+				)
+				if !rec.started {
+					Error(rec, r, http.StatusInternalServerError)
+				}
+				if hook == nil {
+					return
+				}
+				defer func() {
+					if again := recover(); again != nil {
+						log.LogAttrs(r.Context(), slog.LevelError, "the panic hook panicked",
+							slog.Any("panic", again),
+							slog.String("request_id", RequestIDFrom(r.Context())),
+						)
+					}
+				}()
+				hook(r, v)
+			}()
+			next.ServeHTTP(rec, r)
+		})
+	}
+}
