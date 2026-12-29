@@ -6,7 +6,8 @@
 // It is written from Stripe's API reference and has only the calls Keel
 // makes: create a customer, create and read a Checkout Session, open the
 // billing portal, read and cancel a subscription, read an invoice and read a
-// charge. It checks what Stripe checks about them: the secret key, that a
+// charge. It also answers at the addresses of the checkout page and the
+// portal, and notes that a browser came by. It checks what Stripe checks about them: the secret key, that a
 // customer or price exists, that a subscription checkout gets a recurring
 // price and a payment checkout does not, that required parameters are
 // there. Objects come back in the shape of the API version the SDK is built
@@ -61,6 +62,7 @@ type Server struct {
 	portals   int
 	replies   map[string]reply
 	requests  []Request
+	visits    []string
 	failNext  int
 }
 
@@ -217,6 +219,16 @@ func invalid(param, message string) *apiError {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	// The pages a customer's browser is sent to: the checkout and the
+	// billing portal. They need no key; the address is the secret.
+	if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/c/pay/") || strings.HasPrefix(r.URL.Path, "/p/session/")) {
+		s.mu.Lock()
+		s.visits = append(s.visits, r.URL.Path)
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<!DOCTYPE html><title>Stripe stand-in</title><p>This is where the customer would pay.</p>")
+		return
+	}
 	status, body := s.answer(r)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Request-Id", "req_"+randomID())
@@ -814,6 +826,15 @@ func (s *Server) SubscriptionStatus(subscriptionID string) string {
 		return sub.status
 	}
 	return ""
+}
+
+// Visits returns the paths of the hosted pages a browser has opened: the
+// checkout page of a session, "/c/pay/<id>", and the billing portal,
+// "/p/session/<id>".
+func (s *Server) Visits() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.visits...)
 }
 
 // Customers returns how many customers have been created.
