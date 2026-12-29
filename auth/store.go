@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/freddiehdxd/keel/db"
 )
@@ -243,3 +244,6 @@ func (s *Service) newDevice(ctx context.Context, q querier, userID int64) (strin
 	}
 	return token, nil
 }
+
+// isRedisNil reports whether err is Redis saying "no such key".
+func isRedisNil(err error) bool { return errors.Is(err, redis.Nil) }
