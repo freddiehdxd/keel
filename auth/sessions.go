@@ -62,19 +62,17 @@ func (s *Service) ttl(created time.Time) time.Duration {
 func (s *Service) createSession(ctx context.Context, userID int64, created, authAt time.Time, m Meta) (string, error) {
 	token := randomToken()
 	id := sessionID(token)
-	ua := m.UserAgent
-	if len(ua) > maxUserAgent {
-		ua = ua[:maxUserAgent]
-	}
 	now := s.now()
 	pipe := s.redis.TxPipeline()
+	// Times are kept in milliseconds so they can be compared with the
+	// account's sessions_valid_after.
 	pipe.HSet(ctx, s.sessionKey(id), map[string]any{
 		"uid":     userID,
-		"created": created.Unix(),
-		"seen":    now.Unix(),
-		"auth":    authAt.Unix(),
-		"ip":      m.IP,
-		"ua":      ua,
+		"created": created.UnixMilli(),
+		"seen":    now.UnixMilli(),
+		"auth":    authAt.UnixMilli(),
+		"ip":      cleanText(m.IP, 64),
+		"ua":      cleanText(m.UserAgent, maxUserAgent),
 		"pending": 0,
 	})
 	pipe.Expire(ctx, s.sessionKey(id), s.ttl(created))
@@ -105,9 +103,9 @@ func parseSession(id string, fields map[string]string) *Session {
 	return &Session{
 		ID:        id,
 		UserID:    uid,
-		CreatedAt: time.Unix(created, 0).UTC(),
-		LastSeen:  time.Unix(seen, 0).UTC(),
-		AuthAt:    time.Unix(auth, 0).UTC(),
+		CreatedAt: time.UnixMilli(created).UTC(),
+		LastSeen:  time.UnixMilli(seen).UTC(),
+		AuthAt:    time.UnixMilli(auth).UTC(),
 		IP:        fields["ip"],
 		UserAgent: fields["ua"],
 		Pending:   fields["pending"] == "1",
@@ -160,13 +158,15 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Session, *Us
 	if err != nil {
 		return nil, nil, ErrUnavailable
 	}
-	if u == nil || u.suspended {
+	// A session from before the password last changed is dead even if the
+	// session store was unreachable when it should have been deleted.
+	if u == nil || u.suspended || (u.validAfter != nil && sess.AuthAt.Before(u.validAfter.Truncate(time.Millisecond))) {
 		_ = s.dropSession(ctx, sess.UserID, id)
 		return nil, nil, ErrNoSession
 	}
 	if now := s.now(); now.Sub(sess.LastSeen) >= touchEvery {
 		pipe := s.redis.TxPipeline()
-		pipe.HSet(ctx, s.sessionKey(id), "seen", now.Unix())
+		pipe.HSet(ctx, s.sessionKey(id), "seen", now.UnixMilli())
 		pipe.Expire(ctx, s.sessionKey(id), s.ttl(sess.CreatedAt))
 		if _, err := pipe.Exec(ctx); err != nil {
 			return nil, nil, ErrUnavailable
@@ -194,7 +194,7 @@ func (s *Service) rotate(ctx context.Context, sess *Session, m Meta) (string, er
 
 // Logout ends the session with this token. A token that is not a session is
 // not an error.
-func (s *Service) Logout(ctx context.Context, token string) error {
+func (s *Service) Logout(ctx context.Context, token string, m Meta) error {
 	if !validToken(token) {
 		return nil
 	}
@@ -209,7 +209,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if err := s.dropSession(ctx, uid, id); err != nil {
 		return err
 	}
-	s.event(ctx, s.pool, &uid, "logout", Meta{}, nil)
+	s.event(ctx, s.pool, &uid, "logout", m, nil)
 	return nil
 }
 
@@ -269,7 +269,7 @@ func validSessionID(s string) bool {
 // EndSession ends one of the account's sessions, by the ID from Sessions. An
 // ID that is not one of this account's sessions is ignored, so one account
 // can never end another's session.
-func (s *Service) EndSession(ctx context.Context, u *User, id string) error {
+func (s *Service) EndSession(ctx context.Context, u *User, id string, m Meta) error {
 	if !validSessionID(id) {
 		return nil
 	}
@@ -283,13 +283,13 @@ func (s *Service) EndSession(ctx context.Context, u *User, id string) error {
 	if err := s.dropSession(ctx, u.ID, id); err != nil {
 		return err
 	}
-	s.event(ctx, s.pool, &u.ID, "session_ended", Meta{}, nil)
+	s.event(ctx, s.pool, &u.ID, "session_ended", m, nil)
 	return nil
 }
 
 // EndOtherSessions ends every session of the account except the one with
 // currentToken ("log out everywhere else").
-func (s *Service) EndOtherSessions(ctx context.Context, u *User, currentToken string) error {
+func (s *Service) EndOtherSessions(ctx context.Context, u *User, currentToken string, m Meta) error {
 	keep := ""
 	if validToken(currentToken) {
 		keep = sessionID(currentToken)
@@ -297,7 +297,7 @@ func (s *Service) EndOtherSessions(ctx context.Context, u *User, currentToken st
 	if err := s.endSessions(ctx, u.ID, keep); err != nil {
 		return err
 	}
-	s.event(ctx, s.pool, &u.ID, "sessions_ended", Meta{}, nil)
+	s.event(ctx, s.pool, &u.ID, "sessions_ended", m, nil)
 	return nil
 }
 

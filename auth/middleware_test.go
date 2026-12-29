@@ -201,3 +201,18 @@ func TestMetaFromRequest(t *testing.T) {
 		t.Fatalf("meta = %+v", got)
 	}
 }
+
+// A page rendered for a logged-in person must not be kept by a shared cache
+// and shown to someone else, even when the handler forgets to say so.
+func TestPagesForALoggedInVisitorAreNotCacheable(t *testing.T) {
+	w := newWorld(t)
+	w.signUp("p@example.com")
+	res := w.login("p@example.com", meta)
+	h := w.app()
+	if got := w.get(h, "/", res.SessionToken).Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("a public page rendered for a logged-in visitor: Cache-Control %q", got)
+	}
+	if got := w.get(h, "/", "").Header().Get("Cache-Control"); got != "" {
+		t.Fatalf("a page for a logged-out visitor was forced to %q", got)
+	}
+}

@@ -312,3 +312,139 @@ func TestPeekDoesNotCount(t *testing.T) {
 		t.Fatalf("Peek with Redis down: %v", err)
 	}
 }
+
+// Attempt checks and counts in one step, so many requests arriving at the
+// same moment cannot all slip through before any of them is counted.
+func TestAttemptReservesAtomically(t *testing.T) {
+	c := keeltest.NewRedis(t)
+	l := ratelimit.New(c)
+	ctx := context.Background()
+	b := ratelimit.Backoff{Free: 5, Base: 30 * time.Second, Max: time.Minute, Forget: time.Hour}
+	var allowed int64
+	var wg sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wait, err := l.Attempt(ctx, "login", "k", b)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if wait == 0 {
+				atomic.AddInt64(&allowed, 1)
+			}
+		}()
+	}
+	wg.Wait()
+	if allowed != 5 {
+		t.Fatalf("%d of 60 simultaneous attempts were let through, want exactly 5", allowed)
+	}
+	wait, err := l.Attempt(ctx, "login", "k", b)
+	if err != nil || wait <= 0 || wait > 30*time.Second {
+		t.Fatalf("after the free attempts: wait %v, err %v", wait, err)
+	}
+	// A refused attempt does not lengthen the wait.
+	if again, _ := l.Attempt(ctx, "login", "k", b); again > wait {
+		t.Fatalf("a refused attempt extended the wait from %v to %v", wait, again)
+	}
+	if err := l.Reset(ctx, "login", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if wait, _ := l.Attempt(ctx, "login", "k", b); wait != 0 {
+		t.Fatalf("after Reset: wait %v", wait)
+	}
+}
+
+func TestAttemptDoublesAfterEachWait(t *testing.T) {
+	c := keeltest.NewRedis(t)
+	l := ratelimit.New(c)
+	ctx := context.Background()
+	b := ratelimit.Backoff{Free: 2, Base: 200 * time.Millisecond, Max: time.Second, Forget: time.Minute}
+	l.Attempt(ctx, "x", "k", b)
+	l.Attempt(ctx, "x", "k", b) // the second starts a 200ms wait
+	first, _ := l.Attempt(ctx, "x", "k", b)
+	if first <= 0 || first > 200*time.Millisecond {
+		t.Fatalf("first wait = %v", first)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if wait, _ := l.Attempt(ctx, "x", "k", b); wait != 0 {
+		t.Fatalf("an attempt after the wait passed was refused: %v", wait)
+	}
+	second, _ := l.Attempt(ctx, "x", "k", b)
+	if second <= 200*time.Millisecond || second > 400*time.Millisecond {
+		t.Fatalf("second wait = %v, want it doubled to about 400ms", second)
+	}
+}
+
+func TestRefundGivesBackOneEvent(t *testing.T) {
+	c := keeltest.NewRedis(t)
+	l := ratelimit.New(c)
+	ctx := context.Background()
+	l.Allow(ctx, "x", "k", 2, time.Minute)
+	l.Allow(ctx, "x", "k", 2, time.Minute)
+	if res, _ := l.Peek(ctx, "x", "k", 2); res.Allowed {
+		t.Fatal("limit not reached")
+	}
+	if err := l.Refund(ctx, "x", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := l.Peek(ctx, "x", "k", 2); !res.Allowed || res.Remaining != 1 {
+		t.Fatalf("after one refund: %+v", res)
+	}
+	// Refunding more than was taken never goes below zero, and a refund on
+	// a key that does not exist creates nothing.
+	for i := 0; i < 5; i++ {
+		l.Refund(ctx, "x", "k")
+	}
+	if res, _ := l.Peek(ctx, "x", "k", 2); res.Remaining != 2 {
+		t.Fatalf("after extra refunds: %+v", res)
+	}
+	l.Refund(ctx, "x", "never-used")
+	if n, _ := c.Exists(ctx, c.Key("rl", "x")).Result(); n != 0 {
+		t.Fatal("a refund created a key")
+	}
+	if res, _ := l.Allow(ctx, "x", "never-used", 1, time.Minute); !res.Allowed {
+		t.Fatal("a refund on an unused key left it over the limit")
+	}
+}
+
+// One customer usually holds a whole /64 of IPv6 addresses. Counting each
+// address separately would let them step around every per-client limit.
+func TestIPKeyGroupsIPv6ByNetwork(t *testing.T) {
+	same := []string{"2001:db8:1:2::1", "2001:db8:1:2::ffff", "2001:db8:1:2:aaaa:bbbb:cccc:dddd"}
+	for _, ip := range same[1:] {
+		if ratelimit.IPKey(ip) != ratelimit.IPKey(same[0]) {
+			t.Errorf("%s and %s are in one /64 but got different keys", same[0], ip)
+		}
+	}
+	if ratelimit.IPKey("2001:db8:1:3::1") == ratelimit.IPKey(same[0]) {
+		t.Error("addresses in different /64 networks share a key")
+	}
+	if ratelimit.IPKey("203.0.113.9") != "203.0.113.9" || ratelimit.IPKey("203.0.113.9") == ratelimit.IPKey("203.0.113.10") {
+		t.Error("IPv4 addresses must be counted one by one")
+	}
+	if ratelimit.IPKey("::ffff:203.0.113.9") != "203.0.113.9" {
+		t.Errorf("an IPv4-mapped address: %q", ratelimit.IPKey("::ffff:203.0.113.9"))
+	}
+	for _, odd := range []string{"", "not-an-ip"} {
+		if ratelimit.IPKey(odd) != odd {
+			t.Errorf("IPKey(%q) = %q", odd, ratelimit.IPKey(odd))
+		}
+	}
+}
+
+func TestByIPCountsAnIPv6NetworkAsOneClient(t *testing.T) {
+	c := keeltest.NewRedis(t)
+	l := ratelimit.New(c)
+	h := web.ClientIP(l.ByIP("signup", 2, time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
+	var last int
+	for i := 0; i < 3; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, request("127.0.0.1:1000", "2001:db8:9:9::"+strconv.Itoa(i+1)))
+		last = rec.Code
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("three addresses in one /64 were treated as three clients: %d", last)
+	}
+}

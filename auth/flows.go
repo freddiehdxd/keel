@@ -14,7 +14,7 @@ import (
 
 // Limits used by the flows. Counters live in Redis under these names.
 const (
-	// limitLogin is the backoff for repeated failures from one client on one
+	// limitLogin is the backoff for repeated attempts from one client on one
 	// address.
 	limitLogin = "login"
 	// limitLoginAddress counts failures on one address from anywhere.
@@ -26,9 +26,10 @@ const (
 	limitEmailChangeMail = "email-change-mail"
 )
 
-// loginBackoff slows guessing from one client: the fifth failure in a row
-// starts a 30-second wait, and each further failure doubles it, up to 15
-// minutes. A day without failures starts the count over.
+// loginBackoff slows guessing from one client: the fifth attempt in a row
+// starts a 30-second wait, and each attempt allowed after a wait doubles the
+// next one, up to 15 minutes. A success clears it; a day without attempts
+// starts the count over.
 var loginBackoff = ratelimit.Backoff{Free: 5, Base: 30 * time.Second, Max: 15 * time.Minute, Forget: 24 * time.Hour}
 
 const (
@@ -51,7 +52,7 @@ func unavailable(err error) error {
 	case errors.As(err, &tooMany),
 		errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrInvalidToken), errors.Is(err, ErrWeakPassword),
 		errors.Is(err, ErrInvalidEmail), errors.Is(err, ErrRecentAuthRequired), errors.Is(err, ErrSuspended),
-		errors.Is(err, ErrNoSession):
+		errors.Is(err, ErrNoSession), errors.Is(err, ErrGoogleConflict), errors.Is(err, ErrGoogleUnverified):
 		return err
 	}
 	return ErrUnavailable
@@ -68,30 +69,24 @@ func (s *Service) mailAllowed(ctx context.Context, limit, key string) (bool, err
 	return res.Allowed, nil
 }
 
-// SignUp starts a registration. It returns nil whether or not the address
-// already has an account, so the caller always shows "check your email":
+// SignUp starts a registration for an email address. It returns nil whether
+// or not the address already has an account, so the caller always shows
+// "check your email":
 //
-//   - A new address gets a link that creates the account when it is used.
-//     Until then nothing exists for that address but a pending sign-up, so
-//     nobody can register someone else's address with a password of their
-//     own.
+//   - A new address gets a link. The account is created, and its password
+//     chosen, on the page that link opens. Nothing but the address is kept
+//     until then, so whoever starts a sign-up for someone else's address
+//     gains nothing: only the owner of the mailbox can open the link, and
+//     whoever opens it sets the password.
 //   - An address that already has an account gets an email saying so.
 //
-// The password is hashed in both cases, so the two take the same time. It
-// returns ErrInvalidEmail or an error wrapping ErrWeakPassword for input the
-// person can correct; neither depends on whether an account exists.
-func (s *Service) SignUp(ctx context.Context, email, password string, m Meta) error {
+// It returns ErrInvalidEmail for text that is not an address, which does not
+// depend on whether an account exists.
+func (s *Service) SignUp(ctx context.Context, email string, m Meta) error {
 	typed := strings.TrimSpace(email)
 	norm, err := NormalizeEmail(email)
 	if err != nil {
 		return err
-	}
-	if err := CheckPassword(password, norm); err != nil {
-		return err
-	}
-	hash, err := s.hasher.hash(ctx, password)
-	if err != nil {
-		return unavailable(err)
 	}
 	allowed, err := s.mailAllowed(ctx, limitSignUpMail, norm)
 	if err != nil {
@@ -101,7 +96,6 @@ func (s *Service) SignUp(ctx context.Context, email, password string, m Meta) er
 	if err != nil {
 		return ErrUnavailable
 	}
-	// One write in either branch, so they cost about the same.
 	if existing != nil {
 		s.event(ctx, s.pool, &existing.id, "signup_requested", m, map[string]any{"existing": true})
 		if allowed {
@@ -109,26 +103,61 @@ func (s *Service) SignUp(ctx context.Context, email, password string, m Meta) er
 		}
 		return nil
 	}
-	token, err := s.newToken(ctx, s.pool, purposeSignUp, nil, typed, norm, hash, signUpLinkLife)
+	s.event(ctx, s.pool, nil, "signup_requested", m, nil)
+	if !allowed {
+		return nil
+	}
+	token, err := s.newToken(ctx, s.pool, purposeSignUp, nil, typed, norm, signUpLinkLife)
 	if err != nil {
 		return ErrUnavailable
 	}
-	s.event(ctx, s.pool, nil, "signup_requested", m, nil)
-	if allowed {
-		s.notify.VerifySignUp(ctx, typed, token)
-	}
+	s.notify.VerifySignUp(ctx, typed, token)
 	return nil
 }
 
-// VerifySignUp completes a registration with the token from the emailed
-// link: it creates the account with the password given at that sign-up. The
+// SignUpEmail returns the address a sign-up link is for, so the page that
+// asks for a password can show it. It returns ErrInvalidToken if the link is
+// wrong, expired or used.
+func (s *Service) SignUpEmail(ctx context.Context, token string) (string, error) {
+	if !validToken(token) {
+		return "", ErrInvalidToken
+	}
+	var email string
+	err := s.pool.QueryRow(ctx, `
+		select coalesce(email, '') from keel.auth_tokens
+		where token_hash = $1 and purpose = $2 and used_at is null and expires_at > $3`,
+		tokenHash(token), purposeSignUp, s.now()).Scan(&email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrInvalidToken
+	}
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	return email, nil
+}
+
+// VerifySignUp completes a registration with the token from the emailed link
+// and the password chosen on the page it opened: it creates the account. The
 // link works once. It returns ErrInvalidToken if the link is wrong, expired
-// or used, or if the address got an account in the meantime. The person then
-// logs in; verifying does not log them in.
-func (s *Service) VerifySignUp(ctx context.Context, token string, m Meta) error {
+// or used, or if the address got an account in the meantime, and an error
+// wrapping ErrWeakPassword for a password that cannot be used, in which case
+// the link stays valid. The person then logs in; this does not log them in.
+func (s *Service) VerifySignUp(ctx context.Context, token, password string, m Meta) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		t, err := s.useToken(ctx, tx, purposeSignUp, token)
+		// Lock the link first, so the password is judged before the link is
+		// spent and two requests cannot both use it.
+		t, err := s.peekToken(ctx, tx, purposeSignUp, token)
 		if err != nil {
+			return err
+		}
+		if err := CheckPassword(password, t.norm); err != nil {
+			return err
+		}
+		hash, err := s.hasher.hash(ctx, password)
+		if err != nil {
+			return err
+		}
+		if _, err := s.useToken(ctx, tx, purposeSignUp, token); err != nil {
 			return err
 		}
 		var id int64
@@ -136,12 +165,16 @@ func (s *Service) VerifySignUp(ctx context.Context, token string, m Meta) error 
 			insert into keel.users (email, email_normalized, password_hash, created_at, updated_at)
 			values ($1, $2, $3, $4, $4)
 			on conflict (email_normalized) do nothing
-			returning id`, t.email, t.norm, t.passwordHash, s.now()).Scan(&id)
+			returning id`, t.email, t.norm, hash, s.now()).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The address was registered through another link meanwhile.
 			return ErrInvalidToken
 		}
 		if err != nil {
+			return err
+		}
+		// Other pending links for the address are useless now.
+		if _, err := tx.Exec(ctx, `update keel.auth_tokens set used_at = $2 where purpose = $3 and email_normalized = $1 and used_at is null`, t.norm, s.now(), purposeSignUp); err != nil {
 			return err
 		}
 		s.event(ctx, tx, &id, "signup_verified", m, nil)
@@ -166,16 +199,19 @@ type LoginResult struct {
 //
 // A wrong address and a wrong password both return exactly
 // ErrInvalidCredentials, and an address with no account costs one password
-// hash like any other. Repeated failures are slowed in two ways, both applied
-// identically whether or not the address has an account:
+// hash like any other. Attempts are limited in two ways, both applied
+// identically whether or not the address has an account, and both counted
+// before the password is looked at, so a burst of simultaneous guesses
+// cannot get ahead of the count:
 //
-//   - per address and client IP: after five failures in a row the wait
-//     doubles each time, up to fifteen minutes, and attempts during the wait
-//     are refused without looking at the password;
+//   - per address and client (one IPv4 address or one IPv6 /64): the fifth
+//     attempt in a row starts a wait that doubles each time, up to fifteen
+//     minutes, and attempts during a wait are refused outright. A success
+//     clears it.
 //   - per address from anywhere: after 20 failures in an hour, logins are
-//     refused unless the browser carries a device cookie of that account, so
-//     a guessing attack spread over many machines cannot lock the owner out
-//     of a browser they have used before.
+//     refused unless the browser carries a device cookie of that account,
+//     so a guessing attack spread over many machines cannot lock the owner
+//     out of a browser they have used before.
 //
 // Both return *TooManyAttemptsError. A correct password on a suspended
 // account returns ErrSuspended.
@@ -186,9 +222,10 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 		// was typed, so the answer and the time taken stay the same.
 		norm = strings.ToLower(strings.TrimSpace(email))
 	}
-	pair := norm + "\x00" + m.IP
+	pair := norm + "\x00" + ratelimit.IPKey(m.IP)
 
-	wait, err := s.limits.Wait(ctx, limitLogin, pair)
+	// Count this attempt for the client before doing any work.
+	wait, err := s.limits.Attempt(ctx, limitLogin, pair, loginBackoff)
 	if err != nil {
 		return LoginResult{}, ErrUnavailable
 	}
@@ -208,14 +245,14 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 			return LoginResult{}, ErrUnavailable
 		}
 	}
-	if !known {
-		res, err := s.limits.Peek(ctx, limitLoginAddress, norm, addressFailureLimit)
-		if err != nil {
-			return LoginResult{}, ErrUnavailable
-		}
-		if !res.Allowed {
-			return LoginResult{}, &TooManyAttemptsError{RetryAfter: res.RetryAfter}
-		}
+	// Take one of the address's hourly failures now and give it back on
+	// success. A browser the account has used before is not held to it.
+	res, err := s.limits.Allow(ctx, limitLoginAddress, norm, addressFailureLimit, time.Hour)
+	if err != nil {
+		return LoginResult{}, ErrUnavailable
+	}
+	if !known && !res.Allowed {
+		return LoginResult{}, &TooManyAttemptsError{RetryAfter: res.RetryAfter}
 	}
 
 	stored := s.dummyHash
@@ -227,18 +264,16 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 		return LoginResult{}, ErrUnavailable
 	}
 	if err != nil || !ok || u == nil || u.passwordHash == "" {
-		if _, err := s.limits.Fail(ctx, limitLogin, pair, loginBackoff); err != nil {
-			return LoginResult{}, ErrUnavailable
-		}
-		if _, err := s.limits.Allow(ctx, limitLoginAddress, norm, addressFailureLimit, time.Hour); err != nil {
-			return LoginResult{}, ErrUnavailable
-		}
 		var uid *int64
 		if u != nil {
 			uid = &u.id
 		}
 		s.event(ctx, s.pool, uid, "login_failed", m, nil)
 		return LoginResult{}, ErrInvalidCredentials
+	}
+	// The password was right: this attempt is not a failure.
+	if err := s.limits.Refund(ctx, limitLoginAddress, norm); err != nil {
+		return LoginResult{}, ErrUnavailable
 	}
 	if u.suspended {
 		s.event(ctx, s.pool, &u.id, "login_refused_suspended", m, nil)
@@ -274,7 +309,7 @@ func (s *Service) startSession(ctx context.Context, u *userRow, deviceKnown bool
 	if _, err := s.pool.Exec(ctx, `update keel.users set last_login_at = $2 where id = $1`, u.id, now); err != nil {
 		return LoginResult{}, ErrUnavailable
 	}
-	if err := s.limits.Reset(ctx, limitLogin, u.norm+"\x00"+m.IP); err != nil {
+	if err := s.limits.Reset(ctx, limitLogin, u.norm+"\x00"+ratelimit.IPKey(m.IP)); err != nil {
 		return LoginResult{}, ErrUnavailable
 	}
 	s.event(ctx, s.pool, &u.id, "login", m, map[string]any{"method": method, "new_device": !deviceKnown})
@@ -303,7 +338,6 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string, m Meta
 		return ErrUnavailable
 	}
 	if u == nil || u.suspended {
-		// One write here too, to match the other branch.
 		s.event(ctx, s.pool, nil, "password_reset_requested", m, map[string]any{"sent": false})
 		return nil
 	}
@@ -311,7 +345,7 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string, m Meta
 		s.event(ctx, s.pool, &u.id, "password_reset_requested", m, map[string]any{"sent": false})
 		return nil
 	}
-	token, err := s.newToken(ctx, s.pool, purposeReset, &u.id, "", "", "", shortLinkLife)
+	token, err := s.newToken(ctx, s.pool, purposeReset, &u.id, "", "", shortLinkLife)
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -320,31 +354,28 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string, m Meta
 	return nil
 }
 
-// ResetPassword sets a new password with the token from a reset link, ends
-// every session of the account, and clears the login limits for it. It
-// returns ErrInvalidToken for a wrong, expired or used link, and an error
-// wrapping ErrWeakPassword for a password that cannot be used, in which case
-// the link stays valid.
+// ResetPassword sets a new password with the token from a reset link. In
+// the same transaction it makes everything issued under the old password
+// worthless: every session, every device cookie and every other emailed
+// link of the account, including a pending email change. It then clears the
+// login limits for the address. It returns ErrInvalidToken for a wrong,
+// expired or used link, and an error wrapping ErrWeakPassword for a password
+// that cannot be used, in which case the link stays valid.
+//
+// If the session store cannot be reached, the password is still changed and
+// the old sessions are still dead (see sessions_valid_after); the error
+// returned is ErrUnavailable.
 func (s *Service) ResetPassword(ctx context.Context, token, newPassword string, m Meta) error {
-	if !validToken(token) {
-		return ErrInvalidToken
-	}
 	var u *userRow
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Lock the token row first, so the password is checked before the
-		// link is spent and two requests cannot both use it.
-		var userID int64
-		err := tx.QueryRow(ctx, `
-			select user_id from keel.auth_tokens
-			where token_hash = $1 and purpose = $2 and used_at is null and expires_at > $3 and user_id is not null
-			for update`, tokenHash(token), purposeReset, s.now()).Scan(&userID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvalidToken
-		}
+		t, err := s.peekToken(ctx, tx, purposeReset, token)
 		if err != nil {
 			return err
 		}
-		if u, err = userByID(ctx, tx, userID); err != nil {
+		if t.userID == nil {
+			return ErrInvalidToken
+		}
+		if u, err = userByID(ctx, tx, *t.userID); err != nil {
 			return err
 		}
 		if u == nil {
@@ -357,22 +388,20 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string, 
 		if err != nil {
 			return err
 		}
-		if _, err := s.useToken(ctx, tx, purposeReset, token); err != nil {
+		if _, err := tx.Exec(ctx, `update keel.users set password_hash = $2, updated_at = $3 where id = $1`, u.id, hash, s.now()); err != nil {
 			return err
 		}
-		// Any other reset links for the account die with this one.
-		if _, err := tx.Exec(ctx, `update keel.auth_tokens set used_at = $2 where user_id = $1 and purpose = $3 and used_at is null`, userID, s.now(), purposeReset); err != nil {
+		// This also marks the reset link itself as used.
+		if err := s.revokeCredentials(ctx, tx, u.id, ""); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `update keel.users set password_hash = $2, updated_at = $3 where id = $1`, userID, hash, s.now()); err != nil {
-			return err
-		}
-		s.event(ctx, tx, &userID, "password_reset_completed", m, nil)
+		s.event(ctx, tx, &u.id, "password_reset_completed", m, nil)
 		return nil
 	})
 	if err != nil {
 		return unavailable(err)
 	}
+	s.notify.PasswordChanged(ctx, u.email)
 	if err := s.endSessions(ctx, u.id, ""); err != nil {
 		return err
 	}
@@ -380,10 +409,9 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string, 
 	if err := s.limits.Reset(ctx, limitLoginAddress, u.norm); err != nil {
 		return ErrUnavailable
 	}
-	if err := s.limits.Reset(ctx, limitLogin, u.norm+"\x00"+m.IP); err != nil {
+	if err := s.limits.Reset(ctx, limitLogin, u.norm+"\x00"+ratelimit.IPKey(m.IP)); err != nil {
 		return ErrUnavailable
 	}
-	s.notify.PasswordChanged(ctx, u.email)
 	return nil
 }
 
@@ -410,9 +438,10 @@ func (s *Service) recent(ctx context.Context, token string) (*Session, *userRow,
 
 // ConfirmIdentity re-checks the logged-in person's password before a
 // sensitive action and returns a new session token, which replaces the old
-// one. Wrong passwords are slowed the same way failed logins are, so a
-// stolen session cannot be used to guess the password. An account without a
-// password confirms by going through Google again instead.
+// one. Attempts are counted before the password is looked at and slowed the
+// same way logins are, so a stolen session cannot be used to guess the
+// password. An account without a password confirms by going through Google
+// again instead.
 func (s *Service) ConfirmIdentity(ctx context.Context, sessionToken, password string, m Meta) (string, error) {
 	sess, _, err := s.Authenticate(ctx, sessionToken)
 	if err != nil {
@@ -423,7 +452,7 @@ func (s *Service) ConfirmIdentity(ctx context.Context, sessionToken, password st
 		return "", ErrUnavailable
 	}
 	key := "confirm\x00" + strconv.FormatInt(u.id, 10)
-	wait, err := s.limits.Wait(ctx, limitLogin, key)
+	wait, err := s.limits.Attempt(ctx, limitLogin, key, loginBackoff)
 	if err != nil {
 		return "", ErrUnavailable
 	}
@@ -439,9 +468,6 @@ func (s *Service) ConfirmIdentity(ctx context.Context, sessionToken, password st
 		return "", ErrUnavailable
 	}
 	if err != nil || !ok || u.passwordHash == "" {
-		if _, err := s.limits.Fail(ctx, limitLogin, key, loginBackoff); err != nil {
-			return "", ErrUnavailable
-		}
 		s.event(ctx, s.pool, &u.id, "identity_confirm_failed", m, nil)
 		return "", ErrInvalidCredentials
 	}
@@ -457,10 +483,11 @@ func (s *Service) ConfirmIdentity(ctx context.Context, sessionToken, password st
 }
 
 // ChangePassword sets a new password for the logged-in account. It needs a
-// recent login (ErrRecentAuthRequired otherwise). On success every other
-// session ends, the current one continues under the new token returned, and
-// the owner is told by email. An account without a password sets its first
-// one this way.
+// recent login (ErrRecentAuthRequired otherwise). On success everything
+// issued under the old password stops working: every other session, every
+// other browser's device cookie, and every emailed link of the account. The
+// current session continues under the new token returned, and the owner is
+// told by email. An account without a password sets its first one this way.
 func (s *Service) ChangePassword(ctx context.Context, sessionToken, newPassword string, m Meta) (string, error) {
 	sess, u, err := s.recent(ctx, sessionToken)
 	if err != nil {
@@ -473,9 +500,22 @@ func (s *Service) ChangePassword(ctx context.Context, sessionToken, newPassword 
 	if err != nil {
 		return "", unavailable(err)
 	}
-	if _, err := s.pool.Exec(ctx, `update keel.users set password_hash = $2, updated_at = $3 where id = $1`, u.id, hash, s.now()); err != nil {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `update keel.users set password_hash = $2, updated_at = $3 where id = $1`, u.id, hash, s.now()); err != nil {
+			return err
+		}
+		if err := s.revokeCredentials(ctx, tx, u.id, m.Device); err != nil {
+			return err
+		}
+		s.event(ctx, tx, &u.id, "password_changed", m, nil)
+		return nil
+	})
+	if err != nil {
 		return "", ErrUnavailable
 	}
+	s.notify.PasswordChanged(ctx, u.email)
+	// The new session is authenticated now, which is not before the cut-off
+	// just written, so it alone survives.
 	fresh, err := s.rotate(ctx, sess, m)
 	if err != nil {
 		return "", err
@@ -483,8 +523,6 @@ func (s *Service) ChangePassword(ctx context.Context, sessionToken, newPassword 
 	if err := s.endSessions(ctx, u.id, sessionID(fresh)); err != nil {
 		return "", err
 	}
-	s.event(ctx, s.pool, &u.id, "password_changed", m, nil)
-	s.notify.PasswordChanged(ctx, u.email)
 	return fresh, nil
 }
 
@@ -492,8 +530,9 @@ func (s *Service) ChangePassword(ctx context.Context, sessionToken, newPassword 
 // needs a recent login. The new address gets a confirmation link, valid for
 // an hour; nothing changes until it is used. If the new address belongs to
 // another account the answer is the same, and that address's owner is told
-// instead. It returns ErrInvalidEmail for text that is not an address or is
-// already the account's address.
+// instead. At most three such emails are sent per account per hour. It
+// returns ErrInvalidEmail for text that is not an address or is already the
+// account's address.
 func (s *Service) RequestEmailChange(ctx context.Context, sessionToken, newEmail string, m Meta) error {
 	_, u, err := s.recent(ctx, sessionToken)
 	if err != nil {
@@ -523,7 +562,7 @@ func (s *Service) RequestEmailChange(ctx context.Context, sessionToken, newEmail
 		s.notify.AccountExists(ctx, other.email)
 		return nil
 	}
-	token, err := s.newToken(ctx, s.pool, purposeEmailChange, &u.id, typed, norm, "", shortLinkLife)
+	token, err := s.newToken(ctx, s.pool, purposeEmailChange, &u.id, typed, norm, shortLinkLife)
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -532,17 +571,25 @@ func (s *Service) RequestEmailChange(ctx context.Context, sessionToken, newEmail
 }
 
 // ConfirmEmailChange completes an email change with the token from the link
-// sent to the new address, and tells the old address. It returns
-// ErrInvalidToken if the link is wrong, expired or used, or if the new
-// address got an account in the meantime.
-func (s *Service) ConfirmEmailChange(ctx context.Context, token string, m Meta) error {
+// sent to the new address, and tells the old address. The request must come
+// from a live session of the same account: the link alone is not enough, so
+// someone who was logged in earlier and has since been logged out cannot
+// finish a change they started. It returns ErrNoSession when nobody is
+// logged in, and ErrInvalidToken if the link is wrong, expired, used, for
+// another account, or if the new address got an account in the meantime. A
+// refused attempt does not use the link up.
+func (s *Service) ConfirmEmailChange(ctx context.Context, sessionToken, token string, m Meta) error {
+	sess, _, err := s.Authenticate(ctx, sessionToken)
+	if err != nil {
+		return err
+	}
 	var oldEmail string
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		t, err := s.useToken(ctx, tx, purposeEmailChange, token)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		t, err := s.peekToken(ctx, tx, purposeEmailChange, token)
 		if err != nil {
 			return err
 		}
-		if t.userID == nil {
+		if t.userID == nil || *t.userID != sess.UserID {
 			return ErrInvalidToken
 		}
 		u, err := userByID(ctx, tx, *t.userID)
@@ -553,6 +600,9 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, token string, m Meta) 
 			return ErrInvalidToken
 		}
 		oldEmail = u.email
+		if _, err := s.useToken(ctx, tx, purposeEmailChange, token); err != nil {
+			return err
+		}
 		// A savepoint lets the duplicate-address case be reported cleanly.
 		err = pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
 			_, err := sp.Exec(ctx, `update keel.users set email = $2, email_normalized = $3, updated_at = $4 where id = $1`, u.id, t.email, t.norm, s.now())
@@ -601,6 +651,8 @@ func (s *Service) DeleteAccount(ctx context.Context, sessionToken string, m Meta
 		// account is intact; say so without the hook's own wording.
 		return ErrUnavailable
 	}
+	// With the user row gone no session can authenticate, even if this
+	// cleanup of the session store fails.
 	return s.endSessions(ctx, u.id, "")
 }
 

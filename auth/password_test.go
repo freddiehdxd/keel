@@ -205,6 +205,10 @@ func TestNormalizeEmail(t *testing.T) {
 		strings.Repeat("a", 65) + "@example.com", "person@" + strings.Repeat("b", 64) + ".com",
 		strings.Repeat("a", 64) + "@" + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 63) + ".com",
 		"person@[127.0.0.1]", `"quoted local"@example.com`,
+		// Letters outside ASCII: mail to them cannot be delivered without
+		// extensions most servers lack, and some look or lower-case like
+		// ASCII letters (the Kelvin sign becomes "k").
+		"\u212Aevin@example.com", "jos\u00e9@example.com", "person@ex\u00e4mple.com", "p\u0435rson@example.com",
 	}
 	for _, in := range bad {
 		if got, err := NormalizeEmail(in); !errors.Is(err, ErrInvalidEmail) {

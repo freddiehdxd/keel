@@ -125,6 +125,9 @@ type Notifier interface {
 	ConfirmEmailChange(ctx context.Context, toNew, token string)
 	// EmailChanged tells the old address that the account's email changed.
 	EmailChanged(ctx context.Context, toOld string)
+	// GoogleLinked tells the owner that a Google account can now log in to
+	// their account.
+	GoogleLinked(ctx context.Context, to string)
 }
 
 // Options are the settings of a Service. The zero value is the default.
@@ -213,10 +216,13 @@ func (s *Service) OnDelete(fn func(ctx context.Context, tx pgx.Tx, userID int64)
 //
 // It accepts a plain address only (no display name, no quoted local part, no
 // address literal), with a domain that has at least one dot, and returns
-// ErrInvalidEmail for anything else.
+// ErrInvalidEmail for anything else. Only ASCII is accepted: mail to
+// addresses with other letters cannot be delivered without extensions most
+// servers lack, and some of those letters lower-case to, or look like, ASCII
+// ones, which would let two different addresses pass for the same account.
 func NormalizeEmail(s string) (string, error) {
 	s = strings.TrimSpace(s)
-	if s == "" || len(s) > 254 || strings.ContainsFunc(s, func(r rune) bool { return r <= 0x20 || r == 0x7f }) {
+	if s == "" || len(s) > 254 || strings.ContainsFunc(s, func(r rune) bool { return r <= 0x20 || r >= 0x7f }) {
 		return "", ErrInvalidEmail
 	}
 	if strings.ContainsAny(s, `"<>(),;:[]\`) {

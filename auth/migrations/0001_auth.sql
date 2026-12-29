@@ -13,12 +13,16 @@ create table keel.users (
 	role             text        not null default 'user' check (role in ('user', 'admin')),
 	suspended_at     timestamptz,
 	last_login_at    timestamptz,
+	-- Sessions whose last proof of identity is older than this are dead,
+	-- whatever the session store says. Set when the password changes.
+	sessions_valid_after timestamptz,
 	created_at       timestamptz not null default now(),
 	updated_at       timestamptz not null default now()
 );
 
 -- Single-use links: a pending sign-up, a password reset, an email change.
--- Only the SHA-256 of a token is stored.
+-- Only the SHA-256 of a token is stored. A pending sign-up holds an address
+-- and nothing else: the password is chosen when the link is used.
 create table keel.auth_tokens (
 	id               bigint generated always as identity primary key,
 	purpose          text        not null check (purpose in ('signup', 'reset', 'email_change')),
@@ -28,8 +32,6 @@ create table keel.auth_tokens (
 	-- signup: the address being registered. email_change: the new address.
 	email            text,
 	email_normalized text,
-	-- signup only: the hash that becomes the account's password.
-	password_hash    text,
 	expires_at       timestamptz not null,
 	used_at          timestamptz,
 	created_at       timestamptz not null default now()

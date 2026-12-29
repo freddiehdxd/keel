@@ -28,6 +28,13 @@ const (
 // account, so it cannot be used to log in.
 var ErrGoogleUnverified = errors.New("Google did not confirm an email address for that account")
 
+// ErrGoogleConflict means the address already has an account that this
+// Google account may not be attached to automatically: either the account is
+// already linked to a different Google account, or Google does not run the
+// address's mailbox and so cannot vouch that it still belongs to the same
+// person. The person logs in with their password instead.
+var ErrGoogleConflict = errors.New("that email address already has an account; log in with its password")
+
 // GoogleConfig holds the settings for "Continue with Google".
 type GoogleConfig struct {
 	// ClientID and ClientSecret come from the OAuth client created in the
@@ -122,6 +129,23 @@ type googleProfile struct {
 	Sub           string `json:"sub"`
 	Email         string `json:"email"`
 	EmailVerified any    `json:"email_verified"`
+	// HD is the Google Workspace domain the account belongs to, if any.
+	HD string `json:"hd"`
+}
+
+// authoritative reports whether Google runs the mailbox for norm, a
+// normalised address: a gmail.com address, or an address in the account's
+// own Google Workspace domain. Only then does "verified" keep meaning that
+// the Google account and the mailbox belong to the same person. For any
+// other address it is a fact about the past: the mailbox may have changed
+// hands since the Google account verified it.
+func (p googleProfile) authoritative(norm string) bool {
+	_, domain, _ := strings.Cut(norm, "@")
+	switch domain {
+	case "gmail.com", "googlemail.com":
+		return true
+	}
+	return p.HD != "" && strings.EqualFold(p.HD, domain)
 }
 
 // verified reports whether Google confirmed the address. Google sends a
@@ -188,9 +212,13 @@ func (s *Service) GoogleCallback(ctx context.Context, stateCookie, state, code s
 		return LoginResult{}, ErrGoogleUnverified
 	}
 
-	u, err := s.googleAccount(ctx, profile.Sub, strings.TrimSpace(profile.Email), norm, m)
+	u, linked, err := s.googleAccount(ctx, profile, norm, m)
 	if err != nil {
 		return LoginResult{}, err
+	}
+	if linked {
+		// A new way into the account was added: tell its owner.
+		s.notify.GoogleLinked(ctx, u.email)
 	}
 	if u.suspended {
 		s.event(ctx, s.pool, &u.id, "login_refused_suspended", m, nil)
@@ -238,41 +266,61 @@ func (s *Service) googleProfile(ctx context.Context, accessToken string) (google
 	return p, nil
 }
 
-// googleAccount finds or creates the account for a Google profile: first by
-// the Google account's permanent ID, then by address (linking it), and
-// otherwise a new account without a password. Accounts exist only for
-// verified addresses, and Google has verified this one, so linking by
-// address cannot hand an account to a stranger.
-func (s *Service) googleAccount(ctx context.Context, sub, email, norm string, m Meta) (*userRow, error) {
-	var u *userRow
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+// googleAccount finds or creates the account for a Google profile.
+//
+//   - An account already linked to this Google account (by its permanent
+//     ID) is returned.
+//   - Otherwise, an account with the same address is linked, but only when
+//     it has no Google account yet and Google runs the address's mailbox
+//     (see authoritative). In every other case the answer is
+//     ErrGoogleConflict: a linked Google identity is never replaced, and a
+//     Google account that merely once verified an outside address is never
+//     attached to an existing account.
+//   - With no account for the address, one is created without a password.
+//
+// linked reports whether an existing account gained the Google identity.
+func (s *Service) googleAccount(ctx context.Context, p googleProfile, norm string, m Meta) (u *userRow, linked bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		if u, err = scanUser(tx.QueryRow(ctx, `select `+userColumns+` from keel.users where google_sub = $1`, sub)); err != nil || u != nil {
+		if u, err = scanUser(tx.QueryRow(ctx, `select `+userColumns+` from keel.users where google_sub = $1`, p.Sub)); err != nil || u != nil {
 			return err
 		}
 		if u, err = userByEmail(ctx, tx, norm); err != nil {
 			return err
 		}
 		if u != nil {
-			if _, err := tx.Exec(ctx, `update keel.users set google_sub = $2, updated_at = $3 where id = $1`, u.id, sub, s.now()); err != nil {
+			if u.googleSub != "" || !p.authoritative(norm) {
+				s.event(ctx, tx, &u.id, "google_link_refused", m, nil)
+				return ErrGoogleConflict
+			}
+			if _, err := tx.Exec(ctx, `update keel.users set google_sub = $2, updated_at = $3 where id = $1 and google_sub is null`, u.id, p.Sub, s.now()); err != nil {
 				return err
 			}
-			u.googleSub = sub
+			u.googleSub = p.Sub
+			linked = true
 			s.event(ctx, tx, &u.id, "google_linked", m, nil)
 			return nil
 		}
 		u, err = scanUser(tx.QueryRow(ctx, `
 			insert into keel.users (email, email_normalized, google_sub, created_at, updated_at)
 			values ($1, $2, $3, $4, $4)
-			returning `+userColumns, email, norm, sub, s.now()))
+			returning `+userColumns, strings.TrimSpace(p.Email), norm, p.Sub, s.now()))
 		if err != nil {
 			return err
 		}
 		s.event(ctx, tx, &u.id, "signup_verified", m, map[string]any{"method": "google"})
 		return nil
 	})
-	if err != nil {
-		return nil, ErrUnavailable
+	if errors.Is(err, ErrGoogleConflict) {
+		// The refusal event was written inside the transaction that is now
+		// rolled back; write it again outside.
+		if u != nil {
+			s.event(ctx, s.pool, &u.id, "google_link_refused", m, nil)
+		}
+		return nil, false, ErrGoogleConflict
 	}
-	return u, nil
+	if err != nil {
+		return nil, false, ErrUnavailable
+	}
+	return u, linked, nil
 }

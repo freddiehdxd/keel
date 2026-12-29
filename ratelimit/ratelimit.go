@@ -16,6 +16,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -161,6 +162,89 @@ if left < 0 then return 0 end
 return left
 `)
 
+// attemptScript refuses while a wait is running; otherwise it counts the
+// attempt and, from the Free-th attempt on, starts the next wait. Checking
+// and counting happen in one step, so attempts arriving together cannot all
+// be let through before any of them is counted.
+var attemptScript = redis.NewScript(`
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+local till = redis.call('HGET', KEYS[1], 'until')
+if till and tonumber(till) > now then
+	return tonumber(till) - now
+end
+local n = redis.call('HINCRBY', KEYS[1], 'n', 1)
+local free, base, cap, forget = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4])
+if n >= free then
+	local doublings = n - free
+	if doublings > 40 then doublings = 40 end
+	local wait = base * (2 ^ doublings)
+	if wait > cap then wait = cap end
+	redis.call('HSET', KEYS[1], 'until', now + wait)
+end
+redis.call('PEXPIRE', KEYS[1], forget)
+return 0
+`)
+
+// Attempt asks whether key may try now under the backoff called name, and
+// counts the try if so. It returns zero when the attempt may go ahead, or
+// how long is left to wait. The Free-th attempt in a row is allowed and
+// starts a wait of Base; each attempt allowed after a wait doubles the next
+// one, up to Max. Call Reset when an attempt succeeds.
+//
+// Use it before the work being protected, such as checking a password:
+// because the check and the count are one atomic step, a burst of
+// simultaneous attempts cannot get more than Free of them through.
+func (l *Limiter) Attempt(ctx context.Context, name, key string, b Backoff) (time.Duration, error) {
+	ms, err := attemptScript.Run(ctx, l.c, []string{l.redisKey("bo", name, key)},
+		max(1, b.Free), b.Base.Milliseconds(), b.Max.Milliseconds(), b.Forget.Milliseconds()).Int64()
+	if err != nil {
+		return 0, ErrUnavailable
+	}
+	return time.Duration(ms) * time.Millisecond, nil
+}
+
+// refundScript takes one event back off a counter, never below zero, and
+// never creates a key.
+var refundScript = redis.NewScript(`
+local n = redis.call('GET', KEYS[1])
+if n and tonumber(n) > 0 then
+	return redis.call('DECR', KEYS[1])
+end
+return 0
+`)
+
+// Refund gives back one event recorded by Allow for key under name. Use it
+// when an event was counted up front and turned out not to deserve
+// counting, such as a login attempt that succeeded.
+func (l *Limiter) Refund(ctx context.Context, name, key string) error {
+	if err := refundScript.Run(ctx, l.c, []string{l.redisKey("rl", name, key)}).Err(); err != nil {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+// IPKey returns the key to count a client IP under. An IPv4 address is
+// counted by itself. An IPv6 address is counted by its /64 network, because
+// one customer normally holds a whole /64 and could otherwise use a new
+// address for every request. Text that is not an IP address is returned
+// unchanged.
+func IPKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.Prefix(64)
+	if err != nil {
+		return addr.String()
+	}
+	return prefix.Masked().String()
+}
+
 // Fail records a failure for key under name and returns the wait that now
 // applies (zero while still within the free failures).
 func (l *Limiter) Fail(ctx context.Context, name, key string, b Backoff) (time.Duration, error) {
@@ -182,15 +266,16 @@ func (l *Limiter) Wait(ctx context.Context, name, key string) (time.Duration, er
 	return time.Duration(ms) * time.Millisecond, nil
 }
 
-// ByIP returns middleware that allows each client IP limit requests per
-// window on the routes it wraps. name tells limits apart; use a different
+// ByIP returns middleware that allows each client limit requests per window
+// on the routes it wraps. A client is one IPv4 address or one IPv6 /64
+// network (see IPKey). name tells limits apart; use a different
 // one for each group of routes. A request over the limit gets 429 with a
 // Retry-After header. If Redis cannot be reached the request gets 503.
 //
 // It reads the address stored by web.ClientIP, which must run first.
 func (l *Limiter) ByIP(name string, limit int, window time.Duration) func(http.Handler) http.Handler {
 	return l.ByKey(name, limit, window, func(r *http.Request) string {
-		return web.ClientIPFrom(r.Context())
+		return IPKey(web.ClientIPFrom(r.Context()))
 	})
 }
 

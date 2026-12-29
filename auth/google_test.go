@@ -29,7 +29,7 @@ type fakeGoogle struct {
 
 func newFakeGoogle(t *testing.T) *fakeGoogle {
 	t.Helper()
-	g := &fakeGoogle{profile: map[string]any{"sub": "google-sub-1", "email": "Person@Example.com", "email_verified": true}}
+	g := &fakeGoogle{profile: map[string]any{"sub": "google-sub-1", "email": "Person@Gmail.com", "email_verified": true}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
@@ -128,7 +128,7 @@ func TestGoogleLoginCreatesAnAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.User.Email != "Person@Example.com" || res.User.HasPassword || !res.User.GoogleLinked || res.SessionToken == "" || res.DeviceToken == "" {
+	if res.User.Email != "Person@Gmail.com" || res.User.HasPassword || !res.User.GoogleLinked || res.SessionToken == "" || res.DeviceToken == "" {
 		t.Fatalf("res = %+v, user = %+v", res, res.User)
 	}
 	if _, _, err := w.s.Authenticate(context.Background(), res.SessionToken); err != nil {
@@ -136,7 +136,7 @@ func TestGoogleLoginCreatesAnAccount(t *testing.T) {
 	}
 	// A password login for an account that has no password fails like any
 	// wrong password.
-	if _, err := w.s.Login(context.Background(), "person@example.com", goodPassword, Meta{IP: "198.51.100.9"}); err != ErrInvalidCredentials {
+	if _, err := w.s.Login(context.Background(), "person@gmail.com", goodPassword, Meta{IP: "198.51.100.9"}); err != ErrInvalidCredentials {
 		t.Fatalf("password login on a Google-only account: %v", err)
 	}
 	// Logging in again finds the same account.
@@ -150,8 +150,8 @@ func TestGoogleLoginLinksToAnExistingAccount(t *testing.T) {
 	w := newWorld(t)
 	g := newFakeGoogle(t)
 	g.enable(w)
-	w.signUp("person@example.com")
-	existing := w.login("person@example.com", meta)
+	w.signUp("person@gmail.com")
+	existing := w.login("person@gmail.com", meta)
 
 	res, err := g.finish(t, w, Meta{IP: "198.51.100.3", Device: existing.DeviceToken}, "")
 	if err != nil {
@@ -164,7 +164,7 @@ func TestGoogleLoginLinksToAnExistingAccount(t *testing.T) {
 		t.Fatalf("%d accounts", n)
 	}
 	// The password still works.
-	w.login("person@example.com", Meta{IP: "198.51.100.4", Device: existing.DeviceToken})
+	w.login("person@gmail.com", Meta{IP: "198.51.100.4", Device: existing.DeviceToken})
 
 	// If the address at Google changes later, the same Google account still
 	// reaches the same Keel account.
@@ -310,5 +310,81 @@ func TestGoogleDisabledByDefault(t *testing.T) {
 	w := newWorld(t)
 	if _, _, err := w.s.GoogleStart(context.Background()); err == nil {
 		t.Fatal("GoogleStart worked without configuration")
+	}
+}
+
+// A Google account that later proves the same address must not be able to
+// replace the Google identity an account is already linked to.
+func TestGoogleNeverReplacesALinkedIdentity(t *testing.T) {
+	w := newWorld(t)
+	g := newFakeGoogle(t)
+	g.enable(w)
+	g.set(map[string]any{"sub": "first-owner", "email": "shared@gmail.com", "email_verified": true})
+	first, err := g.finish(t, w, meta, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Someone else, later, with a different Google account for that address.
+	g.set(map[string]any{"sub": "later-holder", "email": "shared@gmail.com", "email_verified": true})
+	if _, err := g.finish(t, w, Meta{IP: "192.0.2.66"}, ""); !errors.Is(err, ErrGoogleConflict) {
+		t.Fatalf("a second Google identity for a linked account: %v", err)
+	}
+	var sub string
+	w.pool.QueryRow(context.Background(), `select google_sub from keel.users where id = $1`, first.User.ID).Scan(&sub)
+	if sub != "first-owner" {
+		t.Fatalf("the linked Google identity was replaced with %q", sub)
+	}
+}
+
+// Google only vouches for an address for good when it runs the mailbox: a
+// gmail.com address, or a Google Workspace domain. For any other address the
+// "verified" flag is a moment in the past, and the mailbox may have changed
+// hands since. Such a login must not be attached to an existing account.
+func TestGoogleLinksByAddressOnlyWhenGoogleRunsTheMailbox(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile map[string]any
+		links   bool
+	}{
+		{"gmail address", map[string]any{"sub": "g1", "email": "person@gmail.com", "email_verified": true}, true},
+		{"workspace domain", map[string]any{"sub": "g2", "email": "person@corp.example", "email_verified": true, "hd": "corp.example"}, true},
+		{"workspace claim for another domain", map[string]any{"sub": "g3", "email": "person@corp.example", "email_verified": true, "hd": "elsewhere.example"}, false},
+		{"an outside mailbox", map[string]any{"sub": "g4", "email": "person@corp.example", "email_verified": true}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			g := newFakeGoogle(t)
+			g.enable(w)
+			email := c.profile["email"].(string)
+			w.signUp(email)
+			before := len(w.mail.all())
+			g.set(c.profile)
+			res, err := g.finish(t, w, Meta{IP: "192.0.2.66"}, "")
+			if c.links {
+				if err != nil || !res.User.GoogleLinked {
+					t.Fatalf("should link: %+v, %v", res.User, err)
+				}
+				// The owner is told that a new way in was added.
+				if got := w.mail.all()[before:]; len(got) == 0 || got[0].kind != "google-linked" || got[0].to != email {
+					t.Fatalf("the owner was not told about the link: %+v", got)
+				}
+				return
+			}
+			if !errors.Is(err, ErrGoogleConflict) {
+				t.Fatalf("a Google login for an address Google does not run was attached to an existing account: %v", err)
+			}
+			if n := w.count(`select count(*) from keel.users where google_sub is not null`); n != 0 {
+				t.Fatal("the account was linked")
+			}
+		})
+	}
+	// With no existing account, any verified address may create one.
+	w := newWorld(t)
+	g := newFakeGoogle(t)
+	g.enable(w)
+	g.set(map[string]any{"sub": "g5", "email": "new@corp.example", "email_verified": true})
+	if res, err := g.finish(t, w, meta, ""); err != nil || res.User.Email != "new@corp.example" {
+		t.Fatalf("a new account through Google: %+v, %v", res.User, err)
 	}
 }

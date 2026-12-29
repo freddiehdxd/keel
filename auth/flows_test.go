@@ -46,6 +46,7 @@ func (i *inbox) ConfirmEmailChange(_ context.Context, to, token string) {
 	i.add("confirm-email", to, token)
 }
 func (i *inbox) EmailChanged(_ context.Context, to string) { i.add("email-changed", to, "") }
+func (i *inbox) GoogleLinked(_ context.Context, to string) { i.add("google-linked", to, "") }
 
 // all returns every call so far.
 func (i *inbox) all() []sent {
@@ -112,10 +113,10 @@ const goodPassword = "correct horse battery"
 func (w *world) signUp(email string) {
 	w.t.Helper()
 	ctx := context.Background()
-	if err := w.s.SignUp(ctx, email, goodPassword, meta); err != nil {
+	if err := w.s.SignUp(ctx, email, meta); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := w.s.VerifySignUp(ctx, w.mail.last(w.t, "verify").token, meta); err != nil {
+	if err := w.s.VerifySignUp(ctx, w.mail.last(w.t, "verify").token, goodPassword, meta); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -147,8 +148,8 @@ func TestSignUpDoesNotRevealWhetherAnAddressHasAnAccount(t *testing.T) {
 	w.signUp("known@example.com")
 	before := len(w.mail.all())
 
-	errUnknown := w.s.SignUp(ctx, "new@example.com", goodPassword, meta)
-	errKnown := w.s.SignUp(ctx, "known@example.com", goodPassword, meta)
+	errUnknown := w.s.SignUp(ctx, "new@example.com", meta)
+	errKnown := w.s.SignUp(ctx, "known@example.com", meta)
 	if errUnknown != nil || errKnown != nil {
 		t.Fatalf("sign up returned %v for a new address and %v for a known one; both must be nil", errUnknown, errKnown)
 	}
@@ -165,14 +166,26 @@ func TestSignUpDoesNotRevealWhetherAnAddressHasAnAccount(t *testing.T) {
 func TestSignUpValidatesInput(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	if err := w.s.SignUp(ctx, "not-an-address", goodPassword, meta); !errors.Is(err, ErrInvalidEmail) {
-		t.Fatalf("err = %v", err)
-	}
-	if err := w.s.SignUp(ctx, "p@example.com", "short", meta); !errors.Is(err, ErrWeakPassword) {
+	if err := w.s.SignUp(ctx, "not-an-address", meta); !errors.Is(err, ErrInvalidEmail) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(w.mail.all()) != 0 {
 		t.Fatalf("emails were sent for invalid input: %s", w.mail.kinds())
+	}
+	// The password is chosen on the page the emailed link opens. A refused
+	// password does not use the link up.
+	if err := w.s.SignUp(ctx, "p@example.com", meta); err != nil {
+		t.Fatal(err)
+	}
+	token := w.mail.last(t, "verify").token
+	if err := w.s.VerifySignUp(ctx, token, "short", meta); !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("weak password at verification: %v", err)
+	}
+	if err := w.s.VerifySignUp(ctx, token, "p@example.com", meta); !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("the address as password: %v", err)
+	}
+	if err := w.s.VerifySignUp(ctx, token, goodPassword, meta); err != nil {
+		t.Fatalf("the link was used up by a refused password: %v", err)
 	}
 }
 
@@ -184,7 +197,7 @@ func TestSignUpIsCaseAndSpaceInsensitive(t *testing.T) {
 		t.Fatalf("stored email = %q, want it as typed without the spaces", res.User.Email)
 	}
 	// The same address in another case is the same account.
-	if err := w.s.SignUp(context.Background(), "PERSON@example.com", goodPassword, meta); err != nil {
+	if err := w.s.SignUp(context.Background(), "PERSON@example.com", meta); err != nil {
 		t.Fatal(err)
 	}
 	if w.mail.all()[len(w.mail.all())-1].kind != "exists" {
@@ -195,7 +208,7 @@ func TestSignUpIsCaseAndSpaceInsensitive(t *testing.T) {
 func TestTokensAreStoredHashed(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	if err := w.s.SignUp(ctx, "p@example.com", goodPassword, meta); err != nil {
+	if err := w.s.SignUp(ctx, "p@example.com", meta); err != nil {
 		t.Fatal(err)
 	}
 	token := w.mail.last(t, "verify").token
@@ -214,32 +227,40 @@ func TestTokensAreStoredHashed(t *testing.T) {
 	}
 }
 
-// Someone who signs up with another person's address and a password of their
-// own must not end up able to log in once the real owner signs up.
-func TestTheLinkThatIsUsedDecidesThePassword(t *testing.T) {
+// Someone who signs up with another person's address must gain nothing from
+// it, whichever email the real owner ends up opening: the password is chosen
+// by whoever opens the link, and only the owner of the mailbox can.
+func TestWhoeverOpensTheLinkChoosesThePassword(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	if err := w.s.SignUp(ctx, "victim@example.com", "attacker's password!", meta); err != nil {
+	// The attacker starts a sign-up for the victim's address.
+	if err := w.s.SignUp(ctx, "victim@example.com", Meta{IP: "192.0.2.66"}); err != nil {
 		t.Fatal(err)
 	}
-	attackerLink := w.mail.last(t, "verify").token
-	if err := w.s.SignUp(ctx, "victim@example.com", goodPassword, meta); err != nil {
+	attackerStarted := w.mail.last(t, "verify").token
+	// The victim opens that very email and chooses a password.
+	if err := w.s.VerifySignUp(ctx, attackerStarted, goodPassword, meta); err != nil {
 		t.Fatal(err)
-	}
-	ownerLink := w.mail.last(t, "verify").token
-	if attackerLink == ownerLink {
-		t.Fatal("two sign-ups got the same link")
-	}
-	if err := w.s.VerifySignUp(ctx, ownerLink, meta); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.s.Login(ctx, "victim@example.com", "attacker's password!", meta); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("the pre-registered password works: %v", err)
 	}
 	w.login("victim@example.com", Meta{IP: "198.51.100.1"})
-	// The other link is dead now that the address has an account.
-	if err := w.s.VerifySignUp(ctx, attackerLink, meta); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("the stale link: %v", err)
+	// Nothing the attacker knows logs in.
+	for _, guess := range []string{"attacker's password!", "", "victim@example.com"} {
+		if _, err := w.s.Login(ctx, "victim@example.com", guess, Meta{IP: "192.0.2.66"}); err != ErrInvalidCredentials {
+			t.Fatalf("the attacker logged in with %q: %v", guess, err)
+		}
+	}
+	// A sign-up holds no password, so there is nothing to pre-set.
+	if n := w.count(`select count(*) from information_schema.columns where table_schema = 'keel' and table_name = 'auth_tokens' and column_name = 'password_hash'`); n != 0 {
+		t.Fatal("pending sign-ups still have somewhere to store a password")
+	}
+	// A second link for the same address is dead once the account exists.
+	w.s.SignUp(ctx, "other@example.com", meta)
+	other := w.mail.last(t, "verify").token
+	if err := w.s.VerifySignUp(ctx, other, goodPassword, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.VerifySignUp(ctx, other, "another long password", meta); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("a used link: %v", err)
 	}
 }
 
@@ -247,26 +268,26 @@ func TestVerifyLinkRules(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	for _, bad := range []string{"", "nope", strings.Repeat("A", 43), strings.Repeat("x", 5000)} {
-		if err := w.s.VerifySignUp(ctx, bad, meta); !errors.Is(err, ErrInvalidToken) {
+		if err := w.s.VerifySignUp(ctx, bad, goodPassword, meta); !errors.Is(err, ErrInvalidToken) {
 			t.Errorf("VerifySignUp(%d chars) = %v", len(bad), err)
 		}
 	}
 
 	// Expired after 24 hours.
-	w.s.SignUp(ctx, "late@example.com", goodPassword, meta)
+	w.s.SignUp(ctx, "late@example.com", meta)
 	late := w.mail.last(t, "verify").token
 	w.advance(24*time.Hour + time.Minute)
-	if err := w.s.VerifySignUp(ctx, late, meta); !errors.Is(err, ErrInvalidToken) {
+	if err := w.s.VerifySignUp(ctx, late, goodPassword, meta); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("an expired link worked: %v", err)
 	}
 
 	// Single use.
-	w.s.SignUp(ctx, "once@example.com", goodPassword, meta)
+	w.s.SignUp(ctx, "once@example.com", meta)
 	once := w.mail.last(t, "verify").token
-	if err := w.s.VerifySignUp(ctx, once, meta); err != nil {
+	if err := w.s.VerifySignUp(ctx, once, goodPassword, meta); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.s.VerifySignUp(ctx, once, meta); !errors.Is(err, ErrInvalidToken) {
+	if err := w.s.VerifySignUp(ctx, once, goodPassword, meta); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("a link worked twice: %v", err)
 	}
 }
@@ -274,7 +295,7 @@ func TestVerifyLinkRules(t *testing.T) {
 func TestALinkUsedTwiceAtTheSameMomentWorksOnce(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	w.s.SignUp(ctx, "race@example.com", goodPassword, meta)
+	w.s.SignUp(ctx, "race@example.com", meta)
 	token := w.mail.last(t, "verify").token
 	var wg sync.WaitGroup
 	results := make([]error, 8)
@@ -282,7 +303,7 @@ func TestALinkUsedTwiceAtTheSameMomentWorksOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i] = w.s.VerifySignUp(ctx, token, meta)
+			results[i] = w.s.VerifySignUp(ctx, token, goodPassword, meta)
 		}(i)
 	}
 	wg.Wait()
@@ -306,7 +327,7 @@ func TestSignUpEmailsToOneAddressAreCapped(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	for i := 0; i < 6; i++ {
-		if err := w.s.SignUp(ctx, "flood@example.com", goodPassword, Meta{IP: fmt.Sprintf("198.51.100.%d", i)}); err != nil {
+		if err := w.s.SignUp(ctx, "flood@example.com", Meta{IP: fmt.Sprintf("198.51.100.%d", i)}); err != nil {
 			t.Fatalf("sign up %d returned %v; the cap must be silent", i, err)
 		}
 	}
@@ -514,7 +535,7 @@ func TestEachLoginGetsANewSessionAndLogoutEndsOnlyItsOwn(t *testing.T) {
 	if a.SessionToken == b.SessionToken {
 		t.Fatal("two logins share a session token")
 	}
-	if err := w.s.Logout(ctx, a.SessionToken); err != nil {
+	if err := w.s.Logout(ctx, a.SessionToken, meta); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := w.s.Authenticate(ctx, a.SessionToken); !errors.Is(err, ErrNoSession) {
@@ -523,7 +544,7 @@ func TestEachLoginGetsANewSessionAndLogoutEndsOnlyItsOwn(t *testing.T) {
 	if _, _, err := w.s.Authenticate(ctx, b.SessionToken); err != nil {
 		t.Fatalf("logging out one session ended another: %v", err)
 	}
-	if err := w.s.Logout(ctx, "garbage"); err != nil {
+	if err := w.s.Logout(ctx, "garbage", meta); err != nil {
 		t.Fatalf("logging out a session that does not exist: %v", err)
 	}
 }
@@ -571,14 +592,14 @@ func TestSessionListEndOneAndEndOthers(t *testing.T) {
 	// Another account cannot end this account's session.
 	w.signUp("other@example.com")
 	other := w.login("other@example.com", Meta{IP: "203.0.113.50"})
-	if err := w.s.EndSession(ctx, other.User, tabletID); err != nil {
+	if err := w.s.EndSession(ctx, other.User, tabletID, meta); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := w.s.Authenticate(ctx, c.SessionToken); err != nil {
 		t.Fatalf("another account ended this account's session: %v", err)
 	}
 
-	if err := w.s.EndSession(ctx, a.User, tabletID); err != nil {
+	if err := w.s.EndSession(ctx, a.User, tabletID, meta); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := w.s.Authenticate(ctx, c.SessionToken); !errors.Is(err, ErrNoSession) {
@@ -586,7 +607,7 @@ func TestSessionListEndOneAndEndOthers(t *testing.T) {
 	}
 	_ = phoneID
 
-	if err := w.s.EndOtherSessions(ctx, a.User, b.SessionToken); err != nil {
+	if err := w.s.EndOtherSessions(ctx, a.User, b.SessionToken, meta); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := w.s.Authenticate(ctx, a.SessionToken); !errors.Is(err, ErrNoSession) {
@@ -850,10 +871,10 @@ func TestChangeEmail(t *testing.T) {
 	if _, user, _ := w.s.Authenticate(ctx, res.SessionToken); user.Email != "old@example.com" {
 		t.Fatalf("email changed before confirmation: %q", user.Email)
 	}
-	if err := w.s.ConfirmEmailChange(ctx, link.token, meta); err != nil {
+	if err := w.s.ConfirmEmailChange(ctx, res.SessionToken, link.token, meta); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.s.ConfirmEmailChange(ctx, link.token, meta); !errors.Is(err, ErrInvalidToken) {
+	if err := w.s.ConfirmEmailChange(ctx, res.SessionToken, link.token, meta); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("the link worked twice: %v", err)
 	}
 	if _, user, _ := w.s.Authenticate(ctx, res.SessionToken); user.Email != "New@Example.com" {
@@ -876,7 +897,7 @@ func TestEmailChangeLinkFailsIfTheAddressWasTakenMeanwhile(t *testing.T) {
 	w.s.RequestEmailChange(ctx, res.SessionToken, "wanted@example.com", meta)
 	link := w.mail.last(t, "confirm-email").token
 	w.signUp("wanted@example.com")
-	if err := w.s.ConfirmEmailChange(ctx, link, meta); !errors.Is(err, ErrInvalidToken) {
+	if err := w.s.ConfirmEmailChange(ctx, res.SessionToken, link, meta); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -954,7 +975,7 @@ func TestSecurityEventsRecordTheFlowsWithoutSecrets(t *testing.T) {
 	resetToken := w.mail.last(t, "reset").token
 	fresh, _ := w.s.ChangePassword(ctx, res.SessionToken, "a brand new password", meta)
 	w.s.RequestEmailChange(ctx, fresh, "new@example.com", meta)
-	w.s.Logout(ctx, fresh)
+	w.s.Logout(ctx, fresh, meta)
 
 	rows, err := w.pool.Query(ctx, `select type, coalesce(ip, ''), coalesce(user_agent, ''), detail::text from keel.security_events order by id`)
 	if err != nil {
@@ -1029,5 +1050,323 @@ func TestCreateVerifiedUser(t *testing.T) {
 	}
 	if len(w.mail.all()) != 0 {
 		t.Fatalf("creating a user directly sent email: %s", w.mail.kinds())
+	}
+}
+
+// ---- findings from the phase 2 review
+
+// An attacker who knows the password asks to move the account to their own
+// address. The owner resets the password. The attacker's link must be dead.
+func TestPendingEmailChangeDiesWithAPasswordReset(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("victim@example.com")
+	attacker := w.login("victim@example.com", Meta{IP: "192.0.2.66"})
+	if err := w.s.RequestEmailChange(ctx, attacker.SessionToken, "attacker@evil.example", Meta{IP: "192.0.2.66"}); err != nil {
+		t.Fatal(err)
+	}
+	link := w.mail.last(t, "confirm-email").token
+
+	w.s.RequestPasswordReset(ctx, "victim@example.com", meta)
+	if err := w.s.ResetPassword(ctx, w.mail.last(t, "reset").token, "the owner's new password", meta); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := w.s.Login(ctx, "victim@example.com", "the owner's new password", meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even presented with the owner's own live session, the old link fails.
+	if err := w.s.ConfirmEmailChange(ctx, owner.SessionToken, link, meta); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("an email-change link survived a password reset: %v", err)
+	}
+	if _, user, _ := w.s.Authenticate(ctx, owner.SessionToken); user.Email != "victim@example.com" {
+		t.Fatalf("the account's address is now %q", user.Email)
+	}
+}
+
+func TestPendingLinksDieWithAPasswordChange(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	res := w.login("p@example.com", meta)
+	w.s.RequestEmailChange(ctx, res.SessionToken, "new@example.com", meta)
+	emailLink := w.mail.last(t, "confirm-email").token
+	w.s.RequestPasswordReset(ctx, "p@example.com", meta)
+	resetLink := w.mail.last(t, "reset").token
+
+	fresh, err := w.s.ChangePassword(ctx, res.SessionToken, "a brand new password", meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.ConfirmEmailChange(ctx, fresh, emailLink, meta); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("an email-change link survived a password change: %v", err)
+	}
+	if err := w.s.ResetPassword(ctx, resetLink, "yet another password", meta); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("a reset link survived a password change: %v", err)
+	}
+}
+
+func TestEmailChangeLinkNeedsTheAccountsOwnSession(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	w.signUp("other@example.com")
+	res := w.login("p@example.com", meta)
+	other := w.login("other@example.com", Meta{IP: "198.51.100.7"})
+	w.s.RequestEmailChange(ctx, res.SessionToken, "new@example.com", meta)
+	link := w.mail.last(t, "confirm-email").token
+
+	if err := w.s.ConfirmEmailChange(ctx, "", link, meta); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("with nobody logged in: %v", err)
+	}
+	if err := w.s.ConfirmEmailChange(ctx, other.SessionToken, link, meta); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("with another account logged in: %v", err)
+	}
+	// Neither attempt used the link up.
+	if err := w.s.ConfirmEmailChange(ctx, res.SessionToken, link, meta); err != nil {
+		t.Fatalf("the account's own session: %v", err)
+	}
+}
+
+// Many wrong guesses arriving at the same moment must not all be checked
+// before the first one is counted.
+func TestSimultaneousGuessesCannotOutrunTheLimits(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	var mu sync.Mutex
+	checks := 0
+	w.s.hasher.onStart = func() { mu.Lock(); checks++; mu.Unlock() }
+	run := func(n int, m func(i int) Meta) int {
+		mu.Lock()
+		checks = 0
+		mu.Unlock()
+		var wg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				w.s.Login(ctx, "p@example.com", "the wrong password", m(i))
+			}(i)
+		}
+		wg.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		return checks
+	}
+
+	// One client, 60 guesses at once: only the free attempts are checked.
+	if got := run(60, func(int) Meta { return Meta{IP: "192.0.2.66"} }); got > 5 {
+		t.Fatalf("%d passwords were checked for one client in one burst; the limit is 5", got)
+	}
+	// 200 clients, one guess each, at once: the per-address cap holds.
+	if got := run(200, func(i int) Meta { return Meta{IP: fmt.Sprintf("198.18.%d.%d", i/250, i%250+1)} }); got > addressFailureLimit {
+		t.Fatalf("%d passwords were checked across 200 clients in one burst; the cap is %d an hour", got, addressFailureLimit)
+	}
+	// The same holds for the "confirm it is you" step on a stolen session.
+	w2 := newWorld(t)
+	w2.signUp("q@example.com")
+	res := w2.login("q@example.com", meta)
+	n := 0
+	w2.s.hasher.onStart = func() { mu.Lock(); n++; mu.Unlock() }
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w2.s.ConfirmIdentity(ctx, res.SessionToken, "the wrong password", meta)
+		}()
+	}
+	wg.Wait()
+	if n > 5 {
+		t.Fatalf("%d passwords were checked on the confirm step in one burst", n)
+	}
+}
+
+// A successful login must not be counted against the address.
+func TestSuccessfulLoginsDoNotUseUpTheAddressAllowance(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	for i := 0; i < 30; i++ {
+		if _, err := w.s.Login(ctx, "p@example.com", goodPassword, Meta{IP: fmt.Sprintf("198.51.100.%d", i+1)}); err != nil {
+			t.Fatalf("login %d from a new browser: %v", i+1, err)
+		}
+	}
+}
+
+func TestOddUserAgentsDoNotSilenceTheEventLog(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	odd := []string{
+		"Mozilla \xff\xfe broken",               // not valid UTF-8
+		strings.Repeat("a", 299) + "é" + "tail", // a two-byte letter straddling the cut
+		"has a NUL \x00 in it",
+		strings.Repeat("日本語", 400),
+	}
+	for i, ua := range odd {
+		email := fmt.Sprintf("p%d@example.com", i)
+		m := Meta{IP: "198.51.100.1", UserAgent: ua}
+		if err := w.s.SignUp(ctx, email, m); err != nil {
+			t.Fatalf("user agent %d: sign up: %v", i, err)
+		}
+		if err := w.s.VerifySignUp(ctx, w.mail.last(t, "verify").token, goodPassword, m); err != nil {
+			t.Fatalf("user agent %d: verification failed because of the user agent: %v", i, err)
+		}
+		w.s.Login(ctx, email, "the wrong password", m)
+		res, err := w.s.Login(ctx, email, goodPassword, m)
+		if err != nil {
+			t.Fatalf("user agent %d: login: %v", i, err)
+		}
+		for _, typ := range []string{"signup_verified", "login_failed", "login"} {
+			if n := w.count(`select count(*) from keel.security_events where type = $1 and user_id = $2`, typ, res.User.ID); n != 1 {
+				t.Errorf("user agent %d: %d %q events, want 1", i, n, typ)
+			}
+		}
+		if _, _, err := w.s.Authenticate(ctx, res.SessionToken); err != nil {
+			t.Errorf("user agent %d: the session is unusable: %v", i, err)
+		}
+	}
+	if n := w.count(`select coalesce(max(char_length(user_agent)), 0) from keel.security_events`); n > 300 {
+		t.Fatalf("a %d-character user agent was stored", n)
+	}
+}
+
+// If Redis is unreachable at the moment of a reset, the old sessions cannot
+// be deleted. They must still stop working.
+func TestResetEndsSessionsEvenWhenRedisFails(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	stolen := w.login("p@example.com", Meta{IP: "192.0.2.66"})
+	w.advance(time.Minute)
+	w.s.RequestPasswordReset(ctx, "p@example.com", meta)
+	token := w.mail.last(t, "reset").token
+
+	// A second service on the same database whose Redis is gone.
+	deadRedis := keeltest.NewRedis(t)
+	deadRedis.Close()
+	broken := New(w.pool, deadRedis, ratelimit.New(deadRedis), w.mail, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Options{Password: fastParams, Now: func() time.Time { return *w.clock }})
+	w.advance(time.Minute)
+	if err := broken.ResetPassword(ctx, token, "the owner's new password", meta); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("reset with Redis down: %v", err)
+	}
+	// The password did change...
+	if n := w.count(`select count(*) from keel.auth_tokens where purpose = 'reset' and used_at is null`); n != 0 {
+		t.Fatal("the link was not spent")
+	}
+	// ...so the session from before must be dead, although Redis still has it.
+	w.advance(time.Minute)
+	if _, _, err := w.s.Authenticate(ctx, stolen.SessionToken); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("a session from before the reset still works: %v", err)
+	}
+	if _, err := w.s.Login(ctx, "p@example.com", "the owner's new password", meta); err != nil {
+		t.Fatalf("login with the new password: %v", err)
+	}
+}
+
+func TestDeviceCookiesDieWithAPasswordResetAndChange(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	attacker := w.login("p@example.com", Meta{IP: "192.0.2.66"})
+	if attacker.DeviceToken == "" {
+		t.Fatal("no device cookie")
+	}
+	w.s.RequestPasswordReset(ctx, "p@example.com", meta)
+	if err := w.s.ResetPassword(ctx, w.mail.last(t, "reset").token, "the owner's new password", meta); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.count(`select count(*) from keel.devices`); n != 0 {
+		t.Fatalf("%d device cookies survived a password reset", n)
+	}
+	// With the cap reached, the attacker's old device cookie no longer helps.
+	for i := 0; i < addressFailureLimit; i++ {
+		w.s.Login(ctx, "p@example.com", "the wrong password", Meta{IP: fmt.Sprintf("192.0.2.%d", i+100)})
+	}
+	_, err := w.s.Login(ctx, "p@example.com", "the owner's new password", Meta{IP: "192.0.2.250", Device: attacker.DeviceToken})
+	var tooMany *TooManyAttemptsError
+	if !errors.As(err, &tooMany) {
+		t.Fatalf("a device cookie from before the reset still bypasses the cap: %v", err)
+	}
+
+	// Changing the password keeps only the browser that made the change.
+	w2 := newWorld(t)
+	w2.signUp("q@example.com")
+	mine := w2.login("q@example.com", meta)
+	w2.login("q@example.com", Meta{IP: "192.0.2.66"}) // a second browser
+	if _, err := w2.s.ChangePassword(ctx, mine.SessionToken, "a brand new password", Meta{IP: meta.IP, Device: mine.DeviceToken}); err != nil {
+		t.Fatal(err)
+	}
+	if n := w2.count(`select count(*) from keel.devices`); n != 1 {
+		t.Fatalf("%d device cookies after a password change, want only the current browser's", n)
+	}
+	if again := w2.login2("q@example.com", "a brand new password", Meta{IP: meta.IP, Device: mine.DeviceToken}); again.DeviceToken != "" {
+		t.Fatal("the browser that changed the password is no longer recognised")
+	}
+}
+
+// login2 logs in with a given password.
+func (w *world) login2(email, password string, m Meta) LoginResult {
+	w.t.Helper()
+	res, err := w.s.Login(context.Background(), email, password, m)
+	if err != nil {
+		w.t.Fatalf("login as %s: %v", email, err)
+	}
+	return res
+}
+
+func TestLogoutAndSessionEventsCarryTheRequest(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	a := w.login("p@example.com", meta)
+	b := w.login("p@example.com", Meta{IP: "198.51.100.2", Device: a.DeviceToken})
+	list, _ := w.s.Sessions(ctx, a.User, a.SessionToken)
+	var other string
+	for _, s := range list {
+		if !s.Current {
+			other = s.ID
+		}
+	}
+	m := Meta{IP: "203.0.113.77", UserAgent: "Auditor/1"}
+	w.s.EndSession(ctx, a.User, other, m)
+	w.s.EndOtherSessions(ctx, a.User, a.SessionToken, m)
+	w.s.Logout(ctx, a.SessionToken, m)
+	_ = b
+	for _, typ := range []string{"session_ended", "sessions_ended", "logout"} {
+		if n := w.count(`select count(*) from keel.security_events where type = $1 and ip = '203.0.113.77' and user_agent = 'Auditor/1'`, typ); n != 1 {
+			t.Errorf("%d %q events carry the request's IP and user agent, want 1", n, typ)
+		}
+	}
+}
+
+func TestResetAndEmailChangeLinksWorkOnceUnderARace(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.signUp("p@example.com")
+	w.s.RequestPasswordReset(ctx, "p@example.com", meta)
+	token := w.mail.last(t, "reset").token
+	var wg sync.WaitGroup
+	results := make([]error, 6)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = w.s.ResetPassword(ctx, token, fmt.Sprintf("new password number %d", i), meta)
+		}(i)
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range results {
+		if err == nil {
+			ok++
+		} else if !errors.Is(err, ErrInvalidToken) {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d of 6 simultaneous resets succeeded, want exactly 1", ok)
 	}
 }

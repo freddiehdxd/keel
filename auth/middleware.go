@@ -117,8 +117,9 @@ func withUser(ctx context.Context, sess *Session, u *User) context.Context {
 
 // LoadUser reads the session cookie and, when it names a live session, puts
 // the account and session in the request context for CurrentUser and
-// CurrentSession. It never blocks a request for being logged out; use
-// RequireLogin for that. A cookie that no longer names a session is cleared.
+// CurrentSession, and marks the response "no-store". It never blocks a
+// request for being logged out; use RequireLogin for that. A cookie that no
+// longer names a session is cleared.
 // If the session store cannot be reached, a request that carries a session
 // cookie gets a 503: showing a logged-in person the logged-out site would be
 // wrong, and so would trusting the cookie unchecked.
@@ -132,6 +133,11 @@ func (s *Service) LoadUser(next http.Handler) http.Handler {
 		sess, u, err := s.Authenticate(r.Context(), token)
 		switch {
 		case err == nil:
+			// Whatever is rendered for a logged-in person is personal. Mark
+			// it uncacheable by default, so that a shared cache can never
+			// hand it to someone else; a handler that knows better may
+			// replace the header.
+			w.Header().Set("Cache-Control", "no-store")
 			r = r.WithContext(withUser(r.Context(), sess, u))
 		case errors.Is(err, ErrNoSession):
 			s.ClearSession(w)
