@@ -1,0 +1,308 @@
+package authweb
+
+import "github.com/freddiehdxd/keel/ui"
+
+// shell is the frame of the logged-out screens: the site's name above one
+// centred column.
+templ shell(p ui.Page, siteName, home string) {
+	@ui.Base(p) {
+		<div class="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
+			<a href={ templ.URL(home) } class="self-center text-lg font-semibold tracking-tight text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ siteName }</a>
+			{ children... }
+		</div>
+	}
+}
+
+// wideShell is the frame of the account page: a wider column that starts at
+// the top.
+templ wideShell(p ui.Page, siteName, home string) {
+	@ui.Base(p) {
+		<div class="mx-auto flex w-full max-w-2xl flex-col gap-8 px-4 py-10 sm:py-14">
+			<a href={ templ.URL(home) } class="self-start text-lg font-semibold tracking-tight text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ siteName }</a>
+			{ children... }
+		</div>
+	}
+}
+
+// flash shows a notice or a form-level error, if there is one.
+templ flash(n *notice, formError string) {
+	if n != nil {
+		@ui.Alert(n.Kind) {
+			{ n.Text }
+		}
+	}
+	if formError != "" {
+		@ui.Alert(ui.AlertError) {
+			{ formError }
+		}
+	}
+}
+
+// googleChoice is the "Continue with Google" link and the divider under it.
+templ googleChoice(enabled bool) {
+	if enabled {
+		@ui.LinkButton(pathGoogleStart, ui.ButtonSecondary, true) {
+			{ ui.T(ctx, "auth.google") }
+		}
+		<div class="flex items-center gap-3 text-sm text-ink-faint">
+			<span class="h-px flex-1 bg-line"></span>
+			<span>{ ui.T(ctx, "auth.or") }</span>
+			<span class="h-px flex-1 bg-line"></span>
+		</div>
+	}
+}
+
+templ signupScreen(v formView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.signup.title") }</h1>
+			@flash(v.Notice, v.Error)
+			@googleChoice(v.Google)
+			<form method="post" action={ templ.URL(pathSignup) } class="flex flex-col gap-5">
+				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: true})
+				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true})
+				@ui.Turnstile(v.SiteKey)
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.signup.submit") }
+				}
+			</form>
+		</div>
+	}
+	<p class="text-center text-sm text-ink-muted">
+		{ ui.T(ctx, "auth.signup.have") }
+		@ui.TextLink(pathLogin) {
+			{ ui.T(ctx, "auth.signup.login") }
+		}
+	</p>
+}
+
+// messageScreen is a screen that only tells the visitor something.
+templ messageScreen(title, body, extra, linkHref, linkLabel string) {
+	@ui.Card() {
+		<div class="flex flex-col gap-4">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ title }</h1>
+			<p class="text-ink-muted">{ body }</p>
+			if extra != "" {
+				<p class="text-sm text-ink-muted">{ extra }</p>
+			}
+			if linkHref != "" {
+				<p>
+					@ui.TextLink(linkHref) {
+						{ linkLabel }
+					}
+				</p>
+			}
+		</div>
+	}
+}
+
+// confirmScreen asks the visitor to press a button to use an emailed link.
+// The link itself only shows this page; the button's POST uses the token.
+// That way a mail scanner that fetches every link cannot use the token up.
+templ confirmScreen(title, body, submit, action, token string) {
+	@ui.Card() {
+		<form method="post" action={ templ.URL(action) } class="flex flex-col gap-5">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ title }</h1>
+			<p class="text-ink-muted">{ body }</p>
+			<input type="hidden" name="token" value={ token }/>
+			@ui.Button(ui.ButtonProps{Full: true}) {
+				{ submit }
+			}
+		</form>
+	}
+}
+
+templ loginScreen(v formView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.login.title") }</h1>
+			@flash(v.Notice, v.Error)
+			@googleChoice(v.Google)
+			<form method="post" action={ templ.URL(pathLogin) } class="flex flex-col gap-5">
+				if v.Next != "" {
+					<input type="hidden" name="next" value={ v.Next }/>
+				}
+				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Autocomplete: "username", Required: true, Autofocus: true})
+				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Autocomplete: "current-password", Required: true})
+				@ui.Turnstile(v.SiteKey)
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.login.submit") }
+				}
+			</form>
+			<p class="text-sm">
+				@ui.TextLink(pathForgot) {
+					{ ui.T(ctx, "auth.login.forgot") }
+				}
+			</p>
+		</div>
+	}
+	<div class="flex flex-col gap-1 text-center text-sm text-ink-muted">
+		<p>
+			{ ui.T(ctx, "auth.login.no_account") }
+			@ui.TextLink(pathSignup) {
+				{ ui.T(ctx, "auth.login.signup") }
+			}
+		</p>
+		<p>{ ui.T(ctx, "auth.login.just_signed") }</p>
+	</div>
+}
+
+templ forgotScreen(v formView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<div class="flex flex-col gap-2">
+				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.forgot.title") }</h1>
+				<p class="text-ink-muted">{ ui.T(ctx, "auth.forgot.body") }</p>
+			</div>
+			@flash(v.Notice, v.Error)
+			<form method="post" action={ templ.URL(pathForgot) } class="flex flex-col gap-5">
+				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: true})
+				@ui.Turnstile(v.SiteKey)
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.forgot.submit") }
+				}
+			</form>
+		</div>
+	}
+	<p class="text-center text-sm">
+		@ui.TextLink(pathLogin) {
+			{ ui.T(ctx, "auth.back_to_login") }
+		}
+	</p>
+}
+
+templ resetScreen(v formView) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.reset.title") }</h1>
+			@flash(v.Notice, v.Error)
+			<form method="post" action={ templ.URL(pathReset) } class="flex flex-col gap-5">
+				<input type="hidden" name="token" value={ v.Token }/>
+				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.new_password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true, Autofocus: true})
+				@ui.Button(ui.ButtonProps{Full: true}) {
+					{ ui.T(ctx, "auth.reset.submit") }
+				}
+			</form>
+		</div>
+	}
+}
+
+templ confirmIdentityScreen(v formView, hasPassword bool) {
+	@ui.Card() {
+		<div class="flex flex-col gap-6">
+			<div class="flex flex-col gap-2">
+				<h1 class="text-2xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.confirm.title") }</h1>
+				if hasPassword {
+					<p class="text-ink-muted">{ ui.T(ctx, "auth.confirm.body") }</p>
+				} else {
+					<p class="text-ink-muted">{ ui.T(ctx, "auth.confirm.body_google") }</p>
+				}
+			</div>
+			@flash(v.Notice, v.Error)
+			if hasPassword {
+				<form method="post" action={ templ.URL(pathConfirm) } class="flex flex-col gap-5">
+					<input type="hidden" name="next" value={ v.Next }/>
+					@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Error: v.PasswordError, Autocomplete: "current-password", Required: true, Autofocus: true})
+					@ui.Button(ui.ButtonProps{Full: true}) {
+						{ ui.T(ctx, "auth.confirm.submit") }
+					}
+				</form>
+			} else if v.Google {
+				@ui.LinkButton(pathGoogleStart, ui.ButtonPrimary, true) {
+					{ ui.T(ctx, "auth.google") }
+				}
+			}
+		</div>
+	}
+}
+
+// section is one titled block of the account page.
+templ section(title string) {
+	<section class="flex flex-col gap-4 border-t border-line pt-8">
+		<h2 class="text-lg font-semibold tracking-tight text-ink">{ title }</h2>
+		{ children... }
+	</section>
+}
+
+templ accountScreen(v accountView) {
+	<div class="flex items-start justify-between gap-4">
+		<h1 class="text-3xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.account.title") }</h1>
+		<form method="post" action={ templ.URL(pathLogout) }>
+			@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+				{ ui.T(ctx, "auth.account.logout") }
+			}
+		</form>
+	</div>
+	@flash(v.Notice, v.Error)
+	@section(ui.T(ctx, "auth.account.email.title")) {
+		<p class="text-ink-muted">{ ui.T(ctx, "auth.account.email.current", v.Email) }</p>
+		<form method="post" action={ templ.URL(pathAccountEmail) } class="flex max-w-md flex-col gap-4">
+			@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.account.email.new"), Type: "email", Value: v.NewEmail, Error: v.EmailError, Autocomplete: "email", Required: true})
+			<div>
+				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+					{ ui.T(ctx, "auth.account.email.submit") }
+				}
+			</div>
+		</form>
+	}
+	@section(ui.T(ctx, "auth.account.password.title")) {
+		if !v.HasPassword {
+			<p class="text-ink-muted">{ ui.T(ctx, "auth.account.password.none") }</p>
+		}
+		<form method="post" action={ templ.URL(pathAccountPassword) } class="flex max-w-md flex-col gap-4">
+			@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.new_password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true})
+			<div>
+				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+					if v.HasPassword {
+						{ ui.T(ctx, "auth.account.password.submit") }
+					} else {
+						{ ui.T(ctx, "auth.account.password.add") }
+					}
+				}
+			</div>
+		</form>
+	}
+	@section(ui.T(ctx, "auth.account.sessions.title")) {
+		<ul class="flex flex-col divide-y divide-line rounded-card border border-line bg-surface-raised">
+			for _, s := range v.Sessions {
+				<li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+					<div class="flex flex-col">
+						<span class="font-medium text-ink">
+							{ s.Device }
+							if s.Current {
+								<span class="ml-2 rounded-control bg-success-surface px-2 py-0.5 text-xs font-medium text-success">{ ui.T(ctx, "auth.account.sessions.current") }</span>
+							}
+						</span>
+						<span class="text-sm text-ink-muted">{ ui.T(ctx, "auth.account.sessions.last", s.Last, s.IP) }</span>
+					</div>
+					if !s.Current {
+						<form method="post" action={ templ.URL(pathSessionEnd) }>
+							<input type="hidden" name="id" value={ s.ID }/>
+							@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
+								{ ui.T(ctx, "auth.account.sessions.end") }
+							}
+						</form>
+					}
+				</li>
+			}
+		</ul>
+		if len(v.Sessions) > 1 {
+			<form method="post" action={ templ.URL(pathSessionEndOthers) }>
+				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
+					{ ui.T(ctx, "auth.account.sessions.others") }
+				}
+			</form>
+		}
+	}
+	@section(ui.T(ctx, "auth.account.delete.title")) {
+		<p class="text-ink-muted">{ ui.T(ctx, "auth.account.delete.body") }</p>
+		<form method="post" action={ templ.URL(pathAccountDelete) } class="flex max-w-md flex-col gap-4">
+			@ui.Field(ui.FieldProps{Name: "confirm", Label: ui.T(ctx, "auth.account.delete.confirm"), Error: v.DeleteError, Autocomplete: "off", Required: true})
+			<div>
+				@ui.Button(ui.ButtonProps{Kind: ui.ButtonDanger}) {
+					{ ui.T(ctx, "auth.account.delete.submit") }
+				}
+			</div>
+		</form>
+	}
+}
