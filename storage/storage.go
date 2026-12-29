@@ -71,6 +71,9 @@ type Options struct {
 	// MaxUnfinished is how many unfinished uploads one owner may have.
 	// Starting another discards the oldest. Default 20.
 	MaxUnfinished int
+	// HTTPClient sends the parts of a large file the server attaches itself
+	// (see Attach). Nil means a client with a ten-minute limit per request.
+	HTTPClient *http.Client
 	// Now replaces the clock in tests.
 	Now func() time.Time
 }
