@@ -1,32 +1,63 @@
-// Keel live reload. Development only: this file is embedded only in binaries
-// built with the keeldev tag, and the page only links it in development.
-(function () {
+// Keel's development server uses HTTP/1.1. Keep one event stream per
+// origin so open tabs don't use up the browser's connections.
+(() => {
   "use strict";
-  var startId = null;
 
-  function connect() {
-    var stream = new EventSource("/dev/reload");
+  const name = "keel-live-reload";
+  let session;
 
-    // The server sends its start ID on connect. A different ID after a
-    // reconnect means the server restarted with new code.
-    stream.addEventListener("hello", function (event) {
-      if (startId !== null && startId !== event.data) {
-        window.location.reload();
-        return;
-      }
-      startId = event.data;
-    });
+  function start() {
+    session = new AbortController();
+    const { signal } = session;
+    if (!navigator.locks || !window.BroadcastChannel) {
+      listen(signal, () => location.reload());
+      return;
+    }
 
-    // Sent when CSS or another asset was rebuilt without a restart.
-    stream.addEventListener("reload", function () {
-      window.location.reload();
-    });
+    const channel = new BroadcastChannel(name);
+    channel.onmessage = () => location.reload();
+    signal.addEventListener("abort", () => channel.close());
 
-    stream.onerror = function () {
-      stream.close();
-      window.setTimeout(connect, 300);
-    };
+    // The next waiting tab takes over when the current one leaves.
+    function reloadAll() {
+      channel.postMessage("reload");
+      location.reload();
+    }
+    navigator.locks.request(name, { signal }, () => listen(signal, reloadAll))
+      .catch((error) => {
+        if (!signal.aborted) throw error;
+      });
   }
 
-  connect();
+  function listen(signal, reload) {
+    let startID, stream, retry;
+    function connect() {
+      stream = new EventSource("/dev/reload");
+      stream.addEventListener("hello", ({ data }) => {
+        // A different ID on reconnect means the dev server restarted.
+        if (startID !== undefined && startID !== data) reload();
+        startID = data;
+      });
+      stream.addEventListener("reload", reload);
+      stream.onerror = () => {
+        stream.close();
+        retry = setTimeout(connect, 300);
+      };
+    }
+    connect();
+    // Keep the lock until pagehide, including across reconnects.
+    return new Promise((release) => {
+      signal.addEventListener("abort", () => {
+        clearTimeout(retry);
+        stream.close();
+        release();
+      });
+    });
+  }
+
+  window.addEventListener("pagehide", () => session.abort());
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) start();
+  });
+  start();
 })();

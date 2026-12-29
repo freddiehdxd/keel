@@ -45,6 +45,9 @@ their own **Breaking** heading in the release that makes them.
 
 ### Fixed
 
+- Development tabs share one live-reload connection per origin in browsers
+  with Web Locks and BroadcastChannel. Opening more tabs no longer stalls
+  navigation when the HTTP/1.1 connection pool fills up.
 - The starter can seed a fresh development database before the CSS build.
 - Starter exports default to this release, respect Go's module settings,
   and stop if a migration would be omitted. The exported workflow no
