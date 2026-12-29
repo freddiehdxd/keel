@@ -434,14 +434,27 @@ func TestMigrateDoesNotLeakSessionStateIntoThePool(t *testing.T) {
 	pool := keeltest.NewDB(t)
 	ctx := context.Background()
 	src := files("site", map[string]string{
-		"0001_t.sql": "create table t (id int);\nselect pg_catalog.set_config('search_path', '', false);\nset statement_timeout = '1ms';",
+		// The settings are ones that do not get in the way of Migrate's own
+		// bookkeeping; what matters is that they are gone afterwards. (A
+		// one-millisecond statement timeout here made the test fail by
+		// itself on a busy machine.)
+		"0001_t.sql": "create table t (id int);\nselect pg_catalog.set_config('search_path', '', false);\nset lock_timeout = '1234ms';\nset application_name = 'left behind';",
 	})
 	if _, err := db.Migrate(ctx, pool, src); err != nil {
 		t.Fatal(err)
 	}
+	// Every connection the pool hands out, more often than it has
+	// connections, must have none of them.
 	for i := 0; i < 12; i++ {
-		if _, err := pool.Exec(ctx, `insert into t (id) select g from generate_series(1, 2000) g`); err != nil {
-			t.Fatalf("query %d after Migrate failed; the migration's session settings leaked into the pool: %v", i, err)
+		var lock, app string
+		if err := pool.QueryRow(ctx, `select current_setting('lock_timeout'), current_setting('application_name')`).Scan(&lock, &app); err != nil {
+			t.Fatal(err)
+		}
+		if lock == "1234ms" || app == "left behind" {
+			t.Fatalf("query %d: the migration's session settings leaked into the pool (lock_timeout %q, application_name %q)", i, lock, app)
+		}
+		if _, err := pool.Exec(ctx, `insert into t (id) values ($1)`, i); err != nil {
+			t.Fatalf("query %d after Migrate failed; the migration's search_path leaked into the pool: %v", i, err)
 		}
 	}
 }

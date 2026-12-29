@@ -224,7 +224,11 @@ templ cell(kind CellKind, value string, badge ui.BadgeKind, inTable bool) {
 				}
 			}
 		case CellCode:
-			<code class="font-mono text-xs break-all">{ value }</code>
+			if inTable {
+				<code class="font-mono text-xs whitespace-nowrap">{ value }</code>
+			} else {
+				<code class="font-mono text-xs break-all whitespace-pre-wrap">{ value }</code>
+			}
 		default:
 			if inTable {
 				<span class="block max-w-xs truncate" title={ value }>{ value }</span>
