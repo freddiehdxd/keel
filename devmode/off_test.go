@@ -34,5 +34,9 @@ func TestProductionBuildHasNoDevMode(t *testing.T) {
 		if len(r.patterns) != 0 {
 			t.Errorf("Mount registered %v in a production build (env %s)", r.patterns, env)
 		}
+		MountMail(r, env, nil, "")
+		if len(r.patterns) != 0 {
+			t.Errorf("MountMail registered %v in a production build (env %s)", r.patterns, env)
+		}
 	}
 }

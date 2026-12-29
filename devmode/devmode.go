@@ -24,6 +24,9 @@ import (
 // ReloadPath is the live-reload event stream's URL in development.
 const ReloadPath = "/dev/reload"
 
+// MailPath is where captured mail is shown in development.
+const MailPath = "/dev/mail"
+
 // Router is the part of a router Mount needs. chi.Router satisfies it.
 type Router interface {
 	Get(pattern string, h http.HandlerFunc)

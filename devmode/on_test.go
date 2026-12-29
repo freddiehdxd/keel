@@ -16,17 +16,23 @@ import (
 	"time"
 
 	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/web"
 )
 
 type fakeRouter struct {
 	patterns []string
 	handler  http.HandlerFunc
+	handlers map[string]http.HandlerFunc
 }
 
 func (f *fakeRouter) Get(pattern string, h http.HandlerFunc) {
 	f.patterns = append(f.patterns, pattern)
 	f.handler = h
+	if f.handlers == nil {
+		f.handlers = map[string]http.HandlerFunc{}
+	}
+	f.handlers[pattern] = h
 }
 
 func TestDevBuildRefusesToRunOutsideDevelopment(t *testing.T) {
@@ -139,5 +145,106 @@ func TestReloadStreamEndsWhenTheServerStops(t *testing.T) {
 	case <-ended:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the live-reload stream stayed open after the server began stopping; shutdown would hang on it")
+	}
+}
+
+func mailFixture(t *testing.T) (*fakeRouter, *mail.Capture) {
+	t.Helper()
+	c, err := mail.NewCapture(filepath.Join(t.TempDir(), "mail"), "Site <no-reply@example.com>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRouter{}
+	MountMail(r, config.Development, c, "/static/css/site.css")
+	return r, c
+}
+
+func serve(h http.HandlerFunc, target string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest("GET", target, nil))
+	return rec
+}
+
+func TestMailViewerListsAndShowsCapturedMail(t *testing.T) {
+	r, c := mailFixture(t)
+	for _, p := range []string{MailPath, MailPath + "/view", MailPath + "/html"} {
+		if r.handlers[p] == nil {
+			t.Fatalf("route %s was not mounted (have %v)", p, r.patterns)
+		}
+	}
+	err := c.Send(context.Background(), mail.Message{
+		To:      "person@example.org",
+		Subject: `Verify <b>"now"</b>`,
+		Text:    "Open http://127.0.0.1:8080/verify?token=abc&x=1 to verify.\n<script>alert(1)</script>",
+		HTML:    `<p style="color:red">Verify</p>`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := c.List()
+
+	page := serve(r.handlers[MailPath], MailPath)
+	body := page.Body.String()
+	if page.Code != 200 || !strings.Contains(body, "person@example.org") {
+		t.Fatalf("list page: %d\n%s", page.Code, body)
+	}
+	if strings.Contains(body, "<b>") || !strings.Contains(body, "Verify &lt;b&gt;") {
+		t.Fatalf("the subject is not escaped on the list page:\n%s", body)
+	}
+	if !strings.Contains(body, "id="+list[0].ID) {
+		t.Fatalf("list page does not link to the message:\n%s", body)
+	}
+	if strings.Contains(body, "<style") || strings.Contains(body, "style=") {
+		t.Fatalf("the viewer page uses inline styles, which the policy blocks:\n%s", body)
+	}
+
+	view := serve(r.handlers[MailPath+"/view"], MailPath+"/view?id="+list[0].ID)
+	body = view.Body.String()
+	if view.Code != 200 {
+		t.Fatalf("view: %d", view.Code)
+	}
+	if strings.Contains(body, "<script>alert") {
+		t.Fatalf("the message text was rendered as HTML:\n%s", body)
+	}
+	// The link in the text is clickable, with the ampersand escaped.
+	if !strings.Contains(body, `href="http://127.0.0.1:8080/verify?token=abc&amp;x=1"`) {
+		t.Fatalf("the link in the text is not clickable:\n%s", body)
+	}
+
+	html := serve(r.handlers[MailPath+"/html"], MailPath+"/html?id="+list[0].ID)
+	if html.Code != 200 || html.Body.String() != `<p style="color:red">Verify</p>` {
+		t.Fatalf("html view: %d %q", html.Code, html.Body.String())
+	}
+	// The HTML body is shown in a sandbox: no scripts, nothing from outside.
+	csp := html.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "script-src") {
+		t.Fatalf("html view policy = %q", csp)
+	}
+}
+
+func TestMailViewerRejectsBadIDs(t *testing.T) {
+	r, _ := mailFixture(t)
+	for _, id := range []string{"", "../secret", "nope", "1-zz"} {
+		for _, p := range []string{MailPath + "/view", MailPath + "/html"} {
+			if rec := serve(r.handlers[p], p+"?id="+id); rec.Code != http.StatusNotFound {
+				t.Errorf("%s?id=%q returned %d", p, id, rec.Code)
+			}
+		}
+	}
+}
+
+func TestMailViewerIsNotMountedOutsideDevelopment(t *testing.T) {
+	c, _ := mail.NewCapture(t.TempDir(), "no-reply@example.com")
+	for _, env := range []config.Env{config.Production, config.Test} {
+		r := &fakeRouter{}
+		MountMail(r, env, c, "")
+		if len(r.patterns) != 0 {
+			t.Errorf("env %s: mounted %v", env, r.patterns)
+		}
+	}
+	r := &fakeRouter{}
+	MountMail(r, config.Development, nil, "")
+	if len(r.patterns) != 0 {
+		t.Errorf("mounted %v without a capture", r.patterns)
 	}
 }
