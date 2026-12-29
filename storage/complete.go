@@ -29,6 +29,8 @@ const (
 type Result struct {
 	// State is where the upload has got to.
 	State State
+	// Kind is the name of the upload's kind.
+	Kind string
 	// File is set when State is StateReady.
 	File *File
 	// Reason is the Refused code when State is StateRefused.
@@ -111,17 +113,17 @@ func (s *Service) result(ctx context.Context, r *row, missing []int) (Result, er
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{State: StateReady, File: f}, nil
+		return Result{State: StateReady, Kind: r.kind, File: f}, nil
 	case statusRefused:
-		res := Result{State: StateRefused}
+		res := Result{State: StateRefused, Kind: r.kind}
 		if r.refusal != nil {
 			res.Reason = *r.refusal
 		}
 		return res, nil
 	case statusChecking:
-		return Result{State: StateChecking}, nil
+		return Result{State: StateChecking, Kind: r.kind}, nil
 	}
-	return Result{State: StatePending, Missing: missing}, nil
+	return Result{State: StatePending, Kind: r.kind, Missing: missing}, nil
 }
 
 // startCheck makes sure a check of the row is running in this process and

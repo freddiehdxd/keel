@@ -74,7 +74,8 @@ func TestEmptyState(t *testing.T) {
 
 func TestIcons(t *testing.T) {
 	names := []IconName{IconCheck, IconClose, IconChevronDown, IconChevronLeft, IconChevronRight, IconMenu, IconAlert, IconInfo,
-		IconError, IconSuccess, IconExternal, IconSort, IconSortUp, IconSortDown, IconSearch, IconUser, IconSun, IconMoon, IconMonitor, IconInbox}
+		IconError, IconSuccess, IconExternal, IconSort, IconSortUp, IconSortDown, IconSearch, IconUser, IconSun, IconMoon, IconMonitor, IconInbox,
+		IconUpload, IconFile, IconPause, IconPlay, IconRetry, IconTrash}
 	if len(names) != len(iconPaths) {
 		t.Fatalf("%d icons listed here, %d have a drawing", len(names), len(iconPaths))
 	}

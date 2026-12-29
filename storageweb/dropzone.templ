@@ -1,0 +1,81 @@
+package storageweb
+
+import "github.com/freddiehdxd/keel/ui"
+
+// Dropzone is where a visitor adds files to upload: drop them, or choose
+// them with the button. Each file gets a row with a preview, its progress
+// and buttons to pause, resume, retry and remove it. The files go straight
+// from the browser to the storage service; a page learns that one is ready
+// from the keel:uploaded event the element fires, whose detail holds the
+// file's id.
+//
+// Everything is rendered here. The script, <keel-upload>, only copies the
+// row template and fills in text, so the component works under the site's
+// Content Security Policy. Uploading needs JavaScript: R2 does not accept
+// plain HTML form uploads.
+templ Dropzone(p DropzoneProps) {
+	{{ v := p.view(ctx) }}
+	<keel-upload { v.attrs(ctx)... }>
+		<div data-drop class="rounded-card border border-dashed border-control-line bg-surface-raised px-6 py-8 text-center transition-colors duration-150">
+			<div class="mx-auto mb-3 flex size-10 items-center justify-center rounded-full bg-surface-sunken text-ink-muted">
+				@ui.Icon(ui.IconUpload)
+			</div>
+			<p class="text-sm text-ink-muted">{ v.drop }</p>
+			<div class="mt-3">
+				<label for={ v.ID + "-input" } class={ ui.ButtonClass(ui.ButtonSecondary, false), "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus" }>
+					{ v.Label }
+					<input
+						id={ v.ID + "-input" }
+						data-input
+						type="file"
+						class="sr-only"
+						accept={ v.accept }
+						multiple?={ v.Multiple }
+						aria-describedby={ v.ID + "-hint" }
+					/>
+				</label>
+			</div>
+			<p id={ v.ID + "-hint" } class="mt-3 text-xs text-ink-faint">{ v.Hint }</p>
+			<noscript>
+				<p class="mt-3 text-sm text-danger">{ ui.T(ctx, "upload.noscript") }</p>
+			</noscript>
+		</div>
+		<ul data-list class="mt-3 flex flex-col gap-2" aria-label={ ui.T(ctx, "upload.files") }></ul>
+		<p data-status class="sr-only" role="status" aria-live="polite"></p>
+		<template data-row>
+			<li data-file class="flex items-center gap-3 rounded-control border border-line bg-surface-raised p-3">
+				<span class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control bg-surface-sunken text-ink-faint">
+					<img data-preview-image hidden alt="" class="size-12 object-cover"/>
+					<video data-preview-video hidden muted playsinline preload="metadata" class="size-12 object-cover"></video>
+					<span data-preview-icon>
+						@ui.Icon(ui.IconFile)
+					</span>
+				</span>
+				<div class="min-w-0 flex-1">
+					<p data-name class="truncate text-sm font-medium text-ink"></p>
+					<p data-detail class="text-xs text-ink-muted"></p>
+					<progress data-progress class="keel-progress mt-2" max="100" value="0"></progress>
+				</div>
+				<button type="button" data-action="pause" class={ rowButton } hidden>
+					@ui.Icon(ui.IconPause)
+					<span class="sr-only">{ ui.T(ctx, "upload.pause") }</span>
+				</button>
+				<button type="button" data-action="resume" class={ rowButton } hidden>
+					@ui.Icon(ui.IconPlay)
+					<span class="sr-only">{ ui.T(ctx, "upload.resume") }</span>
+				</button>
+				<button type="button" data-action="retry" class={ rowButton } hidden>
+					@ui.Icon(ui.IconRetry)
+					<span class="sr-only">{ ui.T(ctx, "upload.retry") }</span>
+				</button>
+				<button type="button" data-action="remove" class={ rowButton }>
+					@ui.Icon(ui.IconClose)
+					<span class="sr-only">{ ui.T(ctx, "upload.remove") }</span>
+				</button>
+			</li>
+		</template>
+	</keel-upload>
+	@scriptOnce.Once() {
+		<script src={ p.Assets.Path(ScriptName) } defer { scriptAttrs(ctx)... }></script>
+	}
+}

@@ -48,6 +48,11 @@ func buttonClass(kind ButtonKind, full bool) string {
 	return buttonBase + " " + look
 }
 
+// ButtonClass returns the CSS classes that make an element look like a
+// button of this kind. It is for packages outside ui whose button is not a
+// <button> or a link: the label of a file input, for example.
+func ButtonClass(kind ButtonKind, full bool) string { return buttonClass(kind, full) }
+
 // ButtonProps describes a button.
 type ButtonProps struct {
 	// Kind is the visual weight. The zero value is ButtonPrimary.

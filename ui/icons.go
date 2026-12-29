@@ -27,6 +27,12 @@ const (
 	IconMoon         IconName = "moon"
 	IconMonitor      IconName = "monitor"
 	IconInbox        IconName = "inbox"
+	IconUpload       IconName = "upload"
+	IconFile         IconName = "file"
+	IconPause        IconName = "pause"
+	IconPlay         IconName = "play"
+	IconRetry        IconName = "retry"
+	IconTrash        IconName = "trash"
 )
 
 // iconPaths holds each icon's path data.
@@ -51,4 +57,10 @@ var iconPaths = map[IconName]string{
 	IconMoon:         "M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z",
 	IconMonitor:      "M4 5h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM8 21h8M12 17v4",
 	IconInbox:        "M4 13l2.5-7h11L20 13v5a1 1 0 01-1 1H5a1 1 0 01-1-1v-5zM4 13h4.5l1 2h5l1-2H20",
+	IconUpload:       "M12 16V4M7 9l5-5 5 5M5 20h14",
+	IconFile:         "M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v5h5",
+	IconPause:        "M9 5v14M15 5v14",
+	IconPlay:         "M8 5l11 7-11 7V5z",
+	IconRetry:        "M4 12a8 8 0 102.5-5.8M4 4v5h5",
+	IconTrash:        "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
 }
