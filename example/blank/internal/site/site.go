@@ -2,9 +2,9 @@
 // pages. Anything that should be the same on every site belongs in Keel
 // instead.
 //
-// This is the blank starter: every Keel package is connected, and there is
-// one page. Each block below says what it is for; a site that does not need
-// one (payments, uploads, the API) can delete it.
+// This is the blank starter: accounts, mail, background jobs, alerts,
+// metrics and backups are connected, with the pieces that were asked for
+// when it was exported, and there is one page.
 package site
 
 import (
@@ -72,14 +72,14 @@ const Stylesheet = "css/site.css"
 func Migrations() []db.Source {
 	return []db.Source{
 		auth.Migrations,
-		storage.Migrations,
+		storage.Migrations, // keel:uploads
 		jobs.Migrations,
 		outbox.Migrations,
-		settings.Migrations,
-		admin.Migrations,
-		api.Migrations,
+		settings.Migrations, // keel:admin
+		admin.Migrations,    // keel:admin
+		api.Migrations,      // keel:api
 		ops.Migrations,
-		payments.Migrations,
+		payments.Migrations, // keel:payments
 		{Name: "site", FS: migrations.FS},
 	}
 }
@@ -97,7 +97,7 @@ type Config struct {
 	Turnstile cloudflare.TurnstileConfig
 	Google    *auth.GoogleConfig
 	SEO       seo.Config
-	Storage   storage.Config
+	Storage   storage.Config // keel:uploads
 	// AuthKey encrypts the two-step login secrets.
 	AuthKey auth.SecretKey
 	// Alerts says where problems are reported.
@@ -106,8 +106,10 @@ type Config struct {
 	Backups *ops.BackupConfig
 	// MetricsToken lets another machine read /metrics.
 	MetricsToken config.Secret
+	// keel:payments begin
 	// Stripe is nil on a site that takes no card payments.
-	Stripe     *stripe.Config
+	Stripe *stripe.Config
+	// keel:payments end
 	ReloadFile string
 }
 
@@ -128,22 +130,23 @@ func LoadConfig(l *config.Loader) Config {
 		ReloadFile: l.String("KEEL_RELOAD_FILE", config.Optional()),
 	}
 	cfg.SEO = seo.LoadConfig(l, cfg.Env)
+	// keel:uploads begin
 	// The disk driver is for a developer's machine: a production build
 	// reports STORAGE_DRIVER=disk as a problem instead of starting with it.
 	cfg.Storage = storage.LoadConfig(l, devmode.Enabled(cfg.Env))
+	// keel:uploads end
 	cfg.AuthKey = auth.LoadSecretKey(l)
 	if len(cfg.AuthKey) == 0 {
 		if devmode.Enabled(cfg.Env) {
 			cfg.AuthKey = devAuthKey
 		} else {
-			// The admin panel will not open on a password alone.
-			l.Problem("AUTH_SECRET_KEY is not set: it is needed for two-step login, which the admin panel requires (make one with: openssl rand -base64 32)")
+			l.Problem("AUTH_SECRET_KEY is not set: two-step login needs it (make one with: openssl rand -base64 32)")
 		}
 	}
 	cfg.Alerts = ops.LoadAlertConfig(l)
 	cfg.Backups = ops.LoadBackupConfig(l)
 	cfg.MetricsToken = ops.LoadMetricsToken(l)
-	cfg.Stripe = stripe.LoadConfig(l)
+	cfg.Stripe = stripe.LoadConfig(l) // keel:payments
 	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
 	cfg.Google = auth.LoadGoogleConfig(l)
 	if devmode.Enabled(cfg.Env) {
@@ -198,26 +201,38 @@ type App struct {
 	Jobs *jobs.Queue
 	// Mail sends email through the job queue and keeps the mail log.
 	Mail *outbox.Outbox
+	// keel:uploads begin
 	// Files takes uploads and keeps the record of stored files.
 	Files *storage.Service
+	// keel:uploads end
+	// keel:admin begin
 	// Settings holds what an admin changes while the site runs.
 	Settings *settings.Store
+	// keel:admin end
 	// Langs is the languages the site is offered in.
 	Langs *i18n.Bundle
+	// keel:cookies begin
 	// Consents is the cookie banner and what each visitor answered.
 	Consents *legal.Consents
+	// keel:cookies end
+	// keel:api begin
 	// Tokens are the personal access tokens of the JSON API.
 	Tokens *api.Service
+	// keel:api end
+	// keel:admin begin
 	// Admin is the admin panel.
 	Admin *admin.Admin
+	// keel:admin end
 	// Alerts reports problems to the site's owner.
 	Alerts *ops.Alerter
 	// Metrics counts requests and reads gauges for /metrics.
 	Metrics *ops.Metrics
 	// Backups makes and checks database backups; nil when they are off.
 	Backups *ops.Backups
+	// keel:payments begin
 	// Pay is what the site sells and what each account is entitled to.
 	Pay *payments.Service
+	// keel:payments end
 	// metricsToken lets another machine read /metrics.
 	metricsToken config.Secret
 	// ReloadFile is the file the dev runner touches to reload browsers. It is
@@ -253,8 +268,10 @@ type Parts struct {
 	Log *slog.Logger
 	// Sender delivers email: SMTP, the development capture, or a stand-in.
 	Sender mail.Sender
+	// keel:uploads begin
 	// Driver is where uploaded files are kept.
 	Driver storage.Driver
+	// keel:uploads end
 	// Turnstile is the bot check's settings.
 	Turnstile cloudflare.TurnstileConfig
 	// Google is the Google login's settings, or nil.
@@ -273,9 +290,11 @@ type Parts struct {
 	DatabaseURL config.Secret
 	// MetricsToken lets another machine read /metrics.
 	MetricsToken config.Secret
+	// keel:payments begin
 	// Providers are the ways the site takes money: Stripe, when it is set
 	// up.
 	Providers []payments.Provider
+	// keel:payments end
 }
 
 // New opens everything the settings name and returns the App. Call Start to
@@ -293,6 +312,7 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 		return nil, err
 	}
 
+	// keel:payments begin
 	// Card payments through Stripe, when its key is set.
 	if cfg.Stripe != nil {
 		card, err := stripe.New(cfg.Stripe, cfg.Env, log)
@@ -301,6 +321,7 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 		}
 		p.Providers = []payments.Provider{card}
 	}
+	// keel:payments end
 
 	// Mail: captured to disk in development, sent by SMTP everywhere else.
 	var capture *mail.Capture
@@ -313,10 +334,12 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 		return nil, err
 	}
 
+	// keel:uploads begin
 	// Files: Cloudflare R2, or a folder in development.
 	if p.Driver, err = storage.Open(cfg.Storage); err != nil {
 		return nil, err
 	}
+	// keel:uploads end
 
 	// In development the site's files are read from disk on every request,
 	// so a rebuilt stylesheet shows without recompiling; otherwise they come
@@ -343,10 +366,14 @@ func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) 
 }
 
 // KeelAssets lists the static files of every Keel package this site uses:
-// the components' script and styles, the upload dropzone, the cookie banner
-// and the token page's copy button.
+// the components' script and styles, and what each piece brings.
 func KeelAssets() []fs.FS {
-	return []fs.FS{ui.Assets, storageweb.Assets, legal.Assets, apiweb.Assets}
+	return []fs.FS{
+		ui.Assets,
+		storageweb.Assets, // keel:uploads
+		legal.Assets,      // keel:cookies
+		apiweb.Assets,     // keel:api
+	}
 }
 
 // The queues background jobs run on, and how many of each run at once.
@@ -365,7 +392,7 @@ func Build(p Parts) (*App, error) {
 	}
 	a.Limiter = ratelimit.New(a.Redis)
 	a.Turnstile = cloudflare.NewTurnstile(p.Turnstile, p.Site.URL.Hostname(), nil)
-	a.Settings = settings.New(a.Pool, settings.Options{})
+	a.Settings = settings.New(a.Pool, settings.Options{}) // keel:admin
 
 	// The languages the site is offered in. The first has no prefix. To add
 	// Spanish under /es/, add "es" to each of the three lists and its words
@@ -375,10 +402,18 @@ func Build(p Parts) (*App, error) {
 		Languages: []string{"en"},
 		Names:     map[string]string{"en": "English"},
 		Locales:   map[string]string{"en": Locale},
-		Skip:      []string{"/admin", "/api/", storageweb.DefaultPath, storage.DiskPath, legal.DefaultPath, paymentsweb.WebhookPrefix},
-		Secure:    p.Site.Secure(),
+		Skip: []string{
+			"/admin",                  // keel:admin
+			"/api/",                   // keel:api
+			storageweb.DefaultPath,    // keel:uploads
+			storage.DiskPath,          // keel:uploads
+			legal.DefaultPath,         // keel:cookies
+			paymentsweb.WebhookPrefix, // keel:payments
+		},
+		Secure: p.Site.Secure(),
 	})
 
+	// keel:cookies begin
 	// The cookie banner. This site sets no optional cookies of its own; the
 	// one category shows how a site that adds analytics would ask.
 	a.Consents = legal.New(legal.Options{
@@ -389,6 +424,7 @@ func Build(p Parts) (*App, error) {
 		Endpoint:   legal.DefaultPath,
 	})
 
+	// keel:cookies end
 	// Problems are reported by email, and to a webhook when one is set.
 	// Alerts go through the direct sender, not the job queue, so that a
 	// broken queue can still say so.
@@ -424,13 +460,18 @@ func Build(p Parts) (*App, error) {
 
 	a.Auth = auth.New(a.Pool, a.Redis, a.Limiter, authweb.NewNotifier(a.Mail, p.Site, Name, a.Log), a.Log, p.Auth)
 	a.Auth.EnableGoogle(p.Google, p.Site.Abs(authweb.GoogleCallbackPath))
+	// Deleting an account takes everything of that account's with it. Add an
+	// a.Auth.OnDelete here for each table of the site's own that holds
+	// something of an account's and does not go by "on delete cascade".
 
+	// keel:uploads begin
 	a.Files = a.newFiles(p.Driver)
 	// Deleting an account marks its files for deletion in the same
-	// transaction. Add an OnDelete here for each table of the site's own
-	// that holds something of an account's.
+	// transaction.
 	a.Auth.OnDelete(a.Files.DeleteOwner)
 
+	// keel:uploads end
+	// keel:payments begin
 	// What the site sells: nothing yet, see Plans. Once it sells something,
 	// the rest of the site asks one question of this:
 	// a.Pay.Entitled(ctx, userID, "pro").
@@ -439,16 +480,21 @@ func Build(p Parts) (*App, error) {
 	// the payments themselves are kept, without the account, for the books.
 	a.Auth.OnDelete(a.Pay.DeleteOwner)
 
+	// keel:payments end
+	// keel:api begin
 	// Personal access tokens for the JSON API. A scope is something a token
 	// can be allowed to do; name the site's own here, for example
 	// {Name: "posts:write", Description: "Publish posts"}, and guard a route
 	// with api.RequireScope("posts:write").
 	a.Tokens = api.New(a.Pool, a.Log, api.Options{})
 
+	// keel:api end
 	a.registerJobs()
-	a.buildAdmin()
+	a.buildAdmin() // keel:admin
 	return a, nil
 }
+
+// keel:payments begin
 
 // Plans is the site's catalog: what it sells and for how much. It is empty,
 // so the site sells nothing and the billing page stays out of the menus.
@@ -494,6 +540,8 @@ func (a *App) billing() paymentsweb.Config {
 	}
 }
 
+// keel:payments end
+
 // routePattern names a request's route for the metrics and the alerts: the
 // pattern it matched, such as "/files/{id}/download", never the address
 // the visitor typed.
@@ -528,6 +576,8 @@ func (a *App) jobGauges() {
 	}
 }
 
+// keel:admin begin
+
 // buildAdmin sets up the admin panel: Keel's standard sections. A section
 // for something the site looks after is added with a.Admin.Add and an
 // admin.Resource: a table description (admin.Table), its columns and the
@@ -541,7 +591,9 @@ func (a *App) buildAdmin() {
 		PasswordOnly: devmode.Enabled(a.Env),
 	})
 	a.Admin.AddStandard(admin.Standard{
-		Jobs: a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings, Payments: a.Pay,
+		Jobs: a.Jobs, Mail: a.Mail, Settings: a.Settings,
+		Files:    a.Files, // keel:uploads
+		Payments: a.Pay,   // keel:payments
 		Editable: []admin.Setting{
 			{Key: SettingSiteName, Label: "Site name", Default: Name, Hint: "Shown at the top of every page."},
 		},
@@ -552,16 +604,20 @@ func (a *App) buildAdmin() {
 // change it on the panel's settings page.
 const SettingSiteName = "site.name"
 
+// keel:admin end
+
 // registerJobs names the site's background work and when the repeating
 // parts of it run.
 func (a *App) registerJobs() {
 	q := a.Jobs
+	// keel:uploads begin
 	// Remove abandoned uploads and finish deletions storage could not take.
 	q.Register("storage.sweep", func(ctx context.Context, _ *jobs.Job) error {
 		return a.Files.Sweep(ctx)
 	}, jobs.Kind{Timeout: 10 * time.Minute, MaxAttempts: 1})
 	q.Schedule("storage-cleanup", jobs.Every(10*time.Minute), "storage.sweep", nil)
 
+	// keel:uploads end
 	// Remove used links, forgotten browsers and old security events.
 	q.Register("auth.cleanup", func(ctx context.Context, _ *jobs.Job) error {
 		_, err := a.Auth.Cleanup(ctx, 0)
@@ -576,6 +632,7 @@ func (a *App) registerJobs() {
 	}, jobs.Kind{MaxAttempts: 2})
 	q.Schedule("mail-log-cleanup", jobs.Daily(3, 30), "mail.cleanup", nil)
 
+	// keel:api begin
 	// Remove access tokens that were revoked or ran out a month ago.
 	q.Register("api.cleanup", func(ctx context.Context, _ *jobs.Job) error {
 		_, err := a.Tokens.Cleanup(ctx)
@@ -583,6 +640,8 @@ func (a *App) registerJobs() {
 	}, jobs.Kind{MaxAttempts: 2})
 	q.Schedule("token-cleanup", jobs.Daily(3, 45), "api.cleanup", nil)
 
+	// keel:api end
+	// keel:payments begin
 	// Remind members whose thirty days are about to run out, once a day,
 	// and forget payment events the provider will not send again.
 	q.Register("payments.reminders", func(ctx context.Context, _ *jobs.Job) error {
@@ -596,6 +655,7 @@ func (a *App) registerJobs() {
 	}, jobs.Kind{MaxAttempts: 2})
 	q.Schedule("payment-event-cleanup", jobs.Daily(4, 0), "payments.prune-events", nil)
 
+	// keel:payments end
 	// Database backups, when they are switched on: one a night, a restore
 	// test once a week, and an hourly check that a recent backup exists.
 	if a.Backups != nil {
@@ -639,6 +699,8 @@ func (a *App) Start() {
 	}()
 }
 
+// keel:uploads begin
+
 // newFiles returns the storage service with the kinds of upload this site
 // accepts: none yet. Everything about a kind is decided here; the browser
 // only names it. A profile picture, for example:
@@ -658,8 +720,10 @@ func (a *App) newFiles(driver storage.Driver) *storage.Service {
 	return storage.New(a.Pool, driver, a.Log, storage.Options{})
 }
 
+// keel:uploads end
+
 // Close stops the job workers, giving running jobs their time to finish,
-// lets running file checks finish for up to ten seconds, and closes Redis.
+// lets what else is running finish, and closes Redis.
 // Call it after the HTTP server has stopped. Mail that has not gone out yet
 // stays in the database and is sent after the next start.
 func (a *App) Close() {
@@ -668,6 +732,7 @@ func (a *App) Close() {
 			a.stop()
 			<-a.stopped
 		}
+		// keel:uploads begin
 		if a.Files != nil {
 			// Give file checks that are running ten seconds to finish, then
 			// end them. One that is cut short decides nothing: its upload can
@@ -684,6 +749,7 @@ func (a *App) Close() {
 				<-checks
 			}
 		}
+		// keel:uploads end
 		if a.Alerts != nil {
 			// Let alerts that are on their way go out.
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -698,21 +764,28 @@ func (a *App) Close() {
 
 // Routes returns the site's HTTP handler.
 func (a *App) Routes() http.Handler {
+	// What a page may load and connect to. Add an outside origin the site
+	// really needs (an image host, an embedded player) to the
+	// matching list of sources here.
+	policy := web.SecurityOptions{Env: a.Env}
+	// keel:uploads begin
 	// Uploads go from the browser straight to the storage service, and
-	// stored files are shown from it, so the page's policy
-	// names it. LocalPreviews lets the dropzone show a file the visitor has
-	// just picked.
+	// stored files are shown from it, so the page's policy names it.
+	// LocalPreviews lets the dropzone show a file the visitor has just
+	// picked.
 	stored := a.Files.Policy()
-	policy := web.SecurityOptions{
-		Env:            a.Env,
-		ConnectSources: stored.Connect,
-		ImageSources:   stored.Image,
-		MediaSources:   stored.Media,
-		LocalPreviews:  true,
-	}
+	policy.ConnectSources, policy.ImageSources, policy.MediaSources = stored.Connect, stored.Image, stored.Media
+	policy.LocalPreviews = true
+	// keel:uploads end
 	if a.Turnstile.Enabled() {
 		policy.FrameSources = []string{cloudflare.TurnstileOrigin}
 	}
+
+	errorPages := ui.ErrorPages(a.page)
+	// keel:api begin
+	// Refusals under /api/ are answered as JSON, the rest as pages.
+	errorPages = api.ErrorPages("/api/", errorPages)
+	// keel:api end
 
 	r := chi.NewRouter()
 	// Order matters. The error pages come first, so every refusal below is
@@ -725,8 +798,7 @@ func (a *App) Routes() http.Handler {
 		// The language comes first: it reads a prefix such as /es/ off the
 		// address, so everything after it sees the plain path.
 		a.Langs.Localize,
-		// Refusals under /api/ are answered as JSON, the rest as pages.
-		web.Errors(api.ErrorPages("/api/", ui.ErrorPages(a.page))),
+		web.Errors(errorPages),
 		web.RequestID,
 		web.ClientIP,
 		a.Metrics.Middleware,
@@ -737,7 +809,7 @@ func (a *App) Routes() http.Handler {
 		web.CSRF,
 		web.RequireHost(a.Site, a.Env, "/healthz", "/readyz", "/metrics"),
 		web.Flash(a.Site.Secure()),
-		a.Consents.Middleware,
+		a.Consents.Middleware, // keel:cookies
 	)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusNotFound) })
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusMethodNotAllowed) })
@@ -749,31 +821,43 @@ func (a *App) Routes() http.Handler {
 	r.Get("/readyz", health.Ready)
 	r.Handle(web.StaticPrefix+"*", a.Assets.Handler())
 	r.Method(http.MethodGet, "/sitemap.xml", seo.SitemapHandler(a.SEO, a.Log, a.sitemap))
-	r.Method(http.MethodGet, "/robots.txt", seo.RobotsHandler(a.SEO, "/admin", "/api/"))
+	// What search engines are asked to stay out of.
+	private := []string{
+		"/admin", // keel:admin
+		"/api/",  // keel:api
+	}
+	r.Method(http.MethodGet, "/robots.txt", seo.RobotsHandler(a.SEO, private...))
 	// Numbers for a monitoring system. Readable from this machine, and from
 	// elsewhere only with METRICS_TOKEN. Nginx does not pass it on.
 	r.Method(http.MethodGet, "/metrics", a.Metrics.Handler(a.metricsToken))
+	// keel:cookies begin
 	// The cookie banner tells the server each answer here.
 	legal.Mount(r, a.Consents)
+	// keel:cookies end
 
-	// The JSON API: the same accounts and the same storage as the pages,
+	// keel:api begin
+	// The JSON API: the same accounts as the pages,
 	// reached with a personal access token instead of a session.
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(a.Tokens.Limit(a.Limiter, 300)) // by address, before a token is known
 		r.Use(a.Tokens.Authenticate)
 		r.Use(a.Tokens.Limit(a.Limiter, 120)) // by token
+		// keel:admin begin
 		// Maintenance mode covers the API as well; nobody is let through.
 		r.Use(settings.Maintenance(a.Settings, settings.MaintenanceOptions{}))
+		// keel:admin end
 		r.NotFound(api.NotFound)
 		r.MethodNotAllowed(api.MethodNotAllowed)
 		r.Get("/me", a.apiMe)
 		// The site's own endpoints go here.
 	})
+	// keel:api end
 
 	// Everything below knows who is logged in. Static files and health
 	// checks above do not need to, and so never touch the session store.
 	r.Group(func(r chi.Router) {
 		r.Use(a.Auth.LoadUser)
+		// keel:admin begin
 		// Maintenance mode, switched on the admin's settings page: everyone
 		// but an admin gets the "back soon" page. Logging in and the panel
 		// itself stay up.
@@ -782,14 +866,18 @@ func (a *App) Routes() http.Handler {
 				u := auth.CurrentUser(r.Context())
 				return u != nil && u.Role == auth.RoleAdmin
 			},
-			// Payment webhooks stay up too: the provider must be heard.
-			Exempt: []string{"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev", "/webhooks"},
+			Exempt: []string{
+				"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev",
+				// Payment webhooks stay up too: the provider must be heard.
+				"/webhooks", // keel:payments
+			},
 		}))
+		// keel:admin end
 
 		r.Get("/", a.home)
 		r.Get("/terms", a.legalPage("terms"))
 		r.Get("/privacy", a.legalPage("privacy"))
-		r.Get("/refunds", a.legalPage("refunds"))
+		r.Get("/refunds", a.legalPage("refunds")) // keel:payments
 		// The site's own pages go here. One that needs a login:
 		//
 		//	r.With(a.Auth.RequireLogin(authweb.LoginPath)).Get("/library", a.library)
@@ -805,16 +893,24 @@ func (a *App) Routes() http.Handler {
 		}
 		authweb.Mount(r, accounts)
 
+		// keel:uploads begin
 		// Uploads: the endpoints the dropzone talks to.
 		storageweb.Mount(r, storageweb.Config{Files: a.Files, Limiter: a.Limiter, Log: a.Log})
+		// keel:uploads end
+		// keel:payments begin
 		// Billing: checkout, the billing page, the provider's portal and
 		// the provider's webhooks.
 		paymentsweb.Mount(r, a.billing())
+		// keel:payments end
+		// keel:api begin
 		// The page where a member makes and revokes access tokens.
 		apiweb.Mount(r, apiweb.Config{Tokens: a.Tokens, Auth: a.Auth, Limiter: a.Limiter, SiteName: Name, Page: a.page, Layout: a.frame, Log: a.Log})
+		// keel:api end
+		// keel:admin begin
 		// The admin panel. It protects itself: admins only, two-step login,
 		// a recent login, and an audit record of every change.
 		a.Admin.Mount(r)
+		// keel:admin end
 
 		// Development only. In a production build these calls do nothing:
 		// the code behind them is not compiled in.
@@ -863,19 +959,38 @@ func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.C
 	}
 	// The site's own pages go in links.
 	links := []ui.NavItem{link("site.nav.home", "/")}
+
+	// What a visitor can do with their account: the footer's column, and
+	// the menu at the top once they are logged in.
 	user := auth.CurrentUser(ctx)
-	// The billing page is offered once the site sells something.
-	sells := len(a.Pay.Plans()) > 0
 	account := []ui.NavItem{link("site.nav.login", "/login"), link("site.nav.signup", "/signup")}
 	if user != nil {
-		account = []ui.NavItem{link("site.nav.account", "/account"), link("site.nav.tokens", apiweb.DefaultPath)}
-		if sells {
+		account = []ui.NavItem{link("site.nav.account", "/account")}
+		account = append(account, link("site.nav.tokens", apiweb.DefaultPath)) // keel:api
+		// keel:payments begin
+		// The billing page is offered once the site sells something.
+		if len(a.Pay.Plans()) > 0 {
 			account = append(account, link("site.nav.billing", "/billing"))
 		}
+		// keel:payments end
+		// keel:admin begin
+		if user.Role == auth.RoleAdmin {
+			account = append(account, ui.NavItem{Label: ui.T(ctx, "site.nav.admin"), Href: a.Admin.Path()})
+		}
+		// keel:admin end
 	}
-	legalLinks := []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy"), link("site.nav.refunds", "/refunds")}
+	legalLinks := []ui.NavItem{
+		link("site.nav.terms", "/terms"),
+		link("site.nav.privacy", "/privacy"),
+		link("site.nav.refunds", "/refunds"), // keel:payments
+	}
+	brand := Name
+	// keel:admin begin
+	// An admin can rename the site on the panel's settings page.
+	brand = a.Settings.String(ctx, SettingSiteName, Name)
+	// keel:admin end
 	shell := ui.ShellProps{
-		Navbar: ui.NavbarProps{Brand: a.Settings.String(ctx, SettingSiteName, Name), BrandHref: i18n.Path(ctx, "/"), Links: links, End: navEnd(user, sells)},
+		Navbar: ui.NavbarProps{Brand: brand, BrandHref: i18n.Path(ctx, "/"), Links: links, End: navEnd(user, account)},
 		Footer: ui.FooterProps{
 			Columns: []ui.FooterColumn{
 				{Title: ui.T(ctx, "site.footer.site"), Links: links},
@@ -885,15 +1000,25 @@ func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.C
 			Note: ui.T(ctx, "site.footer.note"),
 		},
 	}
-	return layout(p, frameData{Shell: shell, Banner: a.Consents.Banner(), Acting: a.Admin.Acting(ctx)}, content)
+	f := frameData{Shell: shell}
+	// keel:cookies begin
+	// The cookie banner comes first, so that a keyboard reaches it first;
+	// the link that reopens it sits under the footer.
+	f.Above = append(f.Above, a.Consents.Banner())
+	f.Below = append(f.Below, cookieSettings())
+	// keel:cookies end
+	// keel:admin begin
+	// The bar that shows while an admin uses the site as someone else.
+	f.Above = append(f.Above, admin.ActingBar(a.Admin.Acting(ctx)))
+	// keel:admin end
+	return layout(p, f, content)
 }
 
 // frameData is what the layout shows around a page.
 type frameData struct {
 	// Shell is the navigation and the footer.
 	Shell ui.ShellProps
-	// Banner is the cookie banner.
-	Banner templ.Component
-	// Acting is set while an admin uses the site as this account.
-	Acting admin.ActingInfo
+	// Above and Below are what sits over the navigation and under the
+	// footer.
+	Above, Below []templ.Component
 }

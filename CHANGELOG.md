@@ -8,11 +8,17 @@ their own **Breaking** heading in the release that makes them.
 
 ### Added
 
-- `go run ./cmd/dev starter --blank <folder>` exports a blank starter: every
-  Keel package connected, one page, no demo site. It sells nothing, accepts
-  no uploads and has no tables of its own until the site adds them. Its
-  files live in `example/blank` and are compiled and tested with the
-  example. The ordinary export is unchanged and leaves that folder out.
+- `go run ./cmd/dev starter --blank --with admin,uploads <folder>` exports a
+  blank starter: one page, no demo site, the core (accounts, email, jobs,
+  languages, alerts, metrics, backups, deployment) and only the pieces
+  named: `admin`, `api`, `cookies`, `payments`, `uploads`, or `all`. A piece
+  that is left out is not in the site's code, and a site without
+  `payments` does not contain Stripe's library. Its files live in
+  `example/blank`, with each piece's code marked, and are compiled and
+  tested with the example. The export with the demo site still has every
+  piece and leaves that folder out.
+- The server command says "the commands are listed at the top of
+  cmd/server/main.go" for an unknown command, in place of a list.
 - Both starters carry `.claude/skills/keel/SKILL.md`, which tells an agent
   such as Claude how to build on Keel: starting a site, pages, forms,
   tables, uploads, payments, jobs, the admin panel, tests and deploys.

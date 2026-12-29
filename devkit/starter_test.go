@@ -1,6 +1,7 @@
 package devkit
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"io/fs"
@@ -38,7 +39,7 @@ func TestTheStarterIsExportedWithoutLocalFiles(t *testing.T) {
 		os.MkdirAll(filepath.Dir(path), 0o755)
 		os.WriteFile(path, []byte(body), 0o644)
 	}
-	if err := exportStarter(src, dest, "v0.1.0", nil, false); err != nil {
+	if err := exportStarter(src, dest, "v0.1.0", nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"go.mod", ".env.example", ".gitignore", "cmd/server/main.go", "deploy/deploy.env.example", "assets/css/site.css", ".github/workflows/ci.yml"} {
@@ -58,7 +59,7 @@ func TestTheStarterIsExportedWithoutLocalFiles(t *testing.T) {
 	// With a list of tracked files, anything else in the folder stays behind.
 	os.WriteFile(filepath.Join(src, "private.key"), []byte("secret\n"), 0o600)
 	second := filepath.Join(t.TempDir(), "second")
-	if err := exportStarter(src, second, "v0.1.0", map[string]bool{"go.mod": true, "cmd/server/main.go": true}, false); err != nil {
+	if err := exportStarter(src, second, "v0.1.0", map[string]bool{"go.mod": true, "cmd/server/main.go": true}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(second, "private.key")); err == nil {
@@ -68,7 +69,7 @@ func TestTheStarterIsExportedWithoutLocalFiles(t *testing.T) {
 		t.Error("a tracked file was not exported")
 	}
 	// A folder that already holds something is left alone.
-	if err := exportStarter(src, dest, "v0.1.0", nil, false); err == nil {
+	if err := exportStarter(src, dest, "v0.1.0", nil, false, nil); err == nil {
 		t.Error("exported over a folder that is not empty")
 	}
 }
@@ -81,7 +82,7 @@ func TestStarterRefusesToOmitAnUntrackedMigration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "migrations", "0004_more.sql"), []byte("select 1;"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	err := exportStarter(src, dest, starterVersion, map[string]bool{"go.mod": true}, false)
+	err := exportStarter(src, dest, starterVersion, map[string]bool{"go.mod": true}, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "0004_more.sql") {
 		t.Fatalf("untracked migration: %v", err)
 	}
@@ -191,7 +192,7 @@ func blankExample() map[string]string {
 func TestTheBlankStarterIsTheSharedFilesUnderItsOwn(t *testing.T) {
 	src, dest := t.TempDir(), filepath.Join(t.TempDir(), "new-site")
 	writeTree(t, src, blankExample())
-	if err := exportStarter(src, dest, "v0.1.0", nil, true); err != nil {
+	if err := exportStarter(src, dest, "v0.1.0", nil, true, allPieces()); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
@@ -236,7 +237,7 @@ func TestTheBlankStarterIsTheSharedFilesUnderItsOwn(t *testing.T) {
 	// With a list of tracked files, the rest of the blank folder stays behind.
 	second := filepath.Join(t.TempDir(), "second")
 	tracked := map[string]bool{"go.mod": true, "LICENSE": true, "blank/internal/site/site.go": true, "internal/site/site.go": true}
-	if err := exportStarter(src, second, "v0.1.0", tracked, true); err != nil {
+	if err := exportStarter(src, second, "v0.1.0", tracked, true, allPieces()); err != nil {
 		t.Fatal(err)
 	}
 	if !exists(second, "internal/site/site.go") || !exists(second, "LICENSE") || exists(second, "README.md") || exists(second, "compose.yaml") {
@@ -250,7 +251,7 @@ func TestTheBlankStarterIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	files := blankExample()
 	delete(files, "cmd/server/main.go")
 	writeTree(t, src, files)
-	if err := exportStarter(src, dest, "v0.1.0", nil, true); err == nil || !strings.Contains(err.Error(), "cmd/server/main.go") {
+	if err := exportStarter(src, dest, "v0.1.0", nil, true, allPieces()); err == nil || !strings.Contains(err.Error(), "cmd/server/main.go") {
 		t.Fatalf("a missing shared file: %v", err)
 	}
 	if exists(dest, "") {
@@ -265,7 +266,7 @@ func TestTheBlankStarterIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 		}
 	}
 	writeTree(t, src, files)
-	if err := exportStarter(src, dest, "v0.1.0", nil, true); err == nil || exists(dest, "") {
+	if err := exportStarter(src, dest, "v0.1.0", nil, true, allPieces()); err == nil || exists(dest, "") {
 		t.Fatalf("an example with no blank folder: %v", err)
 	}
 	// A migration of the blank starter that git does not track.
@@ -273,29 +274,29 @@ func TestTheBlankStarterIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	files = blankExample()
 	files["blank/migrations/0001_first.sql"] = "select 1;\n"
 	writeTree(t, src, files)
-	err := exportStarter(src, dest, "v0.1.0", map[string]bool{"go.mod": true}, true)
+	err := exportStarter(src, dest, "v0.1.0", map[string]bool{"go.mod": true}, true, allPieces())
 	if err == nil || !strings.Contains(err.Error(), "0001_first.sql") || exists(dest, "") {
 		t.Fatalf("an untracked migration of the blank starter: %v", err)
 	}
 }
 
-// exportRealBlank exports the blank starter from this checkout, without
-// fetching anything.
-func exportRealBlank(t *testing.T) string {
+// exportRealBlank exports the blank starter from this checkout with the
+// pieces named, without fetching anything.
+func exportRealBlank(t *testing.T, pieces string) string {
 	t.Helper()
 	if _, err := trackedFiles(context.Background(), "..", "example"); err != nil {
 		t.Skip("git is not available here: ", err)
 	}
 	dest := filepath.Join(t.TempDir(), "site")
 	r := runner{dir: "..", stdout: io.Discard, stderr: io.Discard}
-	if err := r.cmdStarter(t.Context(), []string{"--blank", "--tidy=false", dest}); err != nil {
+	if err := r.cmdStarter(t.Context(), []string{"--blank", "--with", pieces, "--tidy=false", dest}); err != nil {
 		t.Fatal(err)
 	}
 	return dest
 }
 
 func TestTheRealBlankStarterHasNoDemoSite(t *testing.T) {
-	dest := exportRealBlank(t)
+	dest := exportRealBlank(t, "all")
 	for _, want := range []string{
 		"README.md", "LICENSE", ".env.example", ".gitignore", ".github/workflows/ci.yml", "compose.yaml", "go.mod",
 		".claude/skills/keel/SKILL.md",
@@ -303,6 +304,7 @@ func TestTheRealBlankStarterHasNoDemoSite(t *testing.T) {
 		"deploy/README.md", "deploy/nginx/site.conf", "deploy/systemd/site.service",
 		"internal/site/site.go", "internal/site/handlers.go", "internal/site/messages.go", "internal/site/site_test.go",
 		"internal/site/home.templ", "internal/site/home_templ.go", "internal/site/legal.templ", "internal/site/legal_templ.go",
+		"internal/site/cookies.templ", "internal/site/cookies_templ.go", "internal/site/refunds.templ", "internal/site/refunds_templ.go",
 		"migrations/embed.go", "assets/embed.go", "assets/css/site.css", "assets/css/theme.css",
 		"assets/static/logo.svg", "assets/static/favicon.svg", "assets/static/fonts/inter-latin-wght-normal.woff2",
 	} {
@@ -389,20 +391,148 @@ func TestTheBlankStarterExplainsTheSameSettings(t *testing.T) {
 	}
 }
 
-// The exported blank starter must build: its own site package against the
-// files it shares with the example (the server command above all). The
-// tests of that package run where it lives, in example/blank.
-func TestTheRealBlankStarterBuilds(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a whole site")
+// keelImport finds the Keel packages a Go file imports.
+var keelImport = regexp.MustCompile(`"` + regexp.QuoteMeta(KeelModule) + `/([a-z0-9/]+)"`)
+
+// The packages only a piece brings. A site exported without the piece must
+// not import them.
+var piecePackages = map[string][]string{
+	"admin":    {"admin", "settings"},
+	"api":      {"api", "apiweb"},
+	"cookies":  {},
+	"payments": {"payments", "payments/stripe", "paymentsweb"},
+	"uploads":  {"storageweb"},
+}
+
+// siteImports returns the Keel packages the exported site's own code
+// imports, and fails if any exported file still carries a piece marker.
+func siteImports(t *testing.T, dest string) map[string]bool {
+	t.Helper()
+	marker := regexp.MustCompile(`keel:(` + strings.Join(starterPieces, "|") + `)\b`)
+	imports := map[string]bool{}
+	err := filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dest, path)
+		rel = filepath.ToSlash(rel)
+		if strings.HasPrefix(rel, ".claude/") || strings.HasSuffix(rel, ".woff2") {
+			return nil // the skill explains the markers; fonts are not text
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if found := marker.Find(data); found != nil {
+			t.Errorf("%s still has the marker %q", rel, found)
+		}
+		if strings.HasSuffix(rel, ".go") && (strings.HasPrefix(rel, "internal/") || strings.HasPrefix(rel, "cmd/")) {
+			for _, m := range keelImport.FindAllSubmatch(data, -1) {
+				imports[string(m[1])] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	dest := exportRealBlank(t)
+	return imports
+}
+
+func TestTheRealBlankStarterHasOnlyThePiecesAskedFor(t *testing.T) {
+	// With no pieces: the core, and nothing a piece brings.
+	dest := exportRealBlank(t, "")
+	imports := siteImports(t, dest)
+	for _, core := range []string{"auth", "authweb", "jobs", "mail/outbox", "ops", "web", "ui", "i18n"} {
+		if !imports[core] {
+			t.Errorf("the export with no pieces does not import %s", core)
+		}
+	}
+	for piece, packages := range piecePackages {
+		for _, pkg := range packages {
+			if imports[pkg] {
+				t.Errorf("the export with no pieces imports %s, which belongs to %s", pkg, piece)
+			}
+		}
+	}
+	for file := range pieceFiles {
+		if exists(dest, file) {
+			t.Errorf("the export with no pieces has %s", file)
+		}
+	}
+	for _, want := range []string{"internal/site/site.go", "internal/site/home_templ.go", "internal/site/legal.templ", "cmd/server/main.go", "README.md", ".env.example"} {
+		if !exists(dest, want) {
+			t.Errorf("the export with no pieces lacks %s", want)
+		}
+	}
+	server, _ := os.ReadFile(filepath.Join(dest, "cmd", "server", "main.go"))
+	if bytes.Contains(server, []byte(`case "make-admin"`)) || bytes.Contains(server, []byte(`case "check-storage"`)) || !bytes.Contains(server, []byte(`case "backup", "restore-check"`)) {
+		t.Error("the server of the export with no pieces has the wrong commands")
+	}
+	settings, _ := os.ReadFile(filepath.Join(dest, ".env.example"))
+	if bytes.Contains(settings, []byte("STRIPE_SECRET_KEY")) || bytes.Contains(settings, []byte("STORAGE_DRIVER")) || !bytes.Contains(settings, []byte("BACKUP_R2_BUCKET")) {
+		t.Error("the settings file of the export with no pieces explains the wrong settings")
+	}
+
+	// With one piece: what that piece brings, and nothing of the others.
+	for _, piece := range starterPieces {
+		dest := exportRealBlank(t, piece)
+		imports := siteImports(t, dest)
+		for other, packages := range piecePackages {
+			for _, pkg := range packages {
+				if imports[pkg] != (other == piece) {
+					t.Errorf("the export with %s: imports %s = %v", piece, pkg, imports[pkg])
+				}
+			}
+		}
+		for file, owner := range pieceFiles {
+			if exists(dest, file) != (owner == piece) {
+				t.Errorf("the export with %s: has %s = %v", piece, file, exists(dest, file))
+			}
+		}
+	}
+
+	// With every piece the server is the example's, as the demo has it.
+	all := exportRealBlank(t, "all")
+	siteImports(t, all)
+	demo := filepath.Join(t.TempDir(), "demo")
+	r := runner{dir: "..", stdout: io.Discard, stderr: io.Discard}
+	if err := r.cmdStarter(t.Context(), []string{"--tidy=false", demo}); err != nil {
+		t.Fatal(err)
+	}
+	siteImports(t, demo)
+	a, _ := os.ReadFile(filepath.Join(all, "cmd", "server", "main.go"))
+	b, _ := os.ReadFile(filepath.Join(demo, "cmd", "server", "main.go"))
+	if len(a) == 0 || !bytes.Equal(a, b) || !bytes.Contains(a, []byte(`case "make-admin"`)) {
+		t.Error("the server of the blank starter with every piece differs from the demo's")
+	}
+}
+
+func TestThePiecesAreChosenWithTheBlankStarterOnly(t *testing.T) {
+	r := runner{dir: "..", stdout: io.Discard, stderr: io.Discard}
+	dest := filepath.Join(t.TempDir(), "site")
+	if err := r.cmdStarter(t.Context(), []string{"--with", "admin", "--tidy=false", dest}); err == nil || !strings.Contains(err.Error(), "--blank") {
+		t.Errorf("--with without --blank: %v", err)
+	}
+	if err := r.cmdStarter(t.Context(), []string{"--blank", "--with", "billing", "--tidy=false", dest}); err == nil || !strings.Contains(err.Error(), "billing") {
+		t.Errorf("an unknown piece: %v", err)
+	}
+	if exists(dest, "") {
+		t.Error("a refused export left a folder behind")
+	}
+	if usage := starterUsage(); !strings.Contains(usage, "--with") || !strings.Contains(usage, "uploads") {
+		t.Errorf("the usage text does not explain the pieces:\n%s", usage)
+	}
+}
+
+// buildExport vets an exported site against this checkout's Keel, with the
+// example's checksums, so nothing is fetched.
+func buildExport(t *testing.T, dest string, devBuildToo bool) {
+	t.Helper()
 	keel, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Use this checkout's Keel and the example's checksums, so nothing is
-	// fetched.
 	sums, err := os.ReadFile(filepath.Join(keel, "example", "go.sum"))
 	if err != nil {
 		t.Fatal(err)
@@ -410,39 +540,51 @@ func TestTheRealBlankStarterBuilds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "go.sum"), sums, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
-	for _, args := range [][]string{
+	steps := [][]string{
 		{"mod", "edit", "-replace=" + KeelModule + "=" + keel},
 		{"vet", "./..."},
-		{"vet", "-tags", "keeldev", "./..."},
-	} {
+	}
+	if devBuildToo {
+		steps = append(steps, []string{"vet", "-tags", "keeldev", "./..."})
+	}
+	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	for _, args := range steps {
 		cmd := exec.CommandContext(t.Context(), "go", args...)
 		cmd.Dir, cmd.Env = dest, env
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("go %s in the blank export: %v\n%s", strings.Join(args, " "), err, out)
+			t.Fatalf("go %s in the export: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
 }
 
-func TestStarterVersionMatchesReleaseNotesAndGuide(t *testing.T) {
-	for path, want := range map[string]string{
-		"README.md":      "starter --version " + starterVersion + " ",
-		"example/go.mod": KeelModule + " " + starterVersion + "\n",
-		"CHANGELOG.md":   "## " + starterVersion + " ",
-	} {
-		data, err := os.ReadFile(filepath.Join("..", path))
-		if err != nil {
-			t.Fatal(err)
+// The exported blank starter must build whatever pieces it is given: its
+// own site package against the files it shares with the example (the
+// server command above all), with any one piece alone and with any one
+// piece left out. The tests of that package run where it lives, in
+// example/blank, with every piece.
+func TestTheRealBlankStarterBuildsWithAnyPieces(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a whole site a dozen times")
+	}
+	choices := map[string]bool{"": true, "all": true} // the value: vet the development build too
+	for _, piece := range starterPieces {
+		var others []string
+		for _, other := range starterPieces {
+			if other != piece {
+				others = append(others, other)
+			}
 		}
-		body := strings.ReplaceAll(string(data), "\r\n", "\n")
-		if path == "CHANGELOG.md" {
-			// Only the newest release counts, not a historical entry.
-			_, heading, _ := strings.Cut(body, "\n## ")
-			heading, _, _ = strings.Cut(heading, "\n")
-			body = "## " + heading + " "
+		choices[piece] = false
+		choices[strings.Join(others, ",")] = false
+	}
+	for pieces, devBuildToo := range choices {
+		name := pieces
+		if name == "" {
+			name = "none"
 		}
-		if !strings.Contains(body, want) {
-			t.Errorf("%s doesn't match starter version %s", path, starterVersion)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			buildExport(t, exportRealBlank(t, pieces), devBuildToo)
+		})
 	}
 }

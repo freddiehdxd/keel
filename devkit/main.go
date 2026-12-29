@@ -361,14 +361,15 @@ func hasPackageArg(extra []string) bool {
 	return false
 }
 
-const libraryUsage = `Usage: go run ./cmd/dev <command>
+var libraryUsage = `Usage: go run ./cmd/dev <command>
 
 Commands:
   generate   Regenerate Keel's templ code
   test       Run go vet and Keel's tests (extra arguments go to "go test")
   vuln       Check the code and its dependencies for known vulnerabilities
-  starter    Export example/ as a standalone site: starter [--blank] [--version vX.Y.Z] <folder> (defaults to ` + starterVersion + `).
-             --blank leaves the demo site out: every Keel package connected, one page
+  starter    Export example/ as a standalone site: starter [--version vX.Y.Z] <folder> (defaults to ` + starterVersion + `).
+             starter --blank [--with piece,piece] <folder> leaves the demo site out: the core, one page,
+             and the pieces asked for (` + strings.Join(starterPieces, ", ") + `, or all)
 `
 
 // LibraryMain is the dev runner for the Keel repository itself, which has no

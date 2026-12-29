@@ -1,21 +1,44 @@
 # Keel blank starter
 
 An [MIT-licensed](LICENSE) site built on [Keel](https://github.com/freddiehdxd/keel) with Go,
-templ, Tailwind and htmx, with no Node anywhere. Every Keel package is
-connected and there is one page: the rest is yours to write. Use it for a
+templ, Tailwind and htmx, with no Node anywhere. It has one page and only
+the pieces it was exported with: the rest is yours to write. Use it for a
 real site, or to move an existing site onto Keel and keep its design.
 
-Connected and ready: accounts (sign-up, log in, two-step login, Google),
-the admin panel, background jobs, email through the job queue, file
-storage, payments through Stripe, a JSON API with access tokens, languages,
-a cookie banner, legal page templates, backups, alerts and metrics, and
-everything needed to deploy behind Nginx.
+What is in it:
 
-Left for you: the pages, what the site sells, what members can upload and
-the site's own tables. There is no demo site to take out first. The
-[Keel starter](https://github.com/freddiehdxd/keel-starter) is this with a
-demo site built on it: a pricing page, a member dashboard, file and video
-uploads. Read it for worked examples of everything below.
+- **The core:** accounts (sign-up, log in, two-step login, Google), email
+  through the job queue, background jobs, languages, legal page templates,
+  alerts, metrics, backups and everything needed to deploy behind Nginx.
+<!-- keel:admin begin -->
+- **The admin panel**, with the settings an admin changes and maintenance
+  mode.
+<!-- keel:admin end -->
+<!-- keel:api begin -->
+- **The JSON API** and personal access tokens.
+<!-- keel:api end -->
+<!-- keel:cookies begin -->
+- **The cookie banner.**
+<!-- keel:cookies end -->
+<!-- keel:payments begin -->
+- **Payments** through Stripe: plans, checkout and the billing page.
+<!-- keel:payments end -->
+<!-- keel:uploads begin -->
+- **Uploads** from the browser straight to storage.
+<!-- keel:uploads end -->
+
+The pieces are chosen when the site is exported from Keel:
+`go run ./cmd/dev starter --blank --with admin,uploads <folder>`. They are
+`admin`, `api`, `cookies`, `payments` and `uploads`, or `all`. A piece that
+was left out is not in the site's code, and what only it needs (Stripe's
+library, for one) is not in the binary. To add one later, export
+again with it into a new folder and bring over what differs; every place a
+piece touches is in `internal/site`, mostly `site.go`.
+
+There is no demo site to take out first. The
+[Keel starter](https://github.com/freddiehdxd/keel-starter) has every piece
+and a demo site built on them: a pricing page, a member dashboard, file and
+video uploads. Read it for worked examples of everything below.
 
 ## A new site in ten minutes
 
@@ -73,12 +96,12 @@ machine, or `docker compose up -d` with the `compose.yaml` here).
 
 | Path | What it is |
 |------|------------|
-| `cmd/server` | The site's one binary: `serve`, `migrate`, `check`, `make-admin`, `backup`, `restore-check`. |
+| `cmd/server` | The site's one binary: `serve`, `migrate`, `check`, `backup`, `restore-check` and what the pieces add. Its commands are listed at the top of `main.go`. |
 | `cmd/dev` | The dev runner: `run`, `build`, `test`, `migrate`, `seed`, `doctor`, `vuln`, `deploy`, `deploy-files`, `cloudflare-ips`. |
-| `internal/site/site.go` | Settings, what the site is put together from, the routes, the navigation, the catalog of what is sold, the admin's sections, the background jobs. Start reading here. |
+| `internal/site/site.go` | Settings, what the site is put together from, the routes, the navigation, the background jobs. Start reading here. |
 | `internal/site/handlers.go` | The handlers behind the pages, and the development seed. |
 | `internal/site/home.templ` | The layout every page sits in, and the home page. |
-| `internal/site/legal.templ` | Terms, privacy and refunds: templates with placeholders, not legal advice. |
+| `internal/site/legal.templ` | The terms and the privacy policy: templates with placeholders, not legal advice. |
 | `internal/site/messages.go` | The site's own words, per language. |
 | `migrations/` | The site's own tables. Keel's packages bring their own. |
 | `assets/css/theme.css` | The site's look, as tokens. |
@@ -115,26 +138,32 @@ it, and its own CSS below them in the same file. Static files go in
 
 - **The site's own tables:** add `migrations/0001_name.sql`, then
   `0002_...`. A file that has been applied is never changed.
-- **What you sell:** return your plans from `Plans` in `site.go`; the
-  comment there shows one. The billing page and the menus follow. To take
-  real payments, follow the Stripe steps in `.env.example`.
-- **What members can upload:** register kinds in `newFiles` in `site.go`;
-  the comment there shows a profile picture.
 - **Background work:** `registerJobs` in `site.go` names each job and when
   it runs.
-- **The admin panel:** `buildAdmin` in `site.go`. Add a section for
-  something the site looks after with `a.Admin.Add`.
-- **The API:** the routes under `/api/v1` in `Routes`, and the scopes a
-  token can hold in `api.New`.
 - **Languages:** the lists in `i18n.New` in `site.go` and the words in
   `messages.go`.
 - **The legal pages:** `internal/site/legal.templ`.
+<!-- keel:payments begin -->
+- **What you sell:** return your plans from `Plans` in `site.go`; the
+  comment there shows one. The billing page and the menus follow. To take
+  real payments, follow the Stripe steps in `.env.example`. The refund
+  policy is `internal/site/refunds.templ`.
+<!-- keel:payments end -->
+<!-- keel:uploads begin -->
+- **What members can upload:** register kinds in `newFiles` in `site.go`;
+  the comment there shows a profile picture.
+<!-- keel:uploads end -->
+<!-- keel:admin begin -->
+- **The admin panel:** `buildAdmin` in `site.go`. Add a section for
+  something the site looks after with `a.Admin.Add`.
 - **The first admin on a server:** sign up on the site, then run
   `server make-admin you@example.com` there. The admin panel asks for
   two-step login.
-
-A site that does not need payments, uploads or the API can delete that
-block from `site.go`: each one says what it is for.
+<!-- keel:admin end -->
+<!-- keel:api begin -->
+- **The API:** the routes under `/api/v1` in `Routes`, and the scopes a
+  token can hold in `api.New`.
+<!-- keel:api end -->
 
 ## Tests
 

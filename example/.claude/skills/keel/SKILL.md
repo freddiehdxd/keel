@@ -20,9 +20,20 @@ Keel site: skip to "Commands".
    `go env -w GOPRIVATE=github.com/freddiehdxd/*` and `gh auth setup-git`.
 2. Export a starter from the root of a Keel Git checkout, into a new or
    empty folder:
-   - `go run ./cmd/dev starter --blank ../my-site`: every Keel package
-     connected, one page, no demo pages. Use this for a real site, and when
-     migrating an existing site and keeping its design.
+   - `go run ./cmd/dev starter --blank --with admin,uploads ../my-site`:
+     one page, no demo pages, the core (accounts, email, background jobs,
+     languages, alerts, metrics, backups, deployment) and only the pieces
+     named after `--with`. Use this for a real site, and when migrating an
+     existing site and keeping its design. The pieces:
+     - `admin`: the admin panel, its settings page and maintenance mode.
+     - `api`: the JSON API and personal access tokens.
+     - `cookies`: the cookie consent banner.
+     - `payments`: plans, checkout and the billing page, through Stripe.
+     - `uploads`: file uploads from the browser to storage.
+
+     `--with all` takes every piece; no `--with` takes none. Ask which the
+     site needs and leave the rest out: a piece that is left out is not in
+     the site's code. Do not add a piece "in case".
    - `go run ./cmd/dev starter ../my-site`: the demo site (projects, files,
      videos, pricing); the `keel-starter` template repository is this
      export. Read it for working examples; do not base a real site on it.
@@ -75,6 +86,15 @@ state, `/dev/mail` every email the site would have sent (none is sent).
 | `migrations/` | The site's tables: `NNNN_name.sql`, the first is `0001`. |
 | `cmd/server` | The binary: `serve`, `migrate`, `check`, `check-storage`, `make-admin`, `backup`, `restore-check`. |
 | `cmd/dev`, `deploy/` | The dev runner; the server files and `deploy/README.md`, the server guide. |
+
+A site made with `--blank` has only the pieces it was exported with. If
+`site.go` has no `a.Pay`, `a.Files`, `a.Tokens`, `a.Admin` or `a.Consents`,
+that piece (payments, uploads, api, admin, cookies) is not there. To add it,
+export a second blank starter into a scratch folder with the pieces the
+site has now plus the new one, export another with only the pieces it has
+now, and bring the difference between the two into the site (`git diff
+--no-index` shows it). Almost all of it is in `internal/site/site.go`. Do
+not write a piece's wiring from memory.
 
 To learn a Keel package, run `go doc github.com/freddiehdxd/keel/<package>`
 or read its source at `go list -m -f '{{.Dir}}' github.com/freddiehdxd/keel`.
@@ -256,7 +276,8 @@ create table things (
 
 ## Uploads
 
-Declare each kind in `newFiles`, and put a dropzone on a page:
+Needs the `uploads` piece. Declare each kind in `newFiles`, and put a
+dropzone on a page:
 
 ```go
 files.Register(storage.Kind{
@@ -282,7 +303,7 @@ a server needs the `R2_` settings.
 
 ## Payments
 
-What the site sells is `Plans` in `site.go`:
+Needs the `payments` piece. What the site sells is `Plans` in `site.go`:
 
 ```go
 return []payments.Plan{{
@@ -343,7 +364,7 @@ queue (`a.Mail`). In a test run what is due with `app.Jobs.Drain(ctx)`.
 
 ## A section of the admin panel
 
-In `buildAdmin`, after `AddStandard`:
+Needs the `admin` piece. In `buildAdmin`, after `AddStandard`:
 
 ```go
 things := admin.Table{
@@ -375,7 +396,8 @@ build a separate admin area. The first admin on a server is made with
 
 ## The JSON API
 
-Add endpoints inside `r.Route("/api/v1", ...)` in `Routes`. They are reached
+Needs the `api` piece. Add endpoints inside `r.Route("/api/v1", ...)` in
+`Routes`. They are reached
 with a personal access token only, never a session cookie;
 `auth.CurrentUser` is the token's account. Answer with
 `api.JSON(w, status, v)` and `api.Error(w, r, status, code, message)`; read

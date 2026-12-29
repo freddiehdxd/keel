@@ -4,9 +4,10 @@ An [MIT-licensed](LICENSE) site built on [Keel](https://github.com/freddiehdxd/k
 templ, Tailwind and htmx, with no Node anywhere. Copy it once to start a new
 site, then make it yours.
 
-This starter comes with a demo site. To start from one page with everything
-connected and no demo to take out, export the blank starter from Keel's
-root instead: `go run ./cmd/dev starter --blank <folder>`.
+This starter comes with a demo site and every piece of Keel. To start from
+one page, with no demo to take out and only the pieces a site needs, export
+the blank starter from Keel's root instead:
+`go run ./cmd/dev starter --blank --with admin,uploads <folder>`.
 
 It comes with accounts (sign-up, log in, two-step login, Google), a pricing
 page with Stripe checkout and a billing page, file and video uploads that go

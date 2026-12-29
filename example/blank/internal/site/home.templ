@@ -1,56 +1,44 @@
 package site
 
 import (
-	"github.com/freddiehdxd/keel/admin"
-	"github.com/freddiehdxd/keel/apiweb"
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/i18n"
-	"github.com/freddiehdxd/keel/legal"
 	"github.com/freddiehdxd/keel/ui"
 )
 
 // layout is the whole document: Keel's base page with the site's frame
-// around the content. The cookie banner comes first so a keyboard reaches
-// it first; the bar that shows while an admin uses the site as someone else
-// is above everything else on the page.
+// around the content. What a piece of the site puts above the navigation
+// (the cookie banner, so that a keyboard reaches it first) or below the
+// footer is handed over by frame in site.go.
 templ layout(p ui.Page, f frameData, content templ.Component) {
 	@ui.Base(p) {
-		@f.Banner
-		@admin.ActingBar(f.Acting)
+		for _, above := range f.Above {
+			@above
+		}
 		@ui.Shell(f.Shell) {
 			@i18n.Hint()
 			@content
 		}
-		<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
-			@legal.SettingsLink()
-		</div>
+		for _, below := range f.Below {
+			@below
+		}
 	}
 }
 
 // navEnd is the right-hand side of the navigation: the language and theme
 // switches, and either the visitor's menu or the links to log in and sign
-// up. The language switch shows once the site has a second language.
-templ navEnd(user *auth.User, sells bool) {
+// up. The language switch shows once the site has a second language. The
+// menu's links are put together by frame in site.go.
+templ navEnd(user *auth.User, menu []ui.NavItem) {
 	@i18n.Switcher(i18n.SwitcherProps{AlignEnd: true})
 	@ui.ThemeSwitch()
 	if user != nil {
 		@ui.Menu(ui.MenuProps{ID: "user-menu", Label: ui.T(ctx, "site.menu.label"), AlignEnd: true, Trigger: ui.Icon(ui.IconUser)}) {
 			<p class="truncate px-3 py-2 text-xs text-ink-muted">{ user.Email }</p>
 			@ui.MenuSeparator()
-			@ui.MenuLink(i18n.Path(ctx, "/account")) {
-				{ ui.T(ctx, "site.nav.account") }
-			}
-			if sells {
-				@ui.MenuLink(i18n.Path(ctx, "/billing")) {
-					{ ui.T(ctx, "site.nav.billing") }
-				}
-			}
-			@ui.MenuLink(i18n.Path(ctx, apiweb.DefaultPath)) {
-				{ ui.T(ctx, "site.nav.tokens") }
-			}
-			if user.Role == auth.RoleAdmin {
-				@ui.MenuLink("/admin") {
-					{ ui.T(ctx, "site.nav.admin") }
+			for _, item := range menu {
+				@ui.MenuLink(item.Href) {
+					{ item.Label }
 				}
 			}
 			@ui.MenuSeparator()

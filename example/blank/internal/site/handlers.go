@@ -48,7 +48,7 @@ func (a *App) sitemap(context.Context) ([]seo.Entry, error) {
 		{Path: "/"},
 		{Path: "/terms", LastMod: legalUpdated},
 		{Path: "/privacy", LastMod: legalUpdated},
-		{Path: "/refunds", LastMod: legalUpdated},
+		{Path: "/refunds", LastMod: legalUpdated}, // keel:payments
 	}), nil
 }
 
@@ -67,7 +67,7 @@ func Seed(ctx context.Context, _ *pgxpool.Pool, accounts *auth.Service) error {
 	return err
 }
 
-// legalPage serves one of the three legal pages.
+// legalPage serves one of the legal pages.
 func (a *App) legalPage(which string) http.HandlerFunc {
 	pages := map[string]struct {
 		title, description string
@@ -75,7 +75,7 @@ func (a *App) legalPage(which string) http.HandlerFunc {
 	}{
 		"terms":   {"Terms of service", "The agreement between you and us when you use this site.", termsPage()},
 		"privacy": {"Privacy policy", "What this site knows about you, why, and what you can do about it.", privacyPage()},
-		"refunds": {"Refund policy", "When you can get your money back, and how to ask.", refundsPage()},
+		"refunds": {"Refund policy", "When you can get your money back, and how to ask.", refundsPage()}, // keel:payments
 	}
 	page := pages[which]
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -83,8 +83,12 @@ func (a *App) legalPage(which string) http.HandlerFunc {
 	}
 }
 
+// keel:api begin
+
 // apiMe answers GET /api/v1/me: whose token this is.
 func (a *App) apiMe(w http.ResponseWriter, r *http.Request) {
 	u := auth.CurrentUser(r.Context())
 	api.JSON(w, http.StatusOK, map[string]any{"id": u.ID, "email": u.Email})
 }
+
+// keel:api end

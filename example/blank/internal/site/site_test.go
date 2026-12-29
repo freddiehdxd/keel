@@ -22,9 +22,8 @@ import (
 )
 
 // newApp builds the site on a real Postgres and Redis, with stand-ins for
-// everything outside: mail goes nowhere, files go to a folder that is
-// removed with the test. The tests are skipped when KEEL_TEST_DATABASE_URL
-// and KEEL_TEST_REDIS_URL are not set.
+// everything outside: mail goes nowhere. The tests are skipped when
+// KEEL_TEST_DATABASE_URL and KEEL_TEST_REDIS_URL are not set.
 func newApp(t *testing.T) (*App, http.Handler) {
 	t.Helper()
 	pool := keeltest.NewDB(t, Migrations()...)
@@ -36,10 +35,13 @@ func newApp(t *testing.T) (*App, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// keel:uploads begin
+	// Files go to a folder that is removed with the test.
 	disk, err := storage.NewDisk(t.TempDir(), storage.DiskPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// keel:uploads end
 	// Background jobs are not started: a test runs them with app.Jobs.Drain.
 	app, err := Build(Parts{
 		Pool:      pool,
@@ -49,7 +51,7 @@ func newApp(t *testing.T) (*App, http.Handler) {
 		Env:       config.Test,
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Sender:    discardMail{},
-		Driver:    disk,
+		Driver:    disk, // keel:uploads
 		Turnstile: cloudflare.TurnstileConfig{Disabled: true},
 		Auth: auth.Options{
 			Password:  auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
@@ -59,7 +61,7 @@ func newApp(t *testing.T) (*App, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Files.Wait)
+	t.Cleanup(app.Files.Wait) // keel:uploads
 	return app, app.Routes()
 }
 
@@ -113,10 +115,12 @@ func TestHomePageSitsInTheSiteFrame(t *testing.T) {
 			t.Errorf("the home page lacks %q", want)
 		}
 	}
+	// keel:payments begin
 	// Nothing is on sale, so nothing points at the billing page.
 	if strings.Contains(body, `href="/billing"`) {
 		t.Error("the home page links to billing although the site sells nothing")
 	}
+	// keel:payments end
 	if rec.Header().Get("Content-Security-Policy") == "" {
 		t.Error("the home page has no content security policy")
 	}
@@ -124,33 +128,50 @@ func TestHomePageSitsInTheSiteFrame(t *testing.T) {
 
 func TestTheStandardScreensAreConnected(t *testing.T) {
 	app, h := newApp(t)
-	for _, path := range []string{"/login", "/signup", "/terms", "/privacy", "/refunds", "/healthz", "/readyz", "/robots.txt", "/sitemap.xml"} {
+	public := []string{
+		"/login", "/signup", "/terms", "/privacy", "/healthz", "/readyz", "/robots.txt", "/sitemap.xml",
+		"/refunds", // keel:payments
+	}
+	for _, path := range public {
 		if rec := get(h, path, ""); rec.Code != 200 {
 			t.Errorf("%s = %d", path, rec.Code)
 		}
 	}
 	// The account pages need a login, and work with one.
-	for _, path := range []string{"/account", "/account/tokens", "/billing"} {
+	private := []string{
+		"/account",
+		"/account/tokens", // keel:api
+		"/billing",        // keel:payments
+	}
+	for _, path := range private {
 		if rec := get(h, path, ""); rec.Code != 303 || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
 			t.Errorf("%s without a login = %d to %q", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
 	member := login(t, app, "member@example.com", auth.RoleUser)
-	for _, path := range []string{"/account", "/account/tokens", "/billing"} {
-		rec := get(h, path, member)
-		if rec.Code != 200 {
+	for _, path := range private {
+		if rec := get(h, path, member); rec.Code != 200 {
 			t.Errorf("%s for a member = %d", path, rec.Code)
 		}
 	}
 	if body := get(h, "/", member).Body.String(); !strings.Contains(body, "member@example.com") || !strings.Contains(body, `href="/account"`) {
 		t.Error("the navigation does not show the member's menu")
 	}
-	// The API answers in JSON and wants a token.
+}
+
+// keel:api begin
+
+func TestTheAPIWantsAToken(t *testing.T) {
+	_, h := newApp(t)
 	rec := get(h, "/api/v1/me", "")
 	if rec.Code != 401 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 		t.Errorf("/api/v1/me without a token = %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
+
+// keel:api end
+
+// keel:admin begin
 
 func TestTheAdminPanelIsForAdmins(t *testing.T) {
 	app, h := newApp(t)
@@ -170,6 +191,21 @@ func TestTheAdminPanelIsForAdmins(t *testing.T) {
 	}
 }
 
+// keel:admin end
+
+// keel:cookies begin
+
+func TestTheCookieBannerIsOnTheSitesPages(t *testing.T) {
+	_, h := newApp(t)
+	for _, path := range []string{"/", "/terms", "/privacy"} {
+		if body := get(h, path, "").Body.String(); !strings.Contains(body, "keel-consent") {
+			t.Errorf("%s has no cookie banner", path)
+		}
+	}
+}
+
+// keel:cookies end
+
 // The blank starter has one page of its own. None of the demo site's pages
 // may find their way back into it.
 func TestThereAreNoDemoPages(t *testing.T) {
@@ -180,12 +216,17 @@ func TestThereAreNoDemoPages(t *testing.T) {
 			t.Errorf("%s = %d, want 404", path, rec.Code)
 		}
 	}
+	// keel:payments begin
 	if len(Plans()) != 0 {
 		t.Error("the blank starter sells something")
 	}
+	// keel:payments end
+	// The home page, the terms and the privacy policy.
+	pages := 3
+	pages++ // keel:payments
 	sitemap := get(h, "/sitemap.xml", "").Body.String()
-	if n := strings.Count(sitemap, "<loc>"); n != 4 {
-		t.Errorf("the sitemap lists %d pages, want the home page and the three legal pages:\n%s", n, sitemap)
+	if n := strings.Count(sitemap, "<loc>"); n != pages {
+		t.Errorf("the sitemap lists %d pages, want %d:\n%s", n, pages, sitemap)
 	}
 }
 

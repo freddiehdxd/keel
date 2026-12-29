@@ -20,12 +20,13 @@ import (
 // folder next door. The starter repository is made from that export at
 // every release, so the two cannot drift apart.
 //
-// "starter --blank" exports the blank starter instead: the same wiring with
-// one page and no demo site. It is made of the files the example shares with
-// it (blankShared) and, laid over them, the folder example/blank, which
-// holds what the blank starter has in place of the demo: its own
-// internal/site, theme, README and an empty migrations folder. That folder
-// is compiled and tested with the example, so it cannot fall behind Keel.
+// "starter --blank" exports the blank starter instead: one page, no demo
+// site, and only the pieces named with --with (see pieces.go). It is made of
+// the files the example shares with it (blankShared) and, laid over them,
+// the folder example/blank, which holds what the blank starter has in place
+// of the demo: its own internal/site, theme, README and an empty migrations
+// folder. That folder is compiled and tested with the example, with every
+// piece in it, so it cannot fall behind Keel.
 
 // starterSkip lists what the export leaves out: local settings, build
 // output, and files only one machine should have.
@@ -70,12 +71,20 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	fs.SetOutput(r.stderr)
 	version := fs.String("version", starterVersion, "the Keel version the starter requires")
 	tidy := fs.Bool("tidy", true, "run \"go mod tidy\" in the export, which fetches that version of Keel")
-	blank := fs.Bool("blank", false, "export the blank starter: every Keel package connected, one page, no demo site")
+	blank := fs.Bool("blank", false, "export the blank starter: one page, no demo site")
+	pieces := fs.String("with", "", "with --blank, the pieces to include, separated by commas: "+strings.Join(starterPieces, ", ")+", or all")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || !keelVersion.MatchString(*version) {
-		return errors.New("usage: go run ./cmd/dev starter [--blank] [--version vX.Y.Z] <folder>\nThe folder must be new or empty. --blank leaves the demo site out. Use --tidy=false for a local preview before tagging")
+		return errors.New(starterUsage())
+	}
+	if *pieces != "" && !*blank {
+		return errors.New("--with chooses the pieces of the blank starter; use it with --blank. The starter with the demo site has every piece")
+	}
+	with, err := parsePieces(*pieces)
+	if err != nil {
+		return err
 	}
 	dest, err := filepath.Abs(fs.Arg(0))
 	if err != nil {
@@ -88,12 +97,12 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := exportStarter(src, dest, *version, tracked, *blank); err != nil {
+	if err := exportStarter(src, dest, *version, tracked, *blank, with); err != nil {
 		return err
 	}
 	what := "the starter"
 	if *blank {
-		what = "the blank starter"
+		what = "the blank starter with " + piecesText(with)
 	}
 	r.say("exported %s to %s, requiring Keel %s", what, dest, *version)
 	if !*tidy {
@@ -128,11 +137,28 @@ func trackedFiles(ctx context.Context, repo, dir string) (map[string]bool, error
 	return tracked, nil
 }
 
+// starterUsage is what "starter" prints when it is called wrongly.
+func starterUsage() string {
+	var b strings.Builder
+	b.WriteString("usage: go run ./cmd/dev starter [--blank [--with piece,piece]] [--version vX.Y.Z] <folder>\n")
+	b.WriteString("The folder must be new or empty. Use --tidy=false for a local preview before tagging.\n")
+	b.WriteString("--blank leaves the demo site out: accounts, mail, jobs and the rest of the core, one page,\n")
+	b.WriteString("and the pieces named with --with (or --with all):\n")
+	for _, p := range starterPieces {
+		fmt.Fprintf(&b, "  %-9s %s\n", p, pieceAbout[p])
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 // exportStarter copies the example site to dest: the files in only (nil
 // means every file), less what starterSkip names. With blank it exports the
 // blank starter instead: only the files blankShared names, with the files
-// of the blank folder laid over them.
-func exportStarter(src, dest, version string, only map[string]bool, blank bool) error {
+// of the blank folder laid over them, and of the optional pieces only
+// those in with. The starter with the demo site always has every piece.
+func exportStarter(src, dest, version string, only map[string]bool, blank bool, with map[string]bool) error {
+	if !blank {
+		with = allPieces()
+	}
 	// Everything is checked before the first file is written, so a refused
 	// export leaves nothing behind.
 	migrations := "migrations"
@@ -216,11 +242,22 @@ func exportStarter(src, dest, version string, only map[string]bool, blank bool) 
 		})
 	}
 	everything := func(string) bool { return true }
+	// pieces takes the piece markers out of a file, with the code of the
+	// pieces that were not asked for.
+	pieces := func(rel string, data []byte) ([]byte, error) {
+		switch {
+		case strings.HasSuffix(rel, ".go"), strings.HasSuffix(rel, ".md"), strings.HasSuffix(rel, ".env.example"):
+			return stripPieces(rel, data, with)
+		case strings.HasSuffix(rel, ".templ") && hasPieceMarker(data):
+			return nil, fmt.Errorf("%s marks part of a template for a piece, which would leave its generated code out of date. Give the piece a template file of its own and list it in pieceFiles", rel)
+		}
+		return data, nil
+	}
 	goMod := func(rel string, data []byte) ([]byte, error) {
 		if rel == "go.mod" {
 			return starterGoMod(data, version)
 		}
-		return data, nil
+		return pieces(rel, data)
 	}
 	if !blank {
 		if err := copyTree(src, func(rel string) string { return rel }, everything, goMod); err != nil {
@@ -239,9 +276,14 @@ func exportStarter(src, dest, version string, only map[string]bool, blank bool) 
 			if strings.HasSuffix(rel, "_templ.go") {
 				data = bytes.ReplaceAll(data, stamp, moved)
 			}
-			return data, nil
+			return pieces(rel, data)
 		}
-		if err := copyTree(filepath.Join(src, blankDir), func(rel string) string { return blankDir + "/" + rel }, everything, overlay); err != nil {
+		// A file that belongs to one piece goes with it.
+		chosen := func(rel string) bool {
+			piece, owned := pieceFiles[rel]
+			return !owned || with[piece]
+		}
+		if err := copyTree(filepath.Join(src, blankDir), func(rel string) string { return blankDir + "/" + rel }, chosen, overlay); err != nil {
 			return err
 		}
 	}
