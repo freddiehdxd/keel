@@ -1,0 +1,34 @@
+# Optional. Natively installed Postgres and Redis are the primary local setup;
+# use this file only if you prefer containers, or to run the tests on Linux.
+#
+#   docker compose up -d
+#
+# Host ports are 54329 and 63799 so they do not clash with native services on
+# 5432 and 6379. Both are bound to 127.0.0.1 only. The password below is for
+# this local container alone and must never be used anywhere else.
+name: keel-dev
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: keel
+      POSTGRES_PASSWORD: keel-local-only
+      POSTGRES_DB: keel_dev
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keel -d keel_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8
+    ports:
+      - "127.0.0.1:63799:6379"
+
+volumes:
+  pgdata:

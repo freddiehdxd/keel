@@ -1,0 +1,352 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/freddiehdxd/keel/db"
+	"github.com/freddiehdxd/keel/keeltest"
+)
+
+// files builds an in-memory migration source.
+func files(name string, m map[string]string) db.Source {
+	fsys := fstest.MapFS{}
+	for file, body := range m {
+		fsys[file] = &fstest.MapFile{Data: []byte(body)}
+	}
+	return db.Source{Name: name, FS: fsys}
+}
+
+func tableExists(t *testing.T, pool *pgxpool.Pool, name string) bool {
+	t.Helper()
+	var exists bool
+	if err := pool.QueryRow(context.Background(), `select to_regclass($1) is not null`, name).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	return exists
+}
+
+func recorded(t *testing.T, pool *pgxpool.Pool) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		`select source || ':' || version::text || ':' || name from keel.migrations order by source, version`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func TestMigrateAppliesInOrderAndRecords(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	src := files("site", map[string]string{
+		"0002_add_note.sql": "alter table things add column note text not null default '';",
+		"0001_things.sql":   "create table things (id bigint primary key);",
+	})
+
+	applied, err := db.Migrate(ctx, pool, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 2 || applied[0].Version != 1 || applied[1].Version != 2 || applied[0].Source != "site" || applied[1].Name != "add_note" {
+		t.Fatalf("applied = %+v", applied)
+	}
+	if got := strings.Join(recorded(t, pool), ","); got != "site:1:things,site:2:add_note" {
+		t.Fatalf("recorded = %s", got)
+	}
+	if _, err := pool.Exec(ctx, `insert into things (id, note) values ($1, $2)`, 1, "x"); err != nil {
+		t.Fatalf("migrated table is not usable: %v", err)
+	}
+
+	// A second run finds nothing to do.
+	applied, err = db.Migrate(ctx, pool, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 0 {
+		t.Fatalf("second run applied %+v", applied)
+	}
+}
+
+func TestSourcesHaveSeparateNumbering(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	keel := files("keel/auth", map[string]string{"0001_users.sql": "create table keel_side (id int);"})
+	site := files("site", map[string]string{"0001_posts.sql": "create table site_side (id int);"})
+
+	if _, err := db.Migrate(ctx, pool, keel, site); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(recorded(t, pool), ","); got != "keel/auth:1:users,site:1:posts" {
+		t.Fatalf("recorded = %s", got)
+	}
+
+	// A Keel upgrade adds 0002 after the site already has migrations: no clash.
+	keel = files("keel/auth", map[string]string{
+		"0001_users.sql": "create table keel_side (id int);",
+		"0002_more.sql":  "alter table keel_side add column more int;",
+	})
+	applied, err := db.Migrate(ctx, pool, keel, site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0].Source != "keel/auth" || applied[0].Version != 2 {
+		t.Fatalf("applied = %+v", applied)
+	}
+}
+
+func TestEditedAppliedMigrationIsRejected(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_a.sql": "create table a (id int);"})); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_a.sql": "create table a (id bigint);"}))
+	if !errors.Is(err, db.ErrChanged) {
+		t.Fatalf("err = %v, want ErrChanged", err)
+	}
+	if !strings.Contains(err.Error(), "0001_a.sql") {
+		t.Errorf("error does not name the file: %v", err)
+	}
+}
+
+func TestRemovedAppliedMigrationIsRejected(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_a.sql": "create table a (id int);"})); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.Migrate(ctx, pool, files("site", map[string]string{"0002_b.sql": "create table b (id int);"}))
+	if !errors.Is(err, db.ErrChanged) {
+		t.Fatalf("err = %v, want ErrChanged", err)
+	}
+}
+
+func TestLineEndingsDoNotChangeChecksum(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	lf := "create table a (\n  id int\n);\n"
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	if _, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_a.sql": lf})); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := db.Migrate(ctx, pool, files("site", map[string]string{"0001_a.sql": crlf}))
+	if err != nil {
+		t.Fatalf("a Windows checkout of the same file was rejected: %v", err)
+	}
+	if len(applied) != 0 {
+		t.Fatalf("applied = %+v", applied)
+	}
+}
+
+func TestFailedMigrationLeavesNoTrace(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	broken := files("site", map[string]string{
+		"0001_ok.sql":     "create table ok (id int);",
+		"0002_broken.sql": "create table half (id int);\ninsert into no_such_table values (1);",
+		"0003_later.sql":  "create table later (id int);",
+	})
+	applied, err := db.Migrate(ctx, pool, broken)
+	if err == nil {
+		t.Fatal("expected the broken migration to fail")
+	}
+	if !strings.Contains(err.Error(), "0002_broken.sql") {
+		t.Errorf("error does not name the file: %v", err)
+	}
+	if len(applied) != 1 || applied[0].Version != 1 {
+		t.Fatalf("applied = %+v, want only 0001", applied)
+	}
+	if tableExists(t, pool, "public.half") {
+		t.Fatal("the failed migration's first statement was kept")
+	}
+	if tableExists(t, pool, "public.later") {
+		t.Fatal("a migration after the failed one was applied")
+	}
+	if got := strings.Join(recorded(t, pool), ","); got != "site:1:ok" {
+		t.Fatalf("recorded = %s", got)
+	}
+
+	// Fixing the file lets the next run continue.
+	fixed := files("site", map[string]string{
+		"0001_ok.sql":     "create table ok (id int);",
+		"0002_broken.sql": "create table half (id int);",
+		"0003_later.sql":  "create table later (id int);",
+	})
+	applied, err = db.Migrate(ctx, pool, fixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 2 {
+		t.Fatalf("applied = %+v", applied)
+	}
+}
+
+func TestOutOfOrderMigrationIsRejected(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, pool, files("site", map[string]string{"0002_b.sql": "create table b (id int);"})); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.Migrate(ctx, pool, files("site", map[string]string{
+		"0001_a.sql": "create table a (id int);",
+		"0002_b.sql": "create table b (id int);",
+	}))
+	if !errors.Is(err, db.ErrOutOfOrder) {
+		t.Fatalf("err = %v, want ErrOutOfOrder", err)
+	}
+	if tableExists(t, pool, "public.a") {
+		t.Fatal("an out-of-order migration was applied")
+	}
+}
+
+func TestBadSourcesAreRejectedBeforeAnythingRuns(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	good := "create table should_not_exist (id int);"
+	cases := map[string][]db.Source{
+		"bad file name":     {files("site", map[string]string{"0001_ok.sql": good, "2_Bad-Name.sql": "select 1;"})},
+		"duplicate version": {files("site", map[string]string{"0001_ok.sql": good, "0001_again.sql": "select 1;"})},
+		"version zero":      {files("site", map[string]string{"0000_zero.sql": good})},
+		"empty source name": {files("", map[string]string{"0001_ok.sql": good})},
+		"duplicate source":  {files("site", map[string]string{"0001_ok.sql": good}), files("site", map[string]string{"0001_ok.sql": good})},
+		"empty file":        {files("site", map[string]string{"0001_ok.sql": good, "0002_empty.sql": "  \n"})},
+	}
+	for name, sources := range cases {
+		if _, err := db.Migrate(ctx, pool, sources...); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+		if tableExists(t, pool, "public.should_not_exist") {
+			t.Fatalf("%s: a migration ran even though the sources were invalid", name)
+		}
+	}
+}
+
+func TestNonSQLFilesAreIgnored(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	src := files("site", map[string]string{
+		"0001_a.sql": "create table a (id int);",
+		"embed.go":   "package migrations",
+		"README.md":  "notes",
+	})
+	applied, err := db.Migrate(context.Background(), pool, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 {
+		t.Fatalf("applied = %+v", applied)
+	}
+}
+
+func TestNoTransactionDirective(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	src := files("site", map[string]string{
+		"0001_a.sql":   "create table a (id int);",
+		"0002_idx.sql": "-- keel:no-transaction\ncreate index concurrently a_id_idx on a (id);",
+	})
+	if _, err := db.Migrate(ctx, pool, src); err != nil {
+		t.Fatalf("CREATE INDEX CONCURRENTLY cannot run in a transaction and needs the directive: %v", err)
+	}
+	if got := strings.Join(recorded(t, pool), ","); got != "site:1:a,site:2:idx" {
+		t.Fatalf("recorded = %s", got)
+	}
+}
+
+func TestConcurrentMigrateAppliesEachFileOnce(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	// The insert would fail on the second run if the file were applied twice.
+	src := files("site", map[string]string{
+		"0001_a.sql": "create table a (id int primary key);\ninsert into a values (1);",
+	})
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	counts := make([]int, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			applied, err := db.Migrate(ctx, pool, src)
+			errs[i], counts[i] = err, len(applied)
+		}(i)
+	}
+	wg.Wait()
+	total := 0
+	for i := range errs {
+		if errs[i] != nil {
+			t.Fatalf("worker %d: %v", i, errs[i])
+		}
+		total += counts[i]
+	}
+	if total != 1 {
+		t.Fatalf("the migration was applied %d times, want 1", total)
+	}
+}
+
+func TestPending(t *testing.T) {
+	pool := keeltest.NewDB(t)
+	ctx := context.Background()
+	one := files("site", map[string]string{"0001_a.sql": "create table a (id int);"})
+	two := files("site", map[string]string{"0001_a.sql": "create table a (id int);", "0002_b.sql": "create table b (id int);"})
+
+	// Before anything has run, Pending must work and must not create tables.
+	pending, err := db.Pending(ctx, pool, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 2 {
+		t.Fatalf("pending = %+v", pending)
+	}
+	if tableExists(t, pool, "keel.migrations") {
+		t.Fatal("Pending created the tracking table; it must be read-only")
+	}
+
+	if _, err := db.Migrate(ctx, pool, one); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = db.Pending(ctx, pool, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Version != 2 || pending[0].Name != "b" {
+		t.Fatalf("pending = %+v", pending)
+	}
+}
+
+func TestOpenRejectsBadURLWithoutLeakingIt(t *testing.T) {
+	_, err := db.Open(context.Background(), db.Config{URL: "postgres://user:hunter2@127.0.0.1:1/db?sslmode=bogus", MaxConns: 2})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error leaks the password: %v", err)
+	}
+}
+
+func TestOpenFailsFastWhenServerIsUnreachable(t *testing.T) {
+	// Port 1 on loopback has nothing listening.
+	_, err := db.Open(context.Background(), db.Config{URL: "postgres://user:hunter2@127.0.0.1:1/db", MaxConns: 2})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error leaks the password: %v", err)
+	}
+}
