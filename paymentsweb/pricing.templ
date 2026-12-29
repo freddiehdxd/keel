@@ -1,0 +1,104 @@
+package paymentsweb
+
+import "github.com/freddiehdxd/keel/ui"
+
+// Pricing is the plan cards for a site's pricing page: each plan with its
+// price, what it includes and a button for each provider that can sell it.
+// When the catalog has both monthly and yearly prices, two links above the
+// cards switch between them. The links reload the page and the buttons are
+// plain forms, so the component works without scripts.
+//
+// Put it on a page of the site's own and pass PricingFor(r, pay, path).
+templ Pricing(p PricingProps) {
+	{{ v := p.view(ctx) }}
+	<div class="flex flex-col gap-8">
+		if v.Switch {
+			<nav aria-label={ ui.T(ctx, "pay.pricing.switch") } class="inline-flex self-center rounded-control border border-line bg-surface-sunken p-1">
+				<a href={ templ.URL(v.MonthHref) } { chosen(v.Every == "month")... } class={ switchClass }>{ ui.T(ctx, "pay.pricing.monthly") }</a>
+				<a href={ templ.URL(v.YearHref) } { chosen(v.Every == "year")... } class={ switchClass }>{ ui.T(ctx, "pay.pricing.yearly") }</a>
+			</nav>
+		}
+		<ul class={ v.Grid }>
+			for _, card := range v.Cards {
+				<li class="flex flex-col gap-6 rounded-card border border-line bg-surface-raised p-6 shadow-card sm:p-8">
+					<div class="flex flex-col gap-2">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<h3 class="text-lg font-semibold tracking-tight text-ink">{ card.Name }</h3>
+							if card.Current {
+								@ui.Badge(ui.BadgeSuccess) {
+									{ ui.T(ctx, "pay.pricing.current") }
+								}
+							}
+						</div>
+						if card.Description != "" {
+							<p class="text-sm text-ink-muted">{ card.Description }</p>
+						}
+					</div>
+					if card.Main == nil {
+						<p class="text-4xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "pay.free") }</p>
+					} else {
+						<p class="flex flex-wrap items-baseline gap-x-2">
+							<span class="text-4xl font-semibold tracking-tight text-ink">{ card.Main.Amount }</span>
+							<span class="text-sm text-ink-muted">{ card.Main.Suffix }</span>
+						</p>
+						@buy(v, *card.Main)
+					}
+					if len(card.Features) > 0 {
+						<ul class="flex flex-col gap-2 text-sm text-ink" aria-label={ ui.T(ctx, "pay.pricing.includes") }>
+							for _, feature := range card.Features {
+								<li class="flex items-start gap-2">
+									<span class="mt-px text-success">
+										@ui.Icon(ui.IconCheck)
+									</span>
+									<span>{ feature }</span>
+								</li>
+							}
+						</ul>
+					}
+					for _, other := range card.Others {
+						<div class="mt-auto flex flex-col gap-3 border-t border-line pt-5">
+							<p class="text-sm text-ink-muted">{ ui.T(ctx, "pay.pricing.or", other.Amount, other.Suffix) }</p>
+							@buy(v, other)
+						</div>
+					}
+				</li>
+			}
+		</ul>
+	</div>
+}
+
+// buy is the way to buy one price: a button for each provider that sells
+// it, or the link that stands in for them.
+templ buy(v pricingView, o offer) {
+	if o.Unavailable {
+		<p class="text-sm text-ink-muted">{ ui.T(ctx, "pay.pricing.unavailable") }</p>
+	} else if o.Login {
+		@ui.LinkButton(v.LoginHref, ui.ButtonSecondary, true) {
+			{ ui.T(ctx, "pay.buy.login") }
+		}
+	} else if o.Manage {
+		@ui.LinkButton(v.BillingHref, ui.ButtonSecondary, true) {
+			{ ui.T(ctx, "pay.buy.manage") }
+		}
+	} else {
+		<div class="flex flex-col gap-2">
+			for _, b := range o.Buttons {
+				@buyForm(v.Action, v.Back, b, true)
+			}
+		</div>
+	}
+}
+
+// buyForm is one button that starts a checkout.
+templ buyForm(action, back string, b buyButton, full bool) {
+	<form method="post" action={ templ.URL(action) }>
+		<input type="hidden" name="price" value={ b.Price }/>
+		<input type="hidden" name="provider" value={ b.Provider }/>
+		if back != "" {
+			<input type="hidden" name="back" value={ back }/>
+		}
+		@ui.Button(ui.ButtonProps{Kind: buttonKind(b.Primary), Full: full}) {
+			{ b.Label }
+		}
+	</form>
+}
