@@ -66,3 +66,11 @@ func LoadConfig(l *config.Loader, allowDisk bool) Config {
 	}
 	return c
 }
+
+// Open returns the driver the settings ask for. It does not contact R2.
+func Open(c Config) (Driver, error) {
+	if c.Driver == DriverDisk {
+		return NewDisk(c.Dir, DiskPath)
+	}
+	return NewR2(c.R2)
+}
