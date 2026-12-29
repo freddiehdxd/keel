@@ -110,3 +110,43 @@ func TestBaseRendersTheToasterAndTheConfirmDialog(t *testing.T) {
 	}
 	noInlineCode(t, "base with messages", html)
 }
+
+// The confirm dialog has two accept buttons: the ordinary one, and a red one
+// for destructive questions that stays hidden until one is asked.
+func TestConfirmDialogHasADangerButton(t *testing.T) {
+	html := render(t, Page{Meta: seo.Meta{Title: "t"}, Assets: testAssets(t)}, "")
+	dialog := html[strings.Index(html, "<keel-confirm>"):]
+	if got := strings.Count(dialog, "data-keel-accept"); got != 2 {
+		t.Fatalf("%d accept buttons, want the ordinary one and the red one:\n%s", got, dialog)
+	}
+	red := regexp.MustCompile(`<button[^>]*data-keel-danger[^>]*>`).FindString(dialog)
+	for _, want := range []string{"data-keel-accept", " hidden", "bg-danger", `type="button"`} {
+		if !strings.Contains(red, want) {
+			t.Errorf("the red button lacks %s: %s", want, red)
+		}
+	}
+	// Cancel comes first, so it has the focus when the dialog opens.
+	if strings.Index(dialog, "data-keel-cancel") > strings.Index(dialog, "data-keel-accept") {
+		t.Errorf("Cancel is not the first button:\n%s", dialog)
+	}
+}
+
+// The script cannot build text, so the message for a request that never
+// reached the server travels on the toast region.
+func TestToasterCarriesTheUnreachableMessage(t *testing.T) {
+	html := render(t, Page{Meta: seo.Meta{Title: "t"}, Assets: testAssets(t)}, "")
+	want := `data-keel-unreachable="Could not reach the server. Check your connection and try again."`
+	if !strings.Contains(html, want) {
+		t.Errorf("missing %s", want)
+	}
+}
+
+// The dismiss button of a toast is a full-size target: an error toast stays
+// until it is dismissed.
+func TestToastDismissIsLargeEnoughToTap(t *testing.T) {
+	html := render(t, Page{Meta: seo.Meta{Title: "t"}, Assets: testAssets(t)}, "")
+	dismiss := regexp.MustCompile(`<button[^>]*data-keel-dismiss[^>]*>`).FindString(html)
+	if !strings.Contains(dismiss, "size-11") {
+		t.Errorf("the dismiss button is smaller than 44px: %s", dismiss)
+	}
+}

@@ -88,6 +88,11 @@
   function clearToasts() {
     toasts().forEach(function (toast) { toast.remove(); });
   }
+  // accept returns the accept button of the confirm dialog that is on show:
+  // the ordinary one, or the red one for a destructive question.
+  function accept() {
+    return all('keel-confirm [data-keel-accept]').filter(function (button) { return !button.hidden; })[0];
+  }
   function key(target, name) {
     target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   }
@@ -253,6 +258,21 @@
     key(tabs[2], 'ArrowRight');
     check('ArrowRight wraps to the first tab', !panels[0].hidden && document.activeElement === tabs[0]);
 
+    // --- a loading button keeps its width ---
+    var slow = one('#st-slow');
+    var widthIdle = slow.getBoundingClientRect().width;
+    slow.click();
+    await until(function () { return slow.classList.contains('htmx-request'); }, 1000);
+    await frame();
+    check('a loading button shows its spinner while its request runs',
+      getComputedStyle(slow.querySelector('.keel-busy')).display !== 'none', slow.className);
+    check('and keeps its width', Math.abs(slow.getBoundingClientRect().width - widthIdle) < 1,
+      widthIdle + ' -> ' + slow.getBoundingClientRect().width);
+    await until(function () {
+      return toasts().filter(function (t) { return t.textContent.indexOf('Done.') >= 0; }).length;
+    }, 4000);
+    clearToasts();
+
     // --- toasts ---
     var before = toasts().length;
     document.body.dispatchEvent(new CustomEvent('keel:toast', {
@@ -289,6 +309,21 @@
     check('a failed request does not replace the page content', one('#st-fail-target') &&
       one('#st-fail-target').textContent === keep && !!one('#st-fail'));
 
+    // --- htmx: a request that gets no answer says so, once ---
+    clearToasts();
+    before = toasts().length;
+    one('#st-drop').click();
+    await until(function () { return toasts().length > before; }, 3000);
+    await wait(200);
+    var lost = toasts();
+    check('a request that gets no answer shows one error toast', lost.length === before + 1 &&
+      lost[0].getAttribute('data-kind') === 'error' && lost[0].textContent.indexOf('Could not reach the server') >= 0,
+      lost.length - before);
+    one('#st-drop').click();
+    await wait(800);
+    check('a second lost request does not stack a second copy', toasts().length === before + 1, toasts().length - before);
+    clearToasts();
+
     // --- htmx: confirm ---
     var confirm = one('keel-confirm dialog');
     var rows = all('#sink-people li');
@@ -297,9 +332,15 @@
     check('hx-confirm opens the confirm dialog', confirm.open);
     check('the dialog asks the question', one('[data-keel-confirm-text]').textContent.indexOf('Remove') === 0,
       one('[data-keel-confirm-text]').textContent);
+    var shownAccept = all('keel-confirm [data-keel-accept]').filter(function (button) { return !button.hidden; });
+    check('a destructive question shows one button, the red one, named for the action',
+      shownAccept.length === 1 && shownAccept[0].hasAttribute('data-keel-danger') && shownAccept[0].textContent.trim() === 'Remove',
+      shownAccept.map(function (button) { return button.textContent.trim(); }).join(' | '));
+    check('Cancel has the focus when the dialog opens', document.activeElement === one('keel-confirm [data-keel-cancel]'),
+      document.activeElement && document.activeElement.textContent.trim());
     // The second click of a double-click arrives a few milliseconds after
     // the dialog opens. It must not answer the question.
-    pointerClick(one('keel-confirm [data-keel-accept]'));
+    pointerClick(accept());
     check('a click on Continue in the instant the dialog opens is ignored', confirm.open && rows[0].isConnected);
     pointerClick(confirm, 2, 2);
     check('a click on the backdrop in that instant is ignored too', confirm.open);
@@ -311,7 +352,7 @@
     check('Cancel sends nothing and keeps the row', !confirm.open && rows[0].isConnected);
     rows[1].querySelector('[data-st-delete]').click();
     await until(function () { return confirm.open; }, 1000);
-    one('keel-confirm [data-keel-accept]').click();
+    accept().click();
     await until(function () { return !rows[1].isConnected; }, 3000);
     check('Continue sends the request and the row goes', !rows[1].isConnected && rows[0].isConnected && rows[2].isConnected);
 
@@ -342,6 +383,10 @@
     await until(function () { return confirm.open; }, 1000);
     check('a plain form marked with Confirm asks first', confirm.open && sent.length === 0 &&
       one('[data-keel-confirm-text]').textContent === 'Archive this project?', sent.length);
+    shownAccept = all('keel-confirm [data-keel-accept]').filter(function (button) { return !button.hidden; });
+    check('an ordinary question after a destructive one shows the ordinary button, saying Continue again',
+      shownAccept.length === 1 && !shownAccept[0].hasAttribute('data-keel-danger') && shownAccept[0].textContent.trim() === 'Continue',
+      shownAccept.map(function (button) { return button.textContent.trim(); }).join(' | '));
     await wait(500);
     one('keel-confirm [data-keel-cancel]').click();
     await frame();
@@ -350,7 +395,7 @@
     plainButton.click();
     await until(function () { return confirm.open; }, 1000);
     await wait(500);
-    one('keel-confirm [data-keel-accept]').click();
+    accept().click();
     await until(function () { return sent.length > 0; }, 1000);
     check('Continue sends the plain form with the button that was pressed', sent.length === 1 && sent[0] === plainButton,
       sent.length);
@@ -362,7 +407,7 @@
     // sent, and the submit after that still asks.
     plainButton.remove();
     await wait(500);
-    one('keel-confirm [data-keel-accept]').click();
+    accept().click();
     await until(function () { return sent.length > 1; }, 1000);
     check('a form whose button went away is still sent', sent.length === 2, sent.length);
     plain.requestSubmit();
@@ -388,7 +433,7 @@
     await wait(600);
     check('an htmx form marked with Confirm is not sent before the answer', confirm.open && toasts().length === before,
       toasts().length - before);
-    one('keel-confirm [data-keel-accept]').click();
+    accept().click();
     await until(function () { return toasts().length > before; }, 3000);
     check('and is sent once after Continue', toasts().length === before + 1, toasts().length - before);
     mixed.remove();

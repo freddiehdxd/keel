@@ -134,3 +134,19 @@ func TestThemeSwitchMarkup(t *testing.T) {
 		t.Errorf("theme switch buttons:\n%s", out)
 	}
 }
+
+// A destructive question names its action on a red button.
+func TestConfirmDangerNamesAndMarksTheAction(t *testing.T) {
+	a := ConfirmDanger("Delete this project?", "Delete project")
+	if a["data-keel-confirm"] != "Delete this project?" || a["data-keel-confirm-accept"] != "Delete project" || a["data-keel-confirm-danger"] != true {
+		t.Errorf("ConfirmDanger: %v", a)
+	}
+	a = HXConfirmDanger("Remove Ana?", "Remove")
+	if a["hx-confirm"] != "Remove Ana?" || a["data-keel-confirm-accept"] != "Remove" || a["data-keel-confirm-danger"] != true {
+		t.Errorf("HXConfirmDanger: %v", a)
+	}
+	// The two ways of asking never mix: htmx would be asked twice.
+	if _, both := a["data-keel-confirm"]; both {
+		t.Errorf("HXConfirmDanger also marks a plain form: %v", a)
+	}
+}

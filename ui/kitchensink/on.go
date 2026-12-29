@@ -40,6 +40,7 @@ func Mount(r Router, env config.Env, page func(r *http.Request, title string) ui
 	route(http.MethodPost, Path+"/toast", h.toast)
 	route(http.MethodPost, Path+"/delete", h.remove)
 	route(http.MethodPost, Path+"/fail", h.fail)
+	route(http.MethodPost, Path+"/drop", h.drop)
 	route(http.MethodPost, Path+"/slow", h.slow)
 	route(http.MethodGet, Path+"/error", h.errorPage)
 }
@@ -154,6 +155,13 @@ func (h *handler) remove(w http.ResponseWriter, r *http.Request) {
 // looks like.
 func (h *handler) fail(w http.ResponseWriter, r *http.Request) {
 	web.Error(w, r, http.StatusInternalServerError)
+}
+
+// drop ends the request without an answer, the way a lost connection does,
+// to show what the page says when a request never arrives. net/http closes
+// the connection on this panic, and Keel's middleware passes it on.
+func (h *handler) drop(http.ResponseWriter, *http.Request) {
+	panic(http.ErrAbortHandler)
 }
 
 // slow takes a moment, to show a button's loading state.

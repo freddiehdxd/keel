@@ -340,7 +340,7 @@ func TestComponentsInARealBrowser(t *testing.T) {
 	if err := json.Unmarshal(body, &results); err != nil {
 		t.Fatalf("unreadable self-test report: %v\n%.1000s", err, body)
 	}
-	if len(results) < 75 {
+	if len(results) < 83 {
 		t.Errorf("only %d checks ran; the self-test stopped early", len(results))
 	}
 	for _, r := range results {
@@ -349,4 +349,80 @@ func TestComponentsInARealBrowser(t *testing.T) {
 		}
 	}
 	t.Logf("%d checks ran in %s", len(results), filepath.Base(bin))
+}
+
+// control returns the tag of the form control with the given name.
+func control(t *testing.T, body, name string) string {
+	t.Helper()
+	tag := regexp.MustCompile(`<(?:input|textarea|select)[^>]*\sname="` + regexp.QuoteMeta(name) + `"[^>]*>`).FindString(body)
+	if tag == "" {
+		t.Errorf("no control named %q", name)
+	}
+	return tag
+}
+
+// The page shows the states a component can be in, not only the usual ones,
+// and its own examples follow the rules it describes.
+func TestPageShowsTheLessUsualStates(t *testing.T) {
+	body := get(t, site(t, config.Development), "GET", Path, nil, false).Body.String()
+	for name, want := range map[string]string{
+		"s-disabled":   " disabled",
+		"about":        `maxlength="200"`,
+		"email":        `autocomplete="email"`,
+		"invite-email": `autocomplete="email"`,
+	} {
+		if tag := control(t, body, name); !strings.Contains(tag, want) {
+			t.Errorf("%s lacks %s: %s", name, want, tag)
+		}
+	}
+	for _, want := range []string{
+		`id="st-slow"`, `id="st-drop"`, `hx-post="/kitchen-sink/drop"`,
+		`data-keel-confirm-accept="Remove"`, `data-keel-confirm-danger`,
+		`id="shape"`, "rounded-control", "rounded-card", "shadow-control", "shadow-card", "shadow-pop",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	// The list of sections is there twice: at the side on a wide window, and
+	// as a row under the header on a narrow one.
+	if got := strings.Count(body, `href="#colours"`); got != 2 {
+		t.Errorf("%d links to the first section, want the side list and the row for narrow windows", got)
+	}
+}
+
+// Every colour token is on the page, so a change to any of them can be seen.
+func TestEveryColourTokenHasASwatch(t *testing.T) {
+	css, err := os.ReadFile(filepath.Join("..", "css", "keel.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := map[string]bool{}
+	for _, s := range swatches {
+		shown[s.Name] = true
+		if s.Class != "bg-"+s.Name {
+			t.Errorf("swatch %q is drawn with %q", s.Name, s.Class)
+		}
+	}
+	colours := regexp.MustCompile(`(?m)^\s*--keel-([a-z-]+):\s*light-dark\(`).FindAllStringSubmatch(string(css), -1)
+	if len(colours) < 25 {
+		t.Fatalf("only %d colour tokens found; the scan is broken", len(colours))
+	}
+	for _, m := range colours {
+		if !shown[m[1]] {
+			t.Errorf("the colour token %q has no swatch", m[1])
+		}
+	}
+}
+
+// The "no answer" example closes the connection without a response, which
+// is what a lost connection looks like to the browser.
+func TestDropExampleEndsWithoutAnAnswer(t *testing.T) {
+	srv := httptest.NewServer(site(t, config.Development))
+	defer srv.Close()
+	res, err := http.Post(srv.URL+Path+"/drop", "text/plain", nil)
+	if err == nil {
+		res.Body.Close()
+		t.Fatalf("the request was answered with %d", res.StatusCode)
+	}
 }

@@ -24,7 +24,7 @@ templ Select(p SelectProps) {
 			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
 		}
 		<div class="relative">
-			<select class={ inputClass + " cursor-pointer appearance-none pr-10" } { p.attrs()... }>
+			<select class={ inputClass + fieldHeight + " cursor-pointer appearance-none pr-10" } { p.attrs()... }>
 				if p.Placeholder != "" {
 					<option value="" disabled selected?={ p.Value == "" }>{ p.Placeholder }</option>
 				}

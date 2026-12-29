@@ -146,6 +146,26 @@
   .htmx-request.keel-busy {
     display: inline-block;
   }
+  /* A loading button (ui.Button with Loading): the spinner lies over the
+     label, which stays in place unseen, so the button keeps its width and
+     its name while the request is in flight. */
+  .keel-loading {
+    position: relative;
+  }
+  .keel-loading > .keel-busy {
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+  }
+  .htmx-request.keel-loading > .keel-busy,
+  .htmx-request .keel-loading > .keel-busy {
+    display: flex;
+  }
+  .htmx-request.keel-loading > .keel-label,
+  .htmx-request .keel-loading > .keel-label {
+    opacity: 0;
+  }
   /* The opposite: hidden while the request is in flight. */
   .htmx-request .keel-idle,
   .htmx-request.keel-idle {

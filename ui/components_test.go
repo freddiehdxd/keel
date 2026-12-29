@@ -183,3 +183,11 @@ func TestTranslationLookup(t *testing.T) {
 	}()
 	Register("en", map[string]string{"test.hello": "Something else"})
 }
+
+// A link inside text is underlined at rest: colour alone does not mark it.
+func TestTextLinkIsUnderlinedAtRest(t *testing.T) {
+	link := html(t, TextLink("/terms"), "the terms")
+	if !strings.Contains(link, "underline") || strings.Contains(link, "decoration-transparent") {
+		t.Errorf("link:\n%s", link)
+	}
+}

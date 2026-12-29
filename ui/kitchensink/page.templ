@@ -5,7 +5,10 @@ import (
 	"github.com/freddiehdxd/keel/web"
 )
 
-// document is the whole kitchen sink page.
+// document is the whole kitchen sink page. The list of sections is there
+// twice: at the side on a wide window, and as a row of plain links under the
+// header on a narrow one, where the side list is hidden. A row needs no
+// script to open or close.
 templ document(p ui.Page, v view) {
 	@ui.Base(p) {
 		<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-control focus:bg-surface-raised focus:px-4 focus:py-2 focus:text-sm focus:shadow-pop">Skip to content</a>
@@ -22,13 +25,22 @@ templ document(p ui.Page, v view) {
 					@ui.ThemeSwitch()
 				</div>
 			</div>
+			<nav aria-label="Sections" class="border-t border-line lg:hidden">
+				<ul class="mx-auto flex w-full max-w-7xl gap-1 overflow-x-auto px-2 sm:px-4">
+					for _, s := range sections {
+						<li class="shrink-0">
+							<a href={ templ.SafeURL("#" + s.ID) } class="inline-flex min-h-11 items-center rounded-control px-2 text-sm whitespace-nowrap text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">{ s.Title }</a>
+						</li>
+					}
+				</ul>
+			</nav>
 		</header>
 		<div class="mx-auto flex w-full max-w-7xl gap-10 px-4 py-8 sm:px-6 lg:py-12">
 			<nav aria-label="Sections" class="sticky top-24 hidden h-fit w-48 shrink-0 lg:block">
-				<ul class="flex flex-col gap-1 border-l border-line">
+				<ul class="flex flex-col border-l border-line">
 					for _, s := range sections {
 						<li>
-							<a href={ templ.SafeURL("#" + s.ID) } class="-ml-px block border-l border-transparent py-1 pl-4 text-sm text-ink-muted hover:border-line-strong hover:text-ink">{ s.Title }</a>
+							<a href={ templ.SafeURL("#" + s.ID) } class="-ml-px block border-l border-transparent py-3 pl-4 text-sm text-ink-muted hover:border-line-strong hover:text-ink">{ s.Title }</a>
 						</li>
 					}
 				</ul>
@@ -42,6 +54,7 @@ templ document(p ui.Page, v view) {
 					</p>
 				</div>
 				@colours()
+				@shape()
 				@buttons()
 				@forms(v)
 				@feedback()
@@ -62,7 +75,7 @@ templ document(p ui.Page, v view) {
 
 // part is one section of the page.
 templ part(id, title, lead string) {
-	<section id={ id } class="flex scroll-mt-24 flex-col gap-6">
+	<section id={ id } class="flex scroll-mt-32 flex-col gap-6 lg:scroll-mt-24">
 		<div class="flex flex-col gap-1 border-b border-line pb-3">
 			<h2 class="text-xl font-semibold tracking-tight text-ink">{ title }</h2>
 			<p class="max-w-2xl text-sm text-ink-muted">{ lead }</p>
@@ -119,6 +132,42 @@ templ colours() {
 	}
 }
 
+// token is a box that shows one shape or depth token.
+templ token(s swatch, base string) {
+	<div class={ "flex h-16 w-40 items-center justify-center bg-surface-raised font-mono text-xs text-ink-muted " + base + " " + s.Class }>{ s.Name }</div>
+}
+
+templ shape() {
+	@part("shape", "Shape, depth and motion", "Two radii, three shadows, two fonts and two timings, each a token a site can override. Shadows change with the theme; the rest are the same in both.") {
+		@example("Radius", "") {
+			<div class="flex flex-wrap gap-4">
+				for _, s := range radii {
+					@token(s, "border border-line-strong")
+				}
+			</div>
+		}
+		@example("Shadow", "") {
+			@both() {
+				for _, s := range shadows {
+					@token(s, "m-3 rounded-card")
+				}
+			}
+		}
+		@example("Font", "") {
+			<div class="flex flex-col gap-2 text-ink">
+				<p class="font-sans text-base">font-sans: The quick brown fox jumps over the lazy dog. 0123456789</p>
+				<p class="font-mono text-sm">font-mono: The quick brown fox jumps over the lazy dog. 0123456789</p>
+			</div>
+		}
+		@example("Motion", "Hover a box: it moves for the length of its timing, on the ease-out curve. A visitor who asks for less motion sees it jump.") {
+			<div class="flex flex-wrap gap-4">
+				<div class="flex h-16 w-40 items-center justify-center rounded-control border border-line-strong bg-surface-raised font-mono text-xs text-ink-muted transition-transform duration-(--keel-duration-fast) ease-keel hover:translate-x-4">duration-fast</div>
+				<div class="flex h-16 w-40 items-center justify-center rounded-control border border-line-strong bg-surface-raised font-mono text-xs text-ink-muted transition-transform duration-(--keel-duration-base) ease-keel hover:translate-x-4">duration-base</div>
+			</div>
+		}
+	}
+}
+
 templ buttons() {
 	@part("buttons", "Buttons", "One primary action per screen. Secondary for the alternative, danger for anything that destroys, quiet for low-key actions.") {
 		@example("Kinds", "") {
@@ -146,9 +195,9 @@ templ buttons() {
 				}
 			}
 		}
-		@example("Loading", "The spinner shows, and the button is disabled, while its request is in flight. Press it.") {
+		@example("Loading", "The spinner takes the label's place, and the button is disabled and keeps its width, while its request is in flight. Press it.") {
 			<div class="flex flex-wrap gap-3">
-				@ui.Button(ui.ButtonProps{Type: "button", Loading: true, Attrs: templ.Attributes{"hx-post": Path + "/slow", "hx-swap": "none", "hx-disable": "this"}}) {
+				@ui.Button(ui.ButtonProps{Type: "button", Loading: true, Attrs: templ.Attributes{"id": "st-slow", "hx-post": Path + "/slow", "hx-swap": "none", "hx-disable": "this"}}) {
 					Save and wait
 				}
 			</div>
@@ -170,11 +219,12 @@ templ forms(v view) {
 				@sampleForm(v.Form)
 			}
 		}
-		@example("States", "Plain, with help text, and with an error.") {
-			<div class="grid gap-6 md:grid-cols-3">
+		@example("States", "Plain, with help text, with an error, and disabled.") {
+			<div class="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
 				@ui.Field(ui.FieldProps{Name: "s-plain", Label: "Full name", Autocomplete: "name"})
-				@ui.Field(ui.FieldProps{Name: "s-hint", Label: "Password", Type: "password", Hint: "At least 10 characters."})
-				@ui.Field(ui.FieldProps{Name: "s-error", Label: "Email address", Type: "email", Value: "ana@", Error: "Enter a complete email address."})
+				@ui.Field(ui.FieldProps{Name: "s-hint", Label: "Password", Type: "password", Hint: "At least 10 characters.", Autocomplete: "new-password"})
+				@ui.Field(ui.FieldProps{Name: "s-error", Label: "Email address", Type: "email", Value: "ana@", Error: "Enter a complete email address.", Autocomplete: "email"})
+				@ui.Field(ui.FieldProps{Name: "s-disabled", Label: "Account number", Value: "KL-20418", Disabled: true})
 			</div>
 		}
 	}
@@ -191,11 +241,11 @@ templ sampleForm(f formView) {
 		}
 		<div class="grid gap-5 sm:grid-cols-2">
 			@ui.Field(ui.FieldProps{Name: "name", Label: "Name", Value: f.Name, Error: f.Errors["name"], Autocomplete: "name"})
-			@ui.Field(ui.FieldProps{Name: "email", Label: "Email address", Type: "email", Value: f.Email, Error: f.Errors["email"]})
+			@ui.Field(ui.FieldProps{Name: "email", Label: "Email address", Type: "email", Value: f.Email, Error: f.Errors["email"], Autocomplete: "email"})
 		</div>
 		@ui.Select(ui.SelectProps{Name: "plan", Label: "Plan", Value: f.Plan, Placeholder: "Choose a plan", Options: planOptions, Error: f.Errors["plan"]})
 		@ui.RadioGroup(ui.RadioProps{Name: "size", Legend: "Team size", Value: f.Size, Options: sizeOptions, Error: f.Errors["size"]})
-		@ui.Textarea(ui.TextareaProps{Name: "about", Label: "A note for them", Value: f.About, Hint: "Optional. Up to 200 characters.", Error: f.Errors["about"], Rows: 3})
+		@ui.Textarea(ui.TextareaProps{Name: "about", Label: "A note for them", Value: f.About, Hint: "Optional. Up to 200 characters.", Error: f.Errors["about"], Rows: 3, MaxLength: 200})
 		@ui.Checkbox("terms", "Send me a copy", f.Terms)
 		<div>
 			@ui.Button(ui.ButtonProps{Loading: true}) {
@@ -274,6 +324,13 @@ templ feedback() {
 				<span class="text-sm text-ink-muted">This line must still be here afterwards.</span>
 			</div>
 		}
+		@example("A request that gets no answer", "The connection is lost before the server answers. The page stays as it was and a toast says so; pressing again does not stack a second one.") {
+			<div class="flex flex-wrap gap-3">
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-drop", "hx-post": Path + "/drop", "hx-swap": "none"}}) {
+					Lose the connection
+				}
+			</div>
+		}
 		@example("Empty state", "What a list shows when it has nothing in it: what is missing and the one action that fills it.") {
 			@ui.EmptyState(ui.EmptyProps{Title: "No videos yet", Body: "Upload your first video and it will show up here."}) {
 				@ui.LinkButton("#feedback", ui.ButtonPrimary, false) {
@@ -298,7 +355,7 @@ templ overlays() {
 			@ui.Modal(ui.ModalProps{ID: "sink-modal", Title: "Invite someone", Footer: modalFooter()}) {
 				<div class="flex flex-col gap-4">
 					<p class="text-sm text-ink-muted">They get an email with a link to join your team.</p>
-					@ui.Field(ui.FieldProps{Name: "invite-email", Label: "Email address", Type: "email"})
+					@ui.Field(ui.FieldProps{Name: "invite-email", Label: "Email address", Type: "email", Autocomplete: "email"})
 				</div>
 			}
 		}
@@ -333,18 +390,20 @@ templ overlays() {
 				}
 			</form>
 		}
-		@example("Confirm before a destructive action", "Remove asks first. Cancel keeps the row; Continue sends the request and the row fades out.") {
+		@example("Confirm before a destructive action", "Remove asks first, on a red button that names the action. Cancel keeps the row; Remove sends the request and the row fades out.") {
 			<ul id="sink-people" class="flex max-w-md flex-col divide-y divide-line rounded-card border border-line bg-surface-raised">
 				for _, m := range members[:3] {
 					<li class="flex items-center justify-between gap-4 px-4 py-3">
 						<span class="text-sm text-ink">{ m.Name }</span>
-						@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonQuiet, Attrs: templ.Attributes{
-							"data-st-delete": true,
-							"hx-post":        removeURL(m.Name),
-							"hx-confirm":     "Remove " + m.Name + " from the team?",
-							"hx-target":      "closest li",
-							"hx-swap":        ui.SwapOut,
-						}}) {
+						@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonQuiet, Attrs: mergeAttrs(
+							ui.HXConfirmDanger("Remove "+m.Name+" from the team?", "Remove"),
+							templ.Attributes{
+								"data-st-delete": true,
+								"hx-post":        removeURL(m.Name),
+								"hx-target":      "closest li",
+								"hx-swap":        ui.SwapOut,
+							},
+						)}) {
 							Remove
 						}
 					</li>
@@ -496,7 +555,7 @@ templ errorSection() {
 		<ul class="flex flex-wrap gap-3">
 			for _, status := range errorStatuses {
 				<li>
-					@ui.LinkButton(Path + "/error?status=" + statusText(status), ui.ButtonSecondary, false) {
+					@ui.LinkButton(Path+"/error?status="+statusText(status), ui.ButtonSecondary, false) {
 						{ statusText(status) }
 					}
 				</li>

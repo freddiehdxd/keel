@@ -142,13 +142,20 @@
   //   <keel-confirm>
   //     <dialog role="alertdialog">
   //       <p data-keel-confirm-text></p>
-  //       <button data-keel-cancel>…</button> <button data-keel-accept>…</button>
+  //       <button data-keel-cancel>…</button>
+  //       <button data-keel-accept>…</button>
+  //       <button data-keel-accept data-keel-danger hidden>…</button>
   //     </dialog>
   //   </keel-confirm>
   //
   // One per page, rendered by the layout. It asks before an htmx request
   // marked hx-confirm="…" and before a plain form marked data-keel-confirm="…"
   // is sent, in place of the browser's own confirm box.
+  //
+  // The element that asks may also carry data-keel-confirm-danger, which
+  // shows the red accept button in place of the ordinary one, and
+  // data-keel-confirm-accept="…", which is that button's label for this
+  // question. Cancel is the first button, so the browser gives it the focus.
 
   class KeelConfirm extends HTMLElement {
     connectedCallback() {
@@ -159,6 +166,10 @@
         return;
       }
       this.keelReady = true;
+      // The accept buttons, each with the label the server gave it.
+      this.accepts = list(this.querySelectorAll('[data-keel-accept]')).map(function (button) {
+        return { button: button, label: button.textContent };
+      });
       this.pending = null;
       this.confirmed = new WeakSet();
 
@@ -190,7 +201,7 @@
           return;
         }
         event.preventDefault();
-        self.ask(String(detail.ctx.confirm), function (yes) {
+        self.ask(String(detail.ctx.confirm), detail.ctx.sourceElement || event.target, function (yes) {
           if (yes) {
             detail.issueRequest();
           } else {
@@ -211,7 +222,7 @@
         event.preventDefault();
         event.stopPropagation();
         var submitter = event.submitter;
-        self.ask(form.getAttribute('data-keel-confirm'), function (yes) {
+        self.ask(form.getAttribute('data-keel-confirm'), form, function (yes) {
           if (!yes || !form.isConnected) {
             return;
           }
@@ -236,10 +247,21 @@
       this.keelReady = false;
     }
 
-    ask(question, done) {
+    // ask shows the question. source is the element that asks; it decides
+    // which accept button shows and what it says.
+    ask(question, source, done) {
       this.finish(false);
       this.pending = done;
       this.text.textContent = question;
+      var asks = source instanceof Element ? source : null;
+      var danger = !!asks && asks.hasAttribute('data-keel-confirm-danger');
+      var label = asks ? asks.getAttribute('data-keel-confirm-accept') : null;
+      // With only one accept button in the page, it is always the one shown.
+      var only = this.accepts.length === 1;
+      this.accepts.forEach(function (accept) {
+        accept.button.hidden = !only && accept.button.hasAttribute('data-keel-danger') !== danger;
+        accept.button.textContent = label || accept.label;
+      });
       openDialog(this.dialog);
     }
 
@@ -511,6 +533,11 @@
   // A toast leaves by itself after a few seconds unless it is an error, or
   // the pointer or the keyboard focus is on it. While a modal is open, toasts
   // are shown inside it (see toastHome).
+  //
+  // A request that got no answer at all (the connection was lost, or the
+  // request timed out) has no server to send a message. The region carries
+  // the words for that in data-keel-unreachable, and shows them as an error
+  // toast, one at a time.
 
   class KeelToast extends HTMLElement {
     connectedCallback() {
@@ -624,6 +651,28 @@
       };
       document.addEventListener('keel:toast', this.onToast);
 
+      // htmx raises htmx:error when a request throws. With ctx and no
+      // response, it never got an answer. An answer with an error status is
+      // a different event and brings its own message from the server; an
+      // error thrown after the answer arrived is not the network's.
+      this.onLost = function (event) {
+        var detail = event.detail;
+        var text = self.getAttribute('data-keel-unreachable');
+        if (!text || !detail || !detail.ctx || detail.ctx.response) {
+          return;
+        }
+        var showing = list(toastHome(self).children).some(function (child) {
+          return child.hasAttribute('data-keel-lost');
+        });
+        if (!showing) {
+          var toast = self.show({ k: 'error', t: text });
+          if (toast) {
+            toast.setAttribute('data-keel-lost', '');
+          }
+        }
+      };
+      document.addEventListener('htmx:error', this.onLost);
+
       // Messages that were in the page when it loaded are put into the
       // region again once the page has loaded. A screen reader announces
       // what is added to a live region, not what was already in it.
@@ -648,18 +697,21 @@
 
     disconnectedCallback() {
       document.removeEventListener('keel:toast', this.onToast);
+      document.removeEventListener('htmx:error', this.onLost);
     }
 
+    // show adds a toast and returns it, or null if there was nothing to
+    // show.
     show(message) {
       if (!message || typeof message.t !== 'string' || !message.t) {
-        return;
+        return null;
       }
       var kinds = ['notice', 'success', 'warning', 'error'];
       var kind = kinds.indexOf(message.k) >= 0 ? message.k : 'notice';
       var template = this.querySelector('template[data-kind="' + kind + '"]');
       var source = template && template.content.firstElementChild;
       if (!source) {
-        return;
+        return null;
       }
       var toast = source.cloneNode(true);
       var text = toast.querySelector('[data-keel-toast-text]');
@@ -675,6 +727,7 @@
       while (shown.length > MAX_TOASTS) {
         shown.shift().remove();
       }
+      return toast;
     }
   }
 
