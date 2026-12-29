@@ -310,14 +310,15 @@ func (s *Service) RequireTwoFactor(setupPath string) func(http.Handler) http.Han
 // owner proved who they are a short while ago. Use it inside RequireLogin,
 // for an admin panel.
 //
-// A session that began more than max ago is ended and the browser is sent to
-// log in again: confirming identity does not make a session younger. A
-// session whose last proof of identity (login, or the confirm screen) is
-// older than recent is sent to confirmPath with a "next" parameter holding
-// the page to return to; authweb's confirm screen is "/account/confirm". An
-// admin acting as another account gets a 403, and so does a request with
-// nobody logged in. Pages behind it are marked "no-store".
-func (s *Service) RequireFresh(max, recent time.Duration, confirmPath string) func(http.Handler) http.Handler {
+// A session that began more than maxAge ago is ended and the browser is
+// sent to log in again: confirming identity does not make a session
+// younger. A session whose last proof of identity (login, or the confirm
+// screen) is older than recent is sent to confirmPath with a "next"
+// parameter holding the page to return to; authweb's confirm screen is
+// authweb.ConfirmPath. An admin acting as another account gets a 403, and so
+// does a request with nobody logged in. Pages behind it are marked
+// "no-store".
+func (s *Service) RequireFresh(maxAge, recent time.Duration, confirmPath string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -326,7 +327,7 @@ func (s *Service) RequireFresh(max, recent time.Duration, confirmPath string) fu
 			switch {
 			case sess == nil || sess.ActingAdmin != 0:
 				web.Error(w, r, http.StatusForbidden)
-			case now.Sub(sess.CreatedAt) > max:
+			case now.Sub(sess.CreatedAt) > maxAge:
 				s.logInAgain(w, r, confirmPath)
 			case now.Sub(sess.AuthAt) > recent:
 				target := confirmPath
