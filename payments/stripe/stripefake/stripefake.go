@@ -4,9 +4,9 @@
 // the real response decoding.
 //
 // It is written from Stripe's API reference and has only the calls Keel
-// makes: create a customer, create and read a Checkout Session, open the
-// billing portal, read and cancel a subscription, read an invoice and read a
-// charge. It also answers at the addresses of the checkout page and the
+// makes: create and delete a customer, create and read a Checkout Session,
+// open the billing portal, read and cancel a subscription, read an invoice,
+// read a charge and read a dispute. It also answers at the addresses of the checkout page and the
 // portal, and notes that a browser came by. It checks what Stripe checks about them: the secret key, that a
 // customer or price exists, that a subscription checkout gets a recurring
 // price and a payment checkout does not, that required parameters are
@@ -15,7 +15,8 @@
 // "expand".
 //
 // A test plays the customer and Stripe's clock with Pay, Renew,
-// FailRenewal, PayOverdue, CancelAtPeriodEnd, End and Refund. Each changes
+// FailRenewal, FailUpdate, PayOverdue, CancelAtPeriodEnd, End, Refund and
+// Dispute. Each changes
 // the stored objects and returns the events Stripe would send, which Sign
 // and Deliver turn into signed webhook requests.
 package stripefake
@@ -59,6 +60,8 @@ type Server struct {
 	subs      map[string]*subscription
 	invoices  map[string]*invoice
 	charges   map[string]*charge
+	disputes  map[string]*dispute
+	gone      map[string]bool
 	portals   int
 	replies   map[string]reply
 	requests  []Request
@@ -118,6 +121,11 @@ type invoice struct {
 	metadata                                   map[string]string
 }
 
+type dispute struct {
+	id, charge string
+	amount     int64
+}
+
 type charge struct {
 	id, customer, paymentIntent string
 	amount, refunded            int64
@@ -148,6 +156,8 @@ func New(key string) *Server {
 		subs:          map[string]*subscription{},
 		invoices:      map[string]*invoice{},
 		charges:       map[string]*charge{},
+		disputes:      map[string]*dispute{},
+		gone:          map[string]bool{},
 		replies:       map[string]reply{},
 	}
 	s.ts = httptest.NewServer(http.HandlerFunc(s.serve))
@@ -212,6 +222,12 @@ type apiError struct {
 
 func missing(what, id string) *apiError {
 	return &apiError{status: 404, kind: "invalid_request_error", code: "resource_missing", message: "No such " + what + ": '" + id + "'", param: "id"}
+}
+
+// noCustomer is Stripe's answer when a call names a customer it does not
+// have, or has deleted.
+func noCustomer(id string) *apiError {
+	return &apiError{status: 400, kind: "invalid_request_error", code: "resource_missing", message: "No such customer: '" + id + "'", param: "customer"}
 }
 
 func invalid(param, message string) *apiError {
@@ -313,6 +329,12 @@ func (s *Server) route(r *http.Request) (map[string]any, *apiError) {
 	switch {
 	case r.Method == "POST" && path == "customers":
 		return s.createCustomer(r.Form)
+	case r.Method == "DELETE" && len(parts) == 2 && parts[0] == "customers":
+		if _, ok := s.customers[parts[1]]; !ok || s.gone[parts[1]] {
+			return nil, missing("customer", parts[1])
+		}
+		s.removeCustomer(parts[1])
+		return map[string]any{"id": parts[1], "object": "customer", "deleted": true}, nil
 	case r.Method == "POST" && path == "checkout/sessions":
 		return s.createSession(r.Form)
 	case r.Method == "GET" && len(parts) == 3 && parts[0] == "checkout" && parts[1] == "sessions":
@@ -328,7 +350,7 @@ func (s *Server) route(r *http.Request) (map[string]any, *apiError) {
 		if !ok {
 			return nil, missing("subscription", parts[1])
 		}
-		return s.subscriptionJSON(sub), nil
+		return s.subscriptionJSON(sub, expand["latest_invoice"]), nil
 	case r.Method == "DELETE" && len(parts) == 2 && parts[0] == "subscriptions":
 		sub, ok := s.subs[parts[1]]
 		// Stripe answers "no such subscription" for one that was cancelled.
@@ -336,7 +358,7 @@ func (s *Server) route(r *http.Request) (map[string]any, *apiError) {
 			return nil, missing("subscription", parts[1])
 		}
 		sub.status, sub.canceledAt = "canceled", s.Now()
-		return s.subscriptionJSON(sub), nil
+		return s.subscriptionJSON(sub, false), nil
 	case r.Method == "GET" && len(parts) == 2 && parts[0] == "invoices":
 		inv, ok := s.invoices[parts[1]]
 		if !ok {
@@ -349,6 +371,12 @@ func (s *Server) route(r *http.Request) (map[string]any, *apiError) {
 			return nil, missing("charge", parts[1])
 		}
 		return s.chargeJSON(ch), nil
+	case r.Method == "GET" && len(parts) == 2 && parts[0] == "disputes":
+		d, ok := s.disputes[parts[1]]
+		if !ok {
+			return nil, missing("dispute", parts[1])
+		}
+		return s.disputeJSON(d, expand["charge"]), nil
 	}
 	return nil, &apiError{status: 404, kind: "invalid_request_error", message: "Unrecognized request URL (" + r.Method + ": " + r.URL.Path + ")."}
 }
@@ -401,8 +429,8 @@ func (s *Server) createSession(form url.Values) (map[string]any, *apiError) {
 	}
 	customer := form.Get("customer")
 	if customer != "" {
-		if _, ok := s.customers[customer]; !ok {
-			return nil, missing("customer", customer)
+		if _, ok := s.customers[customer]; !ok || s.gone[customer] {
+			return nil, noCustomer(customer)
 		}
 	}
 	if form.Get("line_items[1][quantity]") != "" || form.Get("line_items[1][price]") != "" {
@@ -477,8 +505,8 @@ func (s *Server) createPortal(form url.Values) (map[string]any, *apiError) {
 	if customer == "" {
 		return nil, invalid("customer", "Missing required param: customer.")
 	}
-	if _, ok := s.customers[customer]; !ok {
-		return nil, missing("customer", customer)
+	if _, ok := s.customers[customer]; !ok || s.gone[customer] {
+		return nil, noCustomer(customer)
 	}
 	if ret := form.Get("return_url"); ret != "" && !absolute(ret) {
 		return nil, invalid("return_url", "Not a valid URL")
@@ -511,12 +539,18 @@ func unixOrNull(t time.Time) any {
 	return t.Unix()
 }
 
-func (s *Server) subscriptionJSON(sub *subscription) map[string]any {
+func (s *Server) subscriptionJSON(sub *subscription, withInvoice bool) map[string]any {
+	// Stripe gives the latest invoice as its id unless the request asks
+	// for the whole of it.
+	var latest any = nullable(sub.latestInvoice)
+	if inv, ok := s.invoices[sub.latestInvoice]; ok && withInvoice {
+		latest = s.invoiceJSON(inv, false)
+	}
 	return map[string]any{
 		"id": sub.id, "object": "subscription", "status": sub.status, "customer": sub.customer,
 		"cancel_at_period_end": sub.cancelAtPeriodEnd, "cancel_at": nil, "canceled_at": unixOrNull(sub.canceledAt),
 		"collection_method": "charge_automatically", "created": sub.created.Unix(), "start_date": sub.created.Unix(),
-		"currency": s.prices[sub.priceID].currency, "metadata": sub.metadata, "latest_invoice": nullable(sub.latestInvoice),
+		"currency": s.prices[sub.priceID].currency, "metadata": sub.metadata, "latest_invoice": latest,
 		"livemode": false, "billing_cycle_anchor": sub.created.Unix(),
 		"items": map[string]any{
 			"object": "list", "has_more": false, "url": "/v1/subscription_items?subscription=" + sub.id,
@@ -578,6 +612,30 @@ func (s *Server) chargeJSON(ch *charge) map[string]any {
 	}
 }
 
+func (s *Server) disputeJSON(d *dispute, withCharge bool) map[string]any {
+	ch := s.charges[d.charge]
+	var charge any = ch.id
+	if withCharge {
+		charge = s.chargeJSON(ch)
+	}
+	return map[string]any{
+		"id": d.id, "object": "dispute", "amount": d.amount, "currency": ch.currency, "charge": charge,
+		"payment_intent": nullable(ch.paymentIntent), "status": "needs_response", "reason": "fraudulent",
+		"is_charge_refundable": false, "created": s.Now().Unix(), "livemode": false, "metadata": map[string]string{},
+	}
+}
+
+// removeCustomer marks a customer as deleted and cancels its subscriptions,
+// as Stripe does. The server's lock is held.
+func (s *Server) removeCustomer(id string) {
+	s.gone[id] = true
+	for _, sub := range s.subs {
+		if sub.customer == id && sub.status != "canceled" {
+			sub.status, sub.canceledAt = "canceled", s.Now()
+		}
+	}
+}
+
 // event wraps an object as an event. The server's lock is held.
 func (s *Server) event(typ string, object map[string]any) Event {
 	id := "evt_" + randomID()
@@ -618,6 +676,10 @@ func periodAfter(t time.Time, interval string) time.Time {
 // finished session and the first invoice; for a one-time payment the
 // finished session and the charge. It panics on a session that is unknown
 // or already paid, which is a mistake in the test.
+//
+// It lets a session be paid even after its customer was deleted. Whether
+// Stripe does is not something its documentation settles, so the stand-in
+// takes the case that is worse for the site.
 func (s *Server) Pay(sessionID string) []Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -643,14 +705,14 @@ func (s *Server) Pay(sessionID string) []Event {
 	}
 	s.subs[sub.id] = sub
 	cs.subscription = sub.id
-	created := s.event("customer.subscription.created", s.subscriptionJSON(sub))
+	created := s.event("customer.subscription.created", s.subscriptionJSON(sub, false))
 	inv, ch := s.bill(sub, "subscription_create", true)
 	return []Event{
 		created,
 		s.event("charge.succeeded", s.chargeJSON(ch)),
 		s.event("checkout.session.completed", s.sessionJSON(cs)),
 		s.event("invoice.paid", s.invoiceJSON(inv, false)),
-		s.event("customer.subscription.updated", s.subscriptionJSON(sub)),
+		s.event("customer.subscription.updated", s.subscriptionJSON(sub, false)),
 	}
 }
 
@@ -692,7 +754,7 @@ func (s *Server) Renew(subscriptionID string) []Event {
 	sub.status = "active"
 	inv, _ := s.bill(sub, "subscription_cycle", true)
 	return []Event{
-		s.event("customer.subscription.updated", s.subscriptionJSON(sub)),
+		s.event("customer.subscription.updated", s.subscriptionJSON(sub, false)),
 		s.event("invoice.paid", s.invoiceJSON(inv, false)),
 	}
 }
@@ -709,7 +771,23 @@ func (s *Server) FailRenewal(subscriptionID string) []Event {
 	inv, _ := s.bill(sub, "subscription_cycle", false)
 	return []Event{
 		s.event("invoice.payment_failed", s.invoiceJSON(inv, false)),
-		s.event("customer.subscription.updated", s.subscriptionJSON(sub)),
+		s.event("customer.subscription.updated", s.subscriptionJSON(sub, false)),
+	}
+}
+
+// FailUpdate plays a charge in the middle of a period that is declined: the
+// customer moved to a dearer price and the difference could not be
+// collected. The period that was paid for does not move; Stripe marks the
+// subscription past due and its latest invoice is the one for the change.
+func (s *Server) FailUpdate(subscriptionID string) []Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := s.mustSub(subscriptionID)
+	sub.status = "past_due"
+	inv, _ := s.bill(sub, "subscription_update", false)
+	return []Event{
+		s.event("invoice.payment_failed", s.invoiceJSON(inv, false)),
+		s.event("customer.subscription.updated", s.subscriptionJSON(sub, false)),
 	}
 }
 
@@ -730,7 +808,7 @@ func (s *Server) PayOverdue(subscriptionID string) []Event {
 	sub.status = "active"
 	return []Event{
 		s.event("invoice.paid", s.invoiceJSON(inv, false)),
-		s.event("customer.subscription.updated", s.subscriptionJSON(sub)),
+		s.event("customer.subscription.updated", s.subscriptionJSON(sub, false)),
 	}
 }
 
@@ -742,7 +820,7 @@ func (s *Server) CancelAtPeriodEnd(subscriptionID string, cancel bool) []Event {
 	defer s.mu.Unlock()
 	sub := s.mustSub(subscriptionID)
 	sub.cancelAtPeriodEnd = cancel
-	return []Event{s.event("customer.subscription.updated", s.subscriptionJSON(sub))}
+	return []Event{s.event("customer.subscription.updated", s.subscriptionJSON(sub, false))}
 }
 
 // SwitchPrice plays the customer moving to another price in the billing
@@ -755,7 +833,7 @@ func (s *Server) SwitchPrice(subscriptionID, priceID string) []Event {
 		panic("stripefake: no such price " + priceID)
 	}
 	sub.priceID = priceID
-	return []Event{s.event("customer.subscription.updated", s.subscriptionJSON(sub))}
+	return []Event{s.event("customer.subscription.updated", s.subscriptionJSON(sub, false))}
 }
 
 // End plays the end of a subscription: its period ran out after a
@@ -765,7 +843,7 @@ func (s *Server) End(subscriptionID string) []Event {
 	defer s.mu.Unlock()
 	sub := s.mustSub(subscriptionID)
 	sub.status, sub.canceledAt = "canceled", s.Now()
-	return []Event{s.event("customer.subscription.deleted", s.subscriptionJSON(sub))}
+	return []Event{s.event("customer.subscription.deleted", s.subscriptionJSON(sub, false))}
 }
 
 // Refund plays a refund of amount from the payment, made in the Stripe
@@ -784,6 +862,40 @@ func (s *Server) Refund(paymentIntentID string, amount int64) []Event {
 		return []Event{s.event("charge.refunded", s.chargeJSON(ch))}
 	}
 	panic("stripefake: no charge for payment " + paymentIntentID)
+}
+
+// Dispute plays a chargeback: the cardholder's bank takes the whole payment
+// back. No refund is made and no refund event is sent; Stripe reports the
+// dispute and that the funds were withdrawn.
+func (s *Server) Dispute(paymentIntentID string) []Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ch := range s.charges {
+		if ch.paymentIntent != paymentIntentID {
+			continue
+		}
+		d := &dispute{id: "dp_" + randomID(), charge: ch.id, amount: ch.amount}
+		s.disputes[d.id] = d
+		return []Event{
+			s.event("charge.dispute.created", s.disputeJSON(d, false)),
+			s.event("charge.dispute.funds_withdrawn", s.disputeJSON(d, false)),
+		}
+	}
+	panic("stripefake: no charge for payment " + paymentIntentID)
+}
+
+// RemoveCustomer plays someone deleting a customer in the Stripe dashboard.
+func (s *Server) RemoveCustomer(customerID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeCustomer(customerID)
+}
+
+// CustomerDeleted reports whether the customer has been deleted.
+func (s *Server) CustomerDeleted(customerID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gone[customerID]
 }
 
 // Subscription returns the id of the subscription a paid checkout session

@@ -98,6 +98,8 @@ func (p *Provider) ParseWebhook(ctx context.Context, r *http.Request) ([]payment
 		events, err = p.fromInvoice(ctx, ev, id)
 	case ev.Type == "charge.refunded":
 		events, err = p.fromCharge(ctx, ev, id)
+	case ev.Type == "charge.dispute.funds_withdrawn":
+		events, err = p.fromDispute(ctx, ev, id)
 	}
 	if isMissing(err) {
 		// Stripe does not have the object under this key: an event from
@@ -142,7 +144,11 @@ func when(unix int64) time.Time {
 func (p *Provider) subscription(ctx context.Context, ev envelope, eventID, id string) (*payments.SubscriptionChanged, error) {
 	// The reading is as fresh as the moment before the request was sent.
 	at := p.now()
-	sub, err := p.client.V1Subscriptions.Retrieve(ctx, id, nil)
+	// The latest invoice comes along: it says what a failing payment was
+	// for.
+	params := &sdk.SubscriptionRetrieveParams{}
+	params.AddExpand("latest_invoice")
+	sub, err := p.client.V1Subscriptions.Retrieve(ctx, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -167,11 +173,14 @@ func (p *Provider) subscription(ctx context.Context, ev envelope, eventID, id st
 	case sdk.SubscriptionStatusActive, sdk.SubscriptionStatusTrialing:
 		out.Status = payments.Active
 	case sdk.SubscriptionStatusPastDue:
-		// Stripe has already moved the subscription into the period whose
-		// payment is failing. What has been paid for ended where that
-		// period starts.
+		// When a renewal fails, Stripe has already moved the subscription
+		// into the period whose payment is failing: what has been paid for
+		// ended where that period starts. When the failing payment is for
+		// a change in the middle of a period, the period itself was paid.
 		out.Status = payments.PastDue
-		out.PaidThrough = periodStart
+		if sub.LatestInvoice == nil || sub.LatestInvoice.BillingReason != sdk.InvoiceBillingReasonSubscriptionUpdate {
+			out.PaidThrough = periodStart
+		}
 	case sdk.SubscriptionStatusIncomplete:
 		out.Status = payments.Incomplete
 	default:
@@ -340,6 +349,38 @@ func (p *Provider) fromCharge(ctx context.Context, ev envelope, id string) ([]pa
 		EventInfo:  payments.EventInfo{EventID: ev.ID, EventType: ev.Type},
 		ProviderID: payment, UserID: userOf(ch.Metadata), CustomerID: customerOf(ch.Customer),
 		Amount: ch.Amount, Refunded: ch.AmountRefunded, Currency: string(ch.Currency), Full: ch.Refunded,
+		RefundedAt: when(ev.Created),
+	}}, nil
+}
+
+// fromDispute handles a chargeback: the cardholder's bank has taken the
+// money back. Stripe sends no refund for it, so it is reported as one. What
+// the payment granted ends; a subscription it was a period of is Stripe's
+// to cancel.
+func (p *Provider) fromDispute(ctx context.Context, ev envelope, id string) ([]payments.Event, error) {
+	params := &sdk.DisputeRetrieveParams{}
+	params.AddExpand("charge")
+	d, err := p.client.V1Disputes.Retrieve(ctx, id, params)
+	if err != nil {
+		return nil, err
+	}
+	ch := d.Charge
+	if ch == nil || ch.ID == "" {
+		return nil, nil
+	}
+	payment := ch.ID
+	switch {
+	case ch.PaymentIntent != nil && ch.PaymentIntent.ID != "":
+		payment = ch.PaymentIntent.ID
+	case d.PaymentIntent != nil && d.PaymentIntent.ID != "":
+		payment = d.PaymentIntent.ID
+	}
+	// What has gone back in all: earlier refunds and what the bank took.
+	back := min(ch.AmountRefunded+d.Amount, ch.Amount)
+	return []payments.Event{payments.PaymentRefunded{
+		EventInfo:  payments.EventInfo{EventID: ev.ID, EventType: ev.Type},
+		ProviderID: payment, UserID: userOf(ch.Metadata), CustomerID: customerOf(ch.Customer),
+		Amount: ch.Amount, Refunded: back, Currency: string(ch.Currency), Full: back >= ch.Amount,
 		RefundedAt: when(ev.Created),
 	}}, nil
 }

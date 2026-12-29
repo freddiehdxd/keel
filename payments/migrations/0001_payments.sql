@@ -115,3 +115,13 @@ create table keel.payment_owners_gone (
 	user_id bigint primary key,
 	gone_at timestamptz not null default now()
 );
+
+-- The provider's ids of the customers of deleted accounts, and nothing else
+-- about them. If a subscription starts for one after the deletion, from a
+-- checkout that was left open, it is recognised here and cancelled.
+create table keel.payment_customers_gone (
+	provider             text        not null,
+	provider_customer_id text        not null,
+	gone_at              timestamptz not null default now(),
+	primary key (provider, provider_customer_id)
+);

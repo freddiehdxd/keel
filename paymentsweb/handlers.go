@@ -219,11 +219,13 @@ func (h *handler) done(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	}
 	// "t" is when the checkout started. Look a little before it, for a
 	// provider whose clock runs behind, and never further back than a day.
+	// The visitor can edit it; all that gets them is this page saying
+	// "received" about an earlier payment of their own for the same price.
 	now := time.Now()
 	since := now.Add(-time.Hour)
 	if t, err := strconv.ParseInt(q.Get("t"), 10, 64); err == nil {
 		if started := time.Unix(t, 0); started.After(now.Add(-24*time.Hour)) && !started.After(now.Add(time.Minute)) {
-			since = started.Add(-5 * time.Minute)
+			since = started.Add(-2 * time.Minute)
 		}
 	}
 	paid, err := h.Payments.PaidSince(ctx, u.ID, priceID, since)

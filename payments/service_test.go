@@ -31,8 +31,13 @@ type fakeProvider struct {
 	portals   []PortalInput
 	cancelled []string
 	cancelErr error
-	events    []Event
-	parseErr  error
+	deleted   []string
+	deleteErr error
+	// lost makes Checkout and Portal say the customer no longer exists
+	// there, once for each customer id listed.
+	lost     map[string]bool
+	events   []Event
+	parseErr error
 }
 
 func (p *fakeProvider) Name() string { return p.name }
@@ -44,6 +49,9 @@ func (p *fakeProvider) HasPortal() bool { return p.portal }
 func (p *fakeProvider) Checkout(_ context.Context, in CheckoutInput) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.lost[in.CustomerID] {
+		return "", fmt.Errorf("no such customer: %w", ErrCustomerGone)
+	}
 	p.checkouts = append(p.checkouts, in)
 	return "https://pay.example/checkout/" + in.Price.ID, nil
 }
@@ -54,6 +62,9 @@ func (p *fakeProvider) Portal(_ context.Context, in PortalInput) (string, error)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.lost[in.CustomerID] {
+		return "", fmt.Errorf("no such customer: %w", ErrCustomerGone)
+	}
 	p.portals = append(p.portals, in)
 	return "https://pay.example/portal/" + in.CustomerID, nil
 }
@@ -69,7 +80,26 @@ func (p withCustomers) CreateCustomer(_ context.Context, u UserRef) (string, err
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.customers++
+	if p.customers > 1 {
+		// A second record for the same account gets a new id, as a real
+		// provider gives.
+		return fmt.Sprintf("cus_%d_%d", u.ID, p.customers), nil
+	}
 	return fmt.Sprintf("cus_%d", u.ID), nil
+}
+
+// withDeletion is a provider that can also remove a customer record, and
+// with it everything the customer is still being charged for.
+type withDeletion struct{ withCustomers }
+
+func (p withDeletion) DeleteCustomer(_ context.Context, id string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deleteErr != nil {
+		return p.deleteErr
+	}
+	p.deleted = append(p.deleted, id)
+	return nil
 }
 
 func (p withCustomers) CancelSubscription(_ context.Context, id string) error {
@@ -190,6 +220,20 @@ func (h *harness) expiry(user int64, name string) (at time.Time, forever, ok boo
 	return at, forever, ok
 }
 
+// lastExpiry returns the latest end among the account's entitlements to
+// name, whether or not they are still live.
+func (h *harness) lastExpiry(user int64, name string) time.Time {
+	h.t.Helper()
+	var at *time.Time
+	if err := h.pool.QueryRow(context.Background(), `select max(expires_at) from keel.entitlements where user_id = $1 and name = $2`, user, name).Scan(&at); err != nil {
+		h.t.Fatal(err)
+	}
+	if at == nil {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
 func (h *harness) count(query string, args ...any) int {
 	h.t.Helper()
 	var n int
@@ -221,7 +265,7 @@ func (h *harness) snapshot() string {
 func (h *harness) sub(id string, status SubscriptionStatus, periodEnd time.Time, change ...func(*SubscriptionChanged)) SubscriptionChanged {
 	e := SubscriptionChanged{
 		EventInfo:  EventInfo{EventID: id, EventType: "customer.subscription.updated"},
-		ProviderID: "sub_1", UserID: 7, CustomerID: "cus_7", PriceRef: "price_m",
+		ProviderID: "sub_1", UserID: 7, PriceRef: "price_m",
 		Status: status, PeriodEnd: periodEnd, PaidThrough: periodEnd, At: h.clock(),
 	}
 	for _, c := range change {
@@ -269,7 +313,7 @@ func TestTheSameEventDeliveredTwiceChangesNothing(t *testing.T) {
 	events := []Event{
 		h.sub("evt_1", Active, end),
 		paidEvent("evt_2", "pi_1", "pro-30d", 1000),
-		PaymentSucceeded{EventInfo: EventInfo{EventID: "evt_3", EventType: "invoice.paid"}, ProviderID: "pi_2", CustomerID: "cus_7", UserID: 7, PriceRef: "price_m", Amount: 900, Currency: "usd", SubscriptionID: "sub_1"},
+		PaymentSucceeded{EventInfo: EventInfo{EventID: "evt_3", EventType: "invoice.paid"}, ProviderID: "pi_2", UserID: 7, PriceRef: "price_m", Amount: 900, Currency: "usd", SubscriptionID: "sub_1"},
 	}
 	h.apply(events...)
 	before := h.snapshot()
@@ -418,6 +462,18 @@ func TestGraceAfterAFailedRenewal(t *testing.T) {
 	}
 	if got, _ := h.s.Portals(context.Background(), 8); len(got) != 0 {
 		t.Errorf("portals of an account that never subscribed = %v", got)
+	}
+
+	// It stays unpaid and the provider moves it into yet another period.
+	// That is not a reason to let the account back in for three more days.
+	h.advance(27 * day)
+	third := next.Add(30 * day)
+	h.apply(h.sub("evt_3b", PastDue, third, func(e *SubscriptionChanged) { e.PaidThrough = next }))
+	if h.entitled(7, "pro") {
+		t.Fatal("a second unpaid period gave the account access again")
+	}
+	if at := h.lastExpiry(7, "pro"); !at.Equal(end.Add(3 * day)) {
+		t.Errorf("while past due the end moved to %v; it must stay at %v", at, end.Add(3*day))
 	}
 
 	// The card is fixed and the retry goes through.
@@ -695,7 +751,7 @@ func TestDeletingAnAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Another account's rows must not be touched.
-	other := h.sub("evt_4", Active, end, func(e *SubscriptionChanged) { e.UserID, e.ProviderID, e.CustomerID = 8, "sub_8", "cus_8" })
+	other := h.sub("evt_4", Active, end, func(e *SubscriptionChanged) { e.UserID, e.ProviderID = 8, "sub_8" })
 	h.apply(other)
 
 	// If the provider cannot be told to stop charging, the account stays.
@@ -752,6 +808,153 @@ func TestDeletingAnAccount(t *testing.T) {
 	}
 	if _, err := h.s.Checkout(ctx, user, "pro-30d", "card", "https://site.example/ok", "https://site.example/no"); err == nil {
 		t.Error("a deleted account could start a checkout")
+	}
+
+	// A checkout the account left open is paid after the deletion, and a
+	// subscription starts at the provider. Nobody would ever cancel it, so
+	// it is cancelled the moment the provider reports it.
+	h.card.cancelled = nil
+	h.apply(h.sub("evt_9", Active, end, func(e *SubscriptionChanged) { e.ProviderID, e.CustomerID = "sub_late", "cus_7" }))
+	if len(h.card.cancelled) != 1 || h.card.cancelled[0] != "sub_late" {
+		t.Errorf("a subscription that started for a deleted account was not cancelled at the provider: %v", h.card.cancelled)
+	}
+	// If the provider cannot be told, the event is not marked as applied,
+	// so that its next delivery tries again.
+	h.card.cancelErr = errors.New("the provider is down")
+	late := h.sub("evt_10", Active, end, func(e *SubscriptionChanged) { e.ProviderID, e.CustomerID = "sub_later", "cus_7" })
+	if err := h.s.Apply(ctx, "card", late); err == nil {
+		t.Error("a failed cancellation was reported as applied")
+	}
+	h.card.cancelErr = nil
+	h.apply(late)
+	if len(h.card.cancelled) != 2 {
+		t.Errorf("the second delivery did not cancel: %v", h.card.cancelled)
+	}
+	// One that has already ended needs nothing, and neither does one that
+	// only claims to be the deleted account's.
+	h.apply(
+		h.sub("evt_11", Ended, end, func(e *SubscriptionChanged) { e.ProviderID, e.CustomerID = "sub_done", "cus_7" }),
+		h.sub("evt_12", Active, end, func(e *SubscriptionChanged) { e.ProviderID, e.CustomerID = "sub_other_site", "cus_elsewhere" }),
+	)
+	if len(h.card.cancelled) != 2 {
+		t.Errorf("cancelled more than it should: %v", h.card.cancelled)
+	}
+	if n := h.count(`select count(*) from keel.subscriptions where user_id = 7`); n != 0 {
+		t.Errorf("late subscription events brought back %d rows", n)
+	}
+}
+
+func TestDeletingAnAccountRemovesItsCustomerWhereTheProviderCan(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	// The same provider, now able to remove a customer record.
+	h.s = New(h.pool, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{
+		Plans: catalog(), Providers: []Provider{withDeletion{withCustomers{h.card}}, h.slip}, Now: h.clock,
+	})
+	user := UserRef{ID: 7, Email: "ana@example.com"}
+	if _, err := h.s.Checkout(ctx, user, "pro-monthly", "card", "https://site.example/ok", "https://site.example/no"); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(h.sub("evt_1", Active, h.clock().Add(30*day)))
+
+	h.card.deleteErr = errors.New("the provider is down")
+	if err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error { return h.s.DeleteOwner(ctx, tx, 7) }); !errors.Is(err, ErrProvider) {
+		t.Fatalf("deleting while the provider is down: %v, want ErrProvider", err)
+	}
+	if !h.entitled(7, "pro") {
+		t.Fatal("a failed deletion removed rows")
+	}
+	h.card.deleteErr = nil
+	if err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error { return h.s.DeleteOwner(ctx, tx, 7) }); err != nil {
+		t.Fatal(err)
+	}
+	// Removing the customer ends everything it was being charged for, so
+	// no subscription is cancelled one by one.
+	if len(h.card.deleted) != 1 || h.card.deleted[0] != "cus_7" || len(h.card.cancelled) != 0 {
+		t.Errorf("deleted customers %v, cancelled subscriptions %v; want [cus_7] and none", h.card.deleted, h.card.cancelled)
+	}
+	if h.entitled(7, "pro") {
+		t.Error("the deleted account is still entitled")
+	}
+	// Nothing of the address is kept, only the provider's id for the
+	// customer, to recognise a late event.
+	var kept int
+	if err := h.pool.QueryRow(ctx, `select count(*) from keel.payment_customers_gone where provider = 'card' and provider_customer_id = 'cus_7'`).Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("the deleted account's customer id was not noted (%d, %v)", kept, err)
+	}
+}
+
+func TestACustomerRecordThatIsGoneAtTheProviderIsMadeAgain(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	user := UserRef{ID: 7, Email: "ana@example.com"}
+	const ok, no = "https://site.example/ok", "https://site.example/no"
+	if _, err := h.s.Checkout(ctx, user, "pro-30d", "card", ok, no); err != nil {
+		t.Fatal(err)
+	}
+	// Somebody deletes the customer in the provider's dashboard.
+	h.card.lost = map[string]bool{"cus_7": true}
+	if _, err := h.s.Portal(ctx, user, "card", ok); !errors.Is(err, ErrNoCustomer) {
+		t.Errorf("portal for a customer the provider no longer has: %v, want ErrNoCustomer", err)
+	}
+	url, err := h.s.Checkout(ctx, user, "pro-30d", "card", ok, no)
+	if err != nil || url == "" {
+		t.Fatalf("checkout after the customer was lost: %q %v", url, err)
+	}
+	if h.card.customers != 2 {
+		t.Errorf("%d customers created, want a second one", h.card.customers)
+	}
+	last := h.card.checkouts[len(h.card.checkouts)-1]
+	if last.CustomerID == "cus_7" || last.CustomerID == "" {
+		t.Errorf("the new checkout used customer %q", last.CustomerID)
+	}
+	// The new record is the account's from now on.
+	h.apply(PaymentSucceeded{EventInfo: EventInfo{EventID: "evt_1", EventType: "x"}, ProviderID: "pi_1", UserID: 7, CustomerID: last.CustomerID, PriceID: "pro-30d", Amount: 1000, Currency: "usd"})
+	if !h.entitled(7, "pro") {
+		t.Error("a payment by the new customer record was not counted")
+	}
+}
+
+func TestAnEventMustNameACustomerOfThisSite(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	end := h.clock().Add(30 * day)
+	if _, err := h.s.Checkout(ctx, UserRef{ID: 7, Email: "ana@example.com"}, "pro-monthly", "card", "https://site.example/a", "https://site.example/b"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another site that shares the provider account has an account 7 of its
+	// own. Its events reach this site too, carrying "account 7" and a
+	// customer this site never created. They are not this site's.
+	h.apply(
+		h.sub("evt_1", Active, end, func(e *SubscriptionChanged) { e.CustomerID = "cus_of_the_other_site" }),
+		PaymentSucceeded{EventInfo: EventInfo{EventID: "evt_2", EventType: "x"}, ProviderID: "pi_1", UserID: 7, CustomerID: "cus_of_the_other_site", PriceID: "pro-life", Amount: 19900, Currency: "usd"},
+		PaymentRefunded{EventInfo: EventInfo{EventID: "evt_3", EventType: "x"}, ProviderID: "pi_2", UserID: 7, CustomerID: "cus_of_the_other_site", Amount: 100, Refunded: 100, Currency: "usd", Full: true},
+	)
+	if h.entitled(7, "pro") {
+		t.Fatal("an event for another site's customer gave this site's account access")
+	}
+	if n := h.count(`select count(*) from keel.subscriptions`) + h.count(`select count(*) from keel.payments`) + h.count(`select count(*) from keel.entitlements`); n != 0 {
+		t.Errorf("%d rows written for another site's customer", n)
+	}
+	// A customer of this site with somebody else's account id is not
+	// believed either.
+	h.apply(h.sub("evt_4", Active, end, func(e *SubscriptionChanged) { e.UserID, e.CustomerID = 8, "cus_7" }))
+	if h.entitled(8, "pro") || h.entitled(7, "pro") {
+		t.Error("an event whose account and customer do not belong together was applied")
+	}
+	// The real thing.
+	h.apply(h.sub("evt_5", Active, end, func(e *SubscriptionChanged) { e.CustomerID = "cus_7" }))
+	if !h.entitled(7, "pro") {
+		t.Error("an event for this site's own customer was not applied")
+	}
+
+	// A refund of a charge this site knows nothing about leaves no record,
+	// even for a customer it knows: the customer can have been charged for
+	// something else.
+	h.apply(PaymentRefunded{EventInfo: EventInfo{EventID: "evt_6", EventType: "x"}, ProviderID: "pi_other", CustomerID: "cus_7", Amount: 100, Refunded: 100, Currency: "usd", Full: true})
+	if n := h.count(`select count(*) from keel.payments where provider_id = 'pi_other'`); n != 0 {
+		t.Error("a refund of a charge that is not this site's was recorded")
 	}
 }
 
@@ -974,7 +1177,7 @@ func TestEventsNobodyCanBeFoundForAreIgnored(t *testing.T) {
 	if _, err := h.s.Checkout(context.Background(), UserRef{ID: 7, Email: "ana@example.com"}, "pro-monthly", "card", "https://site.example/a", "https://site.example/b"); err != nil {
 		t.Fatal(err)
 	}
-	h.apply(h.sub("evt_4", Active, end, func(e *SubscriptionChanged) { e.UserID = 0 }))
+	h.apply(h.sub("evt_4", Active, end, func(e *SubscriptionChanged) { e.UserID, e.CustomerID = 0, "cus_7" }))
 	if !h.entitled(7, "pro") {
 		t.Error("an event that names only the customer was not matched to the account")
 	}

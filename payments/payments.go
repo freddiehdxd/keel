@@ -82,6 +82,11 @@ var (
 	// ErrInvalidWebhook means a webhook could not be verified or read. A
 	// provider wraps it; the handler answers 400.
 	ErrInvalidWebhook = errors.New("payments: the webhook could not be verified")
+	// ErrCustomerGone is what a provider returns from Checkout or Portal
+	// when it no longer has the customer record it was given, for example
+	// because someone deleted it in the provider's dashboard. The Service
+	// forgets the record and, for a checkout, makes a new one.
+	ErrCustomerGone = errors.New("payments: the provider no longer has that customer")
 	// ErrGone means the account has been deleted.
 	ErrGone = errors.New("payments: the account has been deleted")
 	// ErrProvider means the provider could not be reached or refused the

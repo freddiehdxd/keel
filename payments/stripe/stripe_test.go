@@ -659,8 +659,11 @@ func TestDeletingAnAccountCancelsItsSubscriptionAtStripe(t *testing.T) {
 	// Stripe is down: the account must not be deleted while it would still
 	// be charged.
 	h.fake.FailNext(1)
-	if err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error { return h.pay.DeleteOwner(ctx, tx, 7) }); err == nil {
-		t.Fatal("the account was deleted while Stripe could not be told to stop")
+	if err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error { return h.pay.DeleteOwner(ctx, tx, 7) }); !errors.Is(err, payments.ErrProvider) {
+		t.Fatalf("deleting the account while Stripe is down: %v, want ErrProvider", err)
+	}
+	if !h.entitled(7, "pro") {
+		t.Fatal("a failed deletion removed rows")
 	}
 	if got := h.fake.SubscriptionStatus(subID); got != "active" {
 		t.Fatalf("subscription is %s", got)
@@ -849,5 +852,180 @@ func TestAgainstStripeTestMode(t *testing.T) {
 	}
 	if err := p.CancelSubscription(ctx, "sub_keel_does_not_exist"); err != nil {
 		t.Errorf("cancelling a missing subscription: %v", err)
+	}
+}
+
+func TestAnUnpaidSubscriptionGetsItsGraceOnce(t *testing.T) {
+	h := newHarness(t)
+	session := h.checkout(ana, "pro-monthly")
+	h.deliver(h.fake.Pay(session)...)
+	subID := h.fake.Subscription(session)
+	end := h.clock().AddDate(0, 1, 0)
+
+	// The renewal is declined and nobody pays. Stripe keeps the
+	// subscription past due and, a month later, moves it into the next
+	// period, declined again.
+	h.advance(end.Sub(h.clock()))
+	h.deliver(h.fake.FailRenewal(subID)...)
+	h.advance(3*day + time.Second)
+	if h.entitled(7, "pro") {
+		t.Fatal("access outlived the grace period")
+	}
+	h.advance(end.AddDate(0, 1, 0).Sub(h.clock()))
+	h.deliver(h.fake.FailRenewal(subID)...)
+	if h.entitled(7, "pro") {
+		t.Fatal("a second unpaid period let the account back in for three days")
+	}
+	// Paying brings it back.
+	h.deliver(h.fake.PayOverdue(subID)...)
+	if !h.entitled(7, "pro") {
+		t.Error("access did not come back with the payment")
+	}
+}
+
+func TestAFailedChargeInTheMiddleOfAPaidPeriodKeepsThePeriod(t *testing.T) {
+	h := newHarness(t)
+	session := h.checkout(ana, "pro-monthly")
+	h.deliver(h.fake.Pay(session)...)
+	subID := h.fake.Subscription(session)
+	end := h.clock().AddDate(0, 1, 0)
+
+	// Ten days in, a charge for a change of plan is declined. The month was
+	// paid for; it must not be cut short.
+	h.advance(10 * day)
+	h.deliver(h.fake.FailUpdate(subID)...)
+	if !h.entitled(7, "pro") {
+		t.Fatal("a declined charge in the middle of a paid period ended access at once")
+	}
+	if got := h.expiry(7, "pro"); !got.Equal(end.Add(3 * day)) {
+		t.Errorf("access ends %v, want the end of the paid period plus grace %v", got, end.Add(3*day))
+	}
+	if sub, _ := h.pay.Subscription(context.Background(), 7); sub == nil || sub.Status != payments.PastDue {
+		t.Errorf("subscription = %+v, want past due", sub)
+	}
+	if got := h.last("GET", "/v1/subscriptions/"+subID).Form.Get("expand[0]"); got != "latest_invoice" {
+		t.Errorf("the subscription was read without its latest invoice: expand %q", got)
+	}
+}
+
+func TestAChargebackEndsWhatThePaymentGranted(t *testing.T) {
+	h := newHarness(t)
+	session := h.checkout(ana, "pro-life")
+	h.deliver(h.fake.Pay(session)...)
+	if !h.entitled(7, "pro") {
+		t.Fatal("not entitled after paying")
+	}
+	// The cardholder's bank takes the money back. No refund event is sent.
+	h.deliver(h.fake.Dispute(h.fake.PaymentIntent(session))...)
+	if h.entitled(7, "pro") {
+		t.Fatal("still entitled for good after the payment was charged back")
+	}
+	list := h.payments(7)
+	if len(list) != 1 || list[0].Status != payments.Refunded || list[0].Refunded != 19900 {
+		t.Errorf("payment after the chargeback = %+v", list)
+	}
+}
+
+func TestTwoSitesOnOneStripeAccountDoNotMixTheirAccounts(t *testing.T) {
+	h := newHarness(t)
+	// A second site, with its own database, the same catalog and the same
+	// Stripe account. It too has an account 7, who has paid for something
+	// there, so the site knows a customer of its own.
+	other := payments.New(keeltest.NewDB(t, payments.Migrations), slog.New(slog.NewTextHandler(io.Discard, nil)), payments.Options{
+		Plans: catalog(), Providers: []payments.Provider{h.p}, Now: h.clock,
+	})
+	ctx := context.Background()
+	if _, err := other.Checkout(ctx, ana, "pro-30d", Name, okURL, noURL); err != nil {
+		t.Fatal(err)
+	}
+
+	// Account 7 of the first site buys. Stripe sends the events to both
+	// sites' endpoints.
+	life := h.fake.Pay(h.checkout(ana, "pro-life"))
+	subSession := h.checkout(ana, "pro-monthly")
+	sub := h.fake.Pay(subSession)
+	refund := h.fake.Refund(h.fake.PaymentIntent(subSession), 0)
+	for _, e := range append(append(life, sub...), refund...) {
+		if err := other.HandleWebhook(ctx, Name, h.request(e)); err != nil {
+			t.Fatalf("the other site's webhook for %s: %v", e.Type, err)
+		}
+	}
+	if ok, _ := other.Entitled(ctx, 7, "pro"); ok {
+		t.Fatal("the other site's account 7 got what this site's account 7 paid for")
+	}
+	if list, _, _ := other.Payments(ctx, 7, 10, 0); len(list) != 0 {
+		t.Errorf("the other site recorded %d payments that are not its own", len(list))
+	}
+	// The first site itself is unaffected.
+	h.deliver(life...)
+	if !h.entitled(7, "pro") {
+		t.Error("the site whose customer paid did not grant the plan")
+	}
+}
+
+func TestDeletingAnAccountDeletesItsStripeCustomer(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	// Two subscription checkouts are opened in two tabs, and a one-time
+	// one. Only the first is paid before the account is deleted.
+	session := h.checkout(ana, "pro-monthly")
+	openSub := h.checkout(ana, "pro-yearly")
+	open := h.checkout(ana, "pro-30d")
+	customer := h.last("POST", "/v1/checkout/sessions").Form.Get("customer")
+	h.deliver(h.fake.Pay(session)...)
+	subID := h.fake.Subscription(session)
+
+	if err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error { return h.pay.DeleteOwner(ctx, tx, 7) }); err != nil {
+		t.Fatal(err)
+	}
+	if !h.fake.CustomerDeleted(customer) {
+		t.Fatal("the Stripe customer of a deleted account is still there")
+	}
+	if got := h.fake.SubscriptionStatus(subID); got != "canceled" {
+		t.Errorf("the subscription is %s after its customer was deleted", got)
+	}
+	// Deleting it again, as a second attempt at deleting the account
+	// would, is fine.
+	if err := h.p.DeleteCustomer(ctx, customer); err != nil {
+		t.Errorf("deleting a customer twice: %v", err)
+	}
+
+	// The open checkouts are paid after all. The one-time payment gives
+	// nothing; the subscription that starts is cancelled at once.
+	h.deliver(h.fake.Pay(open)...)
+	h.deliver(h.fake.Pay(openSub)...)
+	if h.entitled(7, "pro") {
+		t.Error("a payment after the deletion gave the deleted account access")
+	}
+	if got := h.fake.SubscriptionStatus(h.fake.Subscription(openSub)); got != "canceled" {
+		t.Errorf("a subscription that started after the deletion is %s at Stripe; nobody would ever cancel it", got)
+	}
+	var rows int
+	if err := h.pool.QueryRow(ctx, `select (select count(*) from keel.subscriptions) + (select count(*) from keel.entitlements) + (select count(*) from keel.payment_customers)`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("%d rows of the deleted account came back (%v)", rows, err)
+	}
+	if !strings.Contains(h.logs.String(), "a payment arrived for a deleted account") {
+		t.Error("a payment for a deleted account must be logged for someone to refund")
+	}
+}
+
+func TestACustomerDeletedInTheDashboardIsReplaced(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.checkout(ana, "pro-30d")
+	first := h.last("POST", "/v1/checkout/sessions").Form.Get("customer")
+	h.fake.RemoveCustomer(first)
+
+	if _, err := h.pay.Portal(ctx, ana, Name, "https://site.example/billing"); !errors.Is(err, payments.ErrNoCustomer) {
+		t.Errorf("portal for a customer Stripe no longer has: %v, want ErrNoCustomer", err)
+	}
+	session := h.checkout(ana, "pro-30d")
+	second := h.last("POST", "/v1/checkout/sessions").Form.Get("customer")
+	if second == first || !strings.HasPrefix(second, "cus_") {
+		t.Fatalf("the checkout after the loss used customer %q", second)
+	}
+	h.deliver(h.fake.Pay(session)...)
+	if !h.entitled(7, "pro") {
+		t.Error("a payment by the new customer was not counted")
 	}
 }

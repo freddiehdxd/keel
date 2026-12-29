@@ -54,6 +54,16 @@ type SubscriptionCanceller interface {
 	CancelSubscription(ctx context.Context, providerID string) error
 }
 
+// CustomerDeleter is implemented by a provider that can remove its record
+// of a customer, ending everything the customer is still being charged for.
+// When an account is deleted the Service prefers it to cancelling
+// subscriptions one by one: it also stops what the Service never heard of.
+type CustomerDeleter interface {
+	// DeleteCustomer removes the customer and cancels its subscriptions.
+	// Deleting one that is already gone is not an error.
+	DeleteCustomer(ctx context.Context, customerID string) error
+}
+
 // CheckoutInput is what a provider needs to start a payment.
 type CheckoutInput struct {
 	// User is the account that pays.
@@ -87,9 +97,13 @@ type PortalInput struct {
 // An event names its account in one of two ways. UserID is the account's id,
 // when the provider carried it through the payment. CustomerID is the
 // provider's id for the customer, which the Service matches to the account
-// that checked out with it. An event that names neither a known account nor
-// a known customer is recorded and otherwise ignored: a provider account can
-// have customers that have nothing to do with this site.
+// that checked out with it. A provider that has customer records should
+// always give CustomerID: an event that carries one is believed only when
+// that customer was created by this site, and for the account UserID names
+// if it names one. A provider account can have customers that have nothing
+// to do with this site, and can be shared with another site that has
+// accounts with the same ids. An event that fails this, or names nobody, is
+// recorded and otherwise ignored.
 type Event interface {
 	// Info returns the event's id and type.
 	Info() EventInfo
@@ -150,6 +164,10 @@ type SubscriptionChanged struct {
 	// PaidThrough is the moment up to which the subscription has been paid
 	// for. It equals PeriodEnd except while a renewal payment is failing,
 	// when it is the moment that renewal was due. Zero means PeriodEnd.
+	// While the status is PastDue the Service only ever moves the end of
+	// access earlier, never later, whatever PaidThrough says: a provider
+	// that carries an unpaid subscription into yet another period does not
+	// thereby earn it more grace.
 	PaidThrough time.Time
 	// CancelAtPeriodEnd is true when the subscription will not renew.
 	CancelAtPeriodEnd bool

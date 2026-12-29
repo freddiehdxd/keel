@@ -59,10 +59,22 @@ func (s *Service) Checkout(ctx context.Context, user UserRef, priceID, provider,
 	if err != nil {
 		return "", err
 	}
-	url, err := p.Checkout(ctx, CheckoutInput{
+	in := CheckoutInput{
 		User: user, CustomerID: customerID, Plan: plan, Price: price,
 		SuccessURL: successURL, CancelURL: cancelURL,
-	})
+	}
+	url, err := p.Checkout(ctx, in)
+	if errors.Is(err, ErrCustomerGone) && customerID != "" {
+		// The provider no longer has the customer. Forget it, make a new
+		// one and try once more.
+		if err := s.forgetCustomer(ctx, provider, user.ID, customerID); err != nil {
+			return "", err
+		}
+		if in.CustomerID, err = s.customer(ctx, p, user, true); err != nil {
+			return "", err
+		}
+		url, err = p.Checkout(ctx, in)
+	}
 	if err != nil {
 		s.log.Error("the payment provider could not start a checkout", "provider", provider, "price", priceID, "error", err.Error())
 		return "", ErrProvider
@@ -92,6 +104,14 @@ func (s *Service) Portal(ctx context.Context, user UserRef, provider, returnURL 
 	url, err := p.Portal(ctx, PortalInput{User: user, CustomerID: customerID, ReturnURL: returnURL})
 	if errors.Is(err, ErrNoPortal) {
 		return "", ErrNoPortal
+	}
+	if errors.Is(err, ErrCustomerGone) {
+		// The provider no longer has the customer, so there is nothing to
+		// manage. The next checkout makes a new one.
+		if err := s.forgetCustomer(ctx, provider, user.ID, customerID); err != nil {
+			return "", err
+		}
+		return "", ErrNoCustomer
 	}
 	if err != nil {
 		s.log.Error("the payment provider could not open its billing portal", "provider", provider, "error", err.Error())
@@ -172,6 +192,16 @@ func (s *Service) customer(ctx context.Context, p Provider, user UserRef, create
 	return customerID, nil
 }
 
+// forgetCustomer drops the provider's id for an account's customer, after
+// the provider said it no longer has it.
+func (s *Service) forgetCustomer(ctx context.Context, provider string, userID int64, customerID string) error {
+	s.log.Warn("the payment provider no longer has a customer record; it will be made again", "provider", provider)
+	_, err := s.pool.Exec(ctx, `
+		update keel.payment_customers set provider_customer_id = null, updated_at = $4
+		where user_id = $1 and provider = $2 and provider_customer_id = $3`, userID, provider, customerID, s.now())
+	return err
+}
+
 // Grant entitles an account to name by hand, without a payment: for staff,
 // for a gift, to make good on a mistake. expires is when it ends; the zero
 // time means never. Granting a name again replaces the earlier grant. It
@@ -219,32 +249,67 @@ func (s *Service) Revoke(ctx context.Context, userID int64, name string) error {
 // deleted. Pass it to auth.Service.OnDelete; it runs inside the transaction
 // that deletes the account.
 //
-// A running subscription is cancelled at its provider first, so that a
-// deleted account is never charged again. If the provider cannot be told,
-// DeleteOwner returns an error and the account is not deleted. Then the
-// account's customer, subscription and entitlement rows are removed. Its
-// payment rows stay, for the books, without the link to the account. Events
-// that arrive for the account afterwards are ignored.
+// First the charges are stopped at each provider the account has paid
+// through. A provider that can delete its customer record is asked to: that
+// ends every subscription of the customer, including any this package never
+// heard of. Otherwise each subscription on record is cancelled. If a
+// provider cannot be told, DeleteOwner returns an error and the account is
+// not deleted. In the rare case that the account's deletion fails after
+// this, the account stays and its subscriptions are already cancelled.
+//
+// Then the account's customer, subscription and entitlement rows are
+// removed. Its payment rows stay, for the books, without the link to the
+// account. The provider's ids of its customers are kept, and nothing else:
+// events that arrive for the account afterwards are ignored, and a
+// subscription that starts from a checkout it had left open is cancelled
+// when the provider reports it. A one-time payment from such a checkout
+// cannot be undone from here; it is logged as an error for someone to
+// refund.
 func (s *Service) DeleteOwner(ctx context.Context, tx pgx.Tx, userID int64) error {
 	if err := lockUser(ctx, tx, userID); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `
-		select provider, provider_id from keel.subscriptions
-		where user_id = $1 and status <> 'ended'
-		order by id`, userID)
+	type record struct{ provider, id string }
+	collect := func(query string) ([]record, error) {
+		rows, err := tx.Query(ctx, query, userID)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (record, error) {
+			var r record
+			return r, row.Scan(&r.provider, &r.id)
+		})
+	}
+	customers, err := collect(`
+		select provider, provider_customer_id from keel.payment_customers
+		where user_id = $1 and provider_customer_id is not null
+		order by provider`)
 	if err != nil {
 		return err
 	}
-	type running struct{ provider, id string }
-	subs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (running, error) {
-		var r running
-		return r, row.Scan(&r.provider, &r.id)
-	})
+	// Every subscription on record, whatever its state: one that was given
+	// up on can still come back to life when an old invoice is paid.
+	subs, err := collect(`select provider, provider_id from keel.subscriptions where user_id = $1 order by id`)
 	if err != nil {
 		return err
+	}
+	failed := fmt.Errorf("payments: the account's charges could not be stopped at its payment provider: %w", ErrProvider)
+	removed := map[string]bool{}
+	for _, c := range customers {
+		deleter, ok := s.byName[c.provider].(CustomerDeleter)
+		if !ok {
+			continue
+		}
+		if err := deleter.DeleteCustomer(ctx, c.id); err != nil {
+			s.log.Error("could not delete the customer record of an account that is being deleted", "provider", c.provider, "error", err.Error())
+			return failed
+		}
+		removed[c.provider] = true
 	}
 	for _, sub := range subs {
+		if removed[sub.provider] {
+			continue
+		}
 		canceller, ok := s.byName[sub.provider].(SubscriptionCanceller)
 		if !ok {
 			// The provider is no longer registered, or cannot cancel. There
@@ -255,11 +320,15 @@ func (s *Service) DeleteOwner(ctx context.Context, tx pgx.Tx, userID int64) erro
 		}
 		if err := canceller.CancelSubscription(ctx, sub.id); err != nil {
 			s.log.Error("could not cancel the subscription of an account that is being deleted", "provider", sub.provider, "subscription", sub.id, "error", err.Error())
-			return fmt.Errorf("payments: the account still has a subscription that could not be cancelled: %w", ErrProvider)
+			return failed
 		}
 	}
 	for _, q := range []string{
 		`insert into keel.payment_owners_gone (user_id) values ($1) on conflict (user_id) do nothing`,
+		`insert into keel.payment_customers_gone (provider, provider_customer_id)
+			select provider, provider_customer_id from keel.payment_customers
+			where user_id = $1 and provider_customer_id is not null
+			on conflict (provider, provider_customer_id) do nothing`,
 		`delete from keel.entitlements where user_id = $1`,
 		`delete from keel.subscriptions where user_id = $1`,
 		`delete from keel.payment_customers where user_id = $1`,

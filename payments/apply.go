@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -117,34 +118,49 @@ func lockUser(ctx context.Context, tx pgx.Tx, userID int64) error {
 }
 
 // account works out which account an event is for, takes that account's
-// lock, and returns its id. It returns 0 when the event names no account
-// this site knows, or one that has been deleted: such an event is ignored.
-func (s *Service) account(ctx context.Context, tx pgx.Tx, provider string, userID int64, customerID string) (int64, error) {
-	if userID == 0 && customerID != "" {
+// lock, and returns its id. It returns 0 when the event is not for an
+// account of this site, or for one that has been deleted: such an event is
+// ignored. goneCustomer is true when the event names the customer record of
+// a deleted account.
+//
+// An event that names a customer is believed only if this site created that
+// customer, and only for the account it was created for. The account id an
+// event carries is not enough by itself: a provider account can be shared
+// by two sites that each have an account 7.
+func (s *Service) account(ctx context.Context, tx pgx.Tx, provider string, userID int64, customerID string) (id int64, goneCustomer bool, err error) {
+	if customerID != "" {
+		var owner int64
 		err := tx.QueryRow(ctx, `
 			select user_id from keel.payment_customers
-			where provider = $1 and provider_customer_id = $2`, provider, customerID).Scan(&userID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil
+			where provider = $1 and provider_customer_id = $2`, provider, customerID).Scan(&owner)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			var gone bool
+			err := tx.QueryRow(ctx, `
+				select exists (select 1 from keel.payment_customers_gone where provider = $1 and provider_customer_id = $2)`,
+				provider, customerID).Scan(&gone)
+			return 0, gone, err
+		case err != nil:
+			return 0, false, err
+		case userID != 0 && userID != owner:
+			return 0, false, nil
 		}
-		if err != nil {
-			return 0, err
-		}
+		userID = owner
 	}
 	if userID <= 0 {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err := lockUser(ctx, tx, userID); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	var gone bool
 	if err := tx.QueryRow(ctx, `select exists (select 1 from keel.payment_owners_gone where user_id = $1)`, userID).Scan(&gone); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if gone {
-		return 0, nil
+		return 0, false, nil
 	}
-	return userID, nil
+	return userID, false, nil
 }
 
 // ignored notes an event that belongs to nobody here.
@@ -194,9 +210,25 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, provider str
 	if !validStatus(e.Status) {
 		return errors.New("payments: a subscription event has an unknown status")
 	}
-	userID, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
+	userID, goneCustomer, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
 	if err != nil {
 		return err
+	}
+	if goneCustomer && e.Status != Ended {
+		// A subscription of a deleted account, started from a checkout it
+		// had left open. Nothing here would ever cancel it, so it is
+		// cancelled now, before the event counts as applied: if the
+		// provider cannot be told, the next delivery tries again.
+		if canceller, ok := s.byName[provider].(SubscriptionCanceller); ok {
+			if err := canceller.CancelSubscription(ctx, e.ProviderID); err != nil {
+				s.log.Error("could not cancel a subscription that started for a deleted account", "provider", provider, "subscription", e.ProviderID, "error", err.Error())
+				return fmt.Errorf("payments: a subscription of a deleted account could not be cancelled: %w", ErrProvider)
+			}
+			s.log.Warn("cancelled a subscription that started for a deleted account", "provider", provider, "subscription", e.ProviderID)
+		} else {
+			s.log.Error("a subscription started for a deleted account and its provider cannot cancel it; cancel it by hand", "provider", provider, "subscription", e.ProviderID)
+		}
+		return nil
 	}
 	if userID == 0 {
 		s.ignored(provider, e.EventInfo)
@@ -258,15 +290,21 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, provider str
 			// It will not renew, so there is no failed renewal to wait for.
 			expires = stamp(e.PeriodEnd, now)
 		}
+		// While a payment is failing the end only ever moves earlier. A
+		// provider can carry an unpaid subscription into its next period,
+		// and that must not hand out another stretch of grace.
+		onlyEarlier := e.Status == PastDue
 		for _, name := range names {
 			_, err := tx.Exec(ctx, `
-				insert into keel.entitlements (user_id, name, source, source_ref, expires_at, created_at, updated_at)
+				insert into keel.entitlements as held (user_id, name, source, source_ref, expires_at, created_at, updated_at)
 				values ($1, $2, 'subscription', $3, $4, $5, $5)
 				on conflict (user_id, name, source, source_ref) do update set
 					expires_at = excluded.expires_at,
-					reminded = case when keel.entitlements.expires_at is distinct from excluded.expires_at then '' else keel.entitlements.reminded end,
-					updated_at = case when keel.entitlements.expires_at is distinct from excluded.expires_at then excluded.updated_at else keel.entitlements.updated_at end`,
-				owner, name, sourceRef(provider, e.ProviderID), expires, now)
+					reminded = '',
+					updated_at = excluded.updated_at
+				where held.expires_at is distinct from excluded.expires_at
+					and (not $6 or held.expires_at is null or excluded.expires_at < held.expires_at)`,
+				owner, name, sourceRef(provider, e.ProviderID), expires, now, onlyEarlier)
 			if err != nil {
 				return err
 			}
@@ -324,9 +362,16 @@ func (s *Service) applyPaid(ctx context.Context, tx pgx.Tx, provider string, e P
 	if e.ProviderID == "" {
 		return nil, errors.New("payments: a payment event has no payment id")
 	}
-	userID, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
+	userID, goneCustomer, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
 	if err != nil {
 		return nil, err
+	}
+	if goneCustomer {
+		// Money arrived from a deleted account, through a checkout it had
+		// left open. There is nobody to give anything to; someone has to
+		// give the money back.
+		s.log.Error("a payment arrived for a deleted account; refund it at the provider", "provider", provider, "payment", e.ProviderID)
+		return nil, nil
 	}
 	if userID == 0 {
 		s.ignored(provider, e.EventInfo)
@@ -447,7 +492,7 @@ func (s *Service) applyFailed(ctx context.Context, tx pgx.Tx, provider string, e
 	if e.ProviderID == "" {
 		return errors.New("payments: a payment event has no payment id")
 	}
-	userID, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
+	userID, _, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
 	if err != nil {
 		return err
 	}
@@ -475,7 +520,7 @@ func (s *Service) applyRefunded(ctx context.Context, tx pgx.Tx, provider string,
 	if e.ProviderID == "" {
 		return errors.New("payments: a refund event has no payment id")
 	}
-	userID, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
+	userID, _, err := s.account(ctx, tx, provider, e.UserID, e.CustomerID)
 	if err != nil {
 		return err
 	}
@@ -504,10 +549,12 @@ func (s *Service) applyRefunded(ctx context.Context, tx pgx.Tx, provider string,
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// The refund is here before the payment, or the payment has nothing
-		// to do with this site. When the account is known and all of it
-		// came back, leave a row saying so: the payment's own report, when
-		// it arrives, then grants nothing.
-		if userID == 0 || !e.Full {
+		// to do with this site. When the event itself says which account
+		// paid, and all of it came back, leave a row saying so: the
+		// payment's own report, when it arrives, then grants nothing. A
+		// known customer is not enough: it can have been charged for
+		// something this site never sold.
+		if userID == 0 || e.UserID == 0 || !e.Full {
 			s.ignored(provider, e.EventInfo)
 			return nil
 		}

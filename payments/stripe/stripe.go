@@ -18,7 +18,14 @@
 // checkout.session.async_payment_succeeded,
 // checkout.session.async_payment_failed, customer.subscription.created,
 // customer.subscription.updated, customer.subscription.deleted,
-// invoice.paid, invoice.payment_failed and charge.refunded.
+// invoice.paid, invoice.payment_failed, charge.refunded and
+// charge.dispute.funds_withdrawn.
+//
+// Two sites must not share one Stripe account and mode unless they are
+// meant to: every endpoint of an account receives every event. The Service
+// believes an event only when it names a customer the site created itself,
+// so one site's payments never reach another's accounts, but each site will
+// still see, and ignore, the other's events.
 package stripe
 
 import (
@@ -117,6 +124,7 @@ var (
 	_ payments.Provider              = (*Provider)(nil)
 	_ payments.CustomerCreator       = (*Provider)(nil)
 	_ payments.SubscriptionCanceller = (*Provider)(nil)
+	_ payments.CustomerDeleter       = (*Provider)(nil)
 )
 
 // New returns the provider. It has its own Stripe client; nothing is kept in
@@ -247,6 +255,9 @@ func (p *Provider) Checkout(ctx context.Context, in payments.CheckoutInput) (str
 		params.PaymentIntentData = &sdk.CheckoutSessionCreatePaymentIntentDataParams{Metadata: meta}
 	}
 	cs, err := p.client.V1CheckoutSessions.Create(ctx, params)
+	if noSuchCustomer(err) {
+		return "", payments.ErrCustomerGone
+	}
 	if err != nil {
 		return "", err
 	}
@@ -265,6 +276,9 @@ func (p *Provider) Portal(ctx context.Context, in payments.PortalInput) (string,
 		Customer:  sdk.String(in.CustomerID),
 		ReturnURL: sdk.String(in.ReturnURL),
 	})
+	if noSuchCustomer(err) {
+		return "", payments.ErrCustomerGone
+	}
 	if err != nil {
 		return "", err
 	}
@@ -280,6 +294,24 @@ func (p *Provider) CancelSubscription(ctx context.Context, providerID string) er
 		return nil
 	}
 	return err
+}
+
+// DeleteCustomer implements payments.CustomerDeleter. Stripe cancels every
+// subscription of a customer it deletes, at once. A customer that is
+// already gone counts as done.
+func (p *Provider) DeleteCustomer(ctx context.Context, customerID string) error {
+	_, err := p.client.V1Customers.Delete(ctx, customerID, nil)
+	if isMissing(err) {
+		return nil
+	}
+	return err
+}
+
+// noSuchCustomer reports whether Stripe refused a call because the customer
+// it names does not exist any more.
+func noSuchCustomer(err error) bool {
+	var se *sdk.Error
+	return errors.As(err, &se) && se.Code == sdk.ErrorCodeResourceMissing && se.Param == "customer"
 }
 
 // isMissing reports whether Stripe said the object does not exist.
