@@ -580,8 +580,10 @@ func (s *Service) applyRefunded(ctx context.Context, tx pgx.Tx, provider string,
 	if err != nil || !e.Full || status == string(Refunded) || owner == nil {
 		return err
 	}
+	// Marked as already reminded: someone who was refunded is not then sent
+	// a "your access has ended, renew" email.
 	_, err = tx.Exec(ctx, `
-		update keel.entitlements set expires_at = $3, updated_at = $3
+		update keel.entitlements set expires_at = $3, updated_at = $3, reminded = 'ended'
 		where user_id = $1 and source = 'payment' and source_ref = $2 and (expires_at is null or expires_at > $3)`,
 		*owner, sourceRef(provider, e.ProviderID), now)
 	return err

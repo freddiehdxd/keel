@@ -87,14 +87,14 @@ func (h *handler) standingView(ctx context.Context, st payments.Standing) standi
 			v.Urgent = true
 		case sub.Status == payments.PastDue:
 			v.Badge, v.BadgeKind = ui.T(ctx, "pay.status.past_due"), ui.BadgeDanger
-			v.Warning = ui.T(ctx, "pay.billing.past_due", date(st.Expires))
+			v.Warning = ui.T(ctx, "pay.billing.past_due", date(ctx, st.Expires))
 			v.Urgent = true
 		case sub.CancelAtPeriodEnd:
 			v.Badge, v.BadgeKind = ui.T(ctx, "pay.status.ending"), ui.BadgeWarning
-			v.Line = ui.T(ctx, "pay.billing.ends", date(sub.PeriodEnd))
+			v.Line = ui.T(ctx, "pay.billing.ends", date(ctx, sub.PeriodEnd))
 		default:
 			v.Badge, v.BadgeKind = ui.T(ctx, "pay.status.active"), ui.BadgeSuccess
-			v.Line = ui.T(ctx, "pay.billing.renews", date(sub.PeriodEnd), priceText(ctx, st.Price))
+			v.Line = ui.T(ctx, "pay.billing.renews", date(ctx, sub.PeriodEnd), priceText(ctx, st.Price))
 		}
 	case payments.FromPayment:
 		if st.Expires.IsZero() {
@@ -103,7 +103,7 @@ func (h *handler) standingView(ctx context.Context, st payments.Standing) standi
 			break
 		}
 		v.Badge, v.BadgeKind = ui.T(ctx, "pay.status.prepaid"), ui.BadgeSuccess
-		v.Line = ui.T(ctx, "pay.billing.until", date(st.Expires))
+		v.Line = ui.T(ctx, "pay.billing.until", date(ctx, st.Expires))
 		// Another period can be bought at the price last paid, if it is
 		// still on sale, from every provider that sells it.
 		if st.Price.Kind() == payments.Prepaid {
@@ -121,7 +121,7 @@ func (h *handler) standingView(ctx context.Context, st payments.Standing) standi
 		if st.Expires.IsZero() {
 			v.Line = ui.T(ctx, "pay.billing.granted")
 		} else {
-			v.Line = ui.T(ctx, "pay.billing.granted_until", date(st.Expires))
+			v.Line = ui.T(ctx, "pay.billing.granted_until", date(ctx, st.Expires))
 		}
 	}
 	return v
@@ -129,7 +129,7 @@ func (h *handler) standingView(ctx context.Context, st payments.Standing) standi
 
 // paymentView describes one payment for the history table.
 func (h *handler) paymentView(ctx context.Context, p payments.Payment) paymentView {
-	v := paymentView{Date: date(p.CreatedAt), Amount: payments.FormatMoney(p.Amount, p.Currency), What: ui.T(ctx, "pay.history.other")}
+	v := paymentView{Date: date(ctx, p.CreatedAt), Amount: payments.FormatMoney(p.Amount, p.Currency), What: ui.T(ctx, "pay.history.other")}
 	if plan, ok := h.Payments.Plan(p.Plan); ok {
 		v.What = plan.Name
 		if _, price, ok := h.Payments.Price(p.Price); ok {
@@ -137,7 +137,7 @@ func (h *handler) paymentView(ctx context.Context, p payments.Payment) paymentVi
 		}
 	}
 	if !p.PaidAt.IsZero() {
-		v.Date = date(p.PaidAt)
+		v.Date = date(ctx, p.PaidAt)
 	}
 	switch p.Status {
 	case payments.Paid:

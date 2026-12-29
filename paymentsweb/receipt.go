@@ -67,7 +67,7 @@ func (h *handler) receipt(ctx context.Context, r payments.Receipt) {
 		paidAt = r.Payment.CreatedAt
 	}
 	lines := []string{
-		ui.T(ctx, "pay.mail.receipt.date", date(paidAt)),
+		ui.T(ctx, "pay.mail.receipt.date", date(ctx, paidAt)),
 		ui.T(ctx, "pay.mail.receipt.reference", r.Payment.ProviderID),
 	}
 	subject := ui.T(ctx, "pay.mail.receipt.subject", h.SiteName)

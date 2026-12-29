@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freddiehdxd/keel/i18n"
 	"github.com/freddiehdxd/keel/payments"
 	"github.com/freddiehdxd/keel/ui"
 )
@@ -120,11 +121,8 @@ func init() {
 	})
 }
 
-// dateLayout is how dates are written on the screens and in emails.
-const dateLayout = "2 January 2006"
-
-// date writes a date for people to read, in UTC.
-func date(t time.Time) string { return t.UTC().Format(dateLayout) }
+// date writes a date for people to read, in UTC, in the visitor's language.
+func date(ctx context.Context, t time.Time) string { return i18n.Date(ctx, t.UTC()) }
 
 // periodText writes a prepaid period, such as "30 days".
 func periodText(ctx context.Context, d time.Duration) string {
