@@ -103,16 +103,7 @@ func newFixture(t *testing.T, change func(*BackupOptions)) *fixture {
 		t.Fatal("the test database URL has no password, so these tests cannot check that it stays hidden")
 	}
 
-	f.srv = s3fake.New(s3fake.Credentials{AccessKeyID: "backup-key", SecretAccessKey: "backup-secret"}, testBucket)
-	t.Cleanup(f.srv.Close)
-	f.srv.MinPart = 1 << 10
-	f.driver, err = storage.NewR2(storage.R2Config{
-		Endpoint: f.srv.URL, AccessKeyID: "backup-key", SecretAccessKey: "backup-secret",
-		Bucket: testBucket, HTTPClient: f.srv.Client(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	newFixtureDriver(t, f)
 	f.log, f.logs = newLog()
 	o := BackupOptions{
 		Site:        "Example Site",
@@ -136,6 +127,23 @@ func newFixture(t *testing.T, change func(*BackupOptions)) *fixture {
 		}
 	})
 	return f
+}
+
+// newFixtureDriver starts the fixture's stand-in bucket and the driver
+// that reaches it.
+func newFixtureDriver(t *testing.T, f *fixture) {
+	t.Helper()
+	f.srv = s3fake.New(s3fake.Credentials{AccessKeyID: "backup-key", SecretAccessKey: "backup-secret"}, testBucket)
+	t.Cleanup(f.srv.Close)
+	f.srv.MinPart = 1 << 10
+	d, err := storage.NewR2(storage.R2Config{
+		Endpoint: f.srv.URL, AccessKeyID: "backup-key", SecretAccessKey: "backup-secret",
+		Bucket: testBucket, HTTPClient: f.srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.driver = d
 }
 
 // open returns a Backups for the fixture's database and bucket.
