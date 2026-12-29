@@ -19,12 +19,11 @@ concurrency:
 jobs:
   test:
     name: Test, check and build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
-        # The same major version as the runner's own pg_dump, which the
-        # backup test uses.
+        # Match the client below so pg_restore can replay the dump on this server.
         image: postgres:16
         env:
           # Throwaway credentials for a database that lives for one CI job.
@@ -60,7 +59,9 @@ jobs:
       - name: Install and check media and backup tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client
+          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client-16
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           ffmpeg -version
           ffprobe -version
           pg_dump --version
