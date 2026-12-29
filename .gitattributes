@@ -3,7 +3,6 @@
 
 # Vendored and binary files are never converted.
 ui/assets/vendor/** -text
-ui/assets/fonts/** -text
 *.png -text
 *.jpg -text
 *.ico -text

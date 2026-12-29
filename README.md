@@ -31,7 +31,7 @@ so run sites on your own machine until then. See
 | `authweb` | The account screens, their handlers and the account emails. |
 | `cloudflare` | Turnstile verification, cache headers, cache purge. |
 | `devmode` | The gate for dev-only code, and the dev-only mail viewer. |
-| `ui` | templ components, design tokens, vendored htmx and font. |
+| `ui` | templ components, design tokens, vendored htmx. |
 | `devkit` | The dev task runner every site's `cmd/dev` calls. |
 | `keeltest` | Helpers for tests that need a real Postgres. |
 | `example` | A working site built on Keel. It becomes the `keel-starter` template in phase 10. |
@@ -89,7 +89,7 @@ itself), PostgreSQL and Redis.
 | Address | What it shows |
 |---------|---------------|
 | http://127.0.0.1:8080/dev/mail | Every email the site would have sent. Nothing is really sent in development; open the verification or reset message here and follow its link. |
-| http://127.0.0.1:8080/dev/looks | Every component and the log-in screen in either of the two looks, with a switch that applies the chosen look to the whole site for your browser. |
+| http://127.0.0.1:8080/dev/looks | Every component and the log-in screen with the current theme. Change a token in `assets/css/theme.css` and see the result here. |
 
 The sign-up, log-in and reset forms show Cloudflare's Turnstile check using
 Cloudflare's test keys, which always pass and need an internet connection. To

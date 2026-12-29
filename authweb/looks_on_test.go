@@ -25,7 +25,7 @@ func TestLooksPageInDevelopment(t *testing.T) {
 		SiteName: "Test Site",
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Page: func(r *http.Request, title string) ui.Page {
-			return ui.Page{Title: title, Assets: assets, Look: DevLook(r, config.Development)}
+			return ui.Page{Title: title, Assets: assets}
 		},
 	}
 	// Not in production or test mode, even in a dev build.
@@ -44,30 +44,17 @@ func TestLooksPageInDevelopment(t *testing.T) {
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest("GET", LooksPath, nil))
 	body := rec.Body.String()
-	if rec.Code != 200 || !strings.Contains(body, "Look A: Harbor") || !strings.Contains(body, "Save changes") || !strings.Contains(body, "Continue with Google") {
-		t.Fatalf("looks page: %d\n%s", rec.Code, body)
+	if rec.Code != 200 || !strings.Contains(body, "Components") || !strings.Contains(body, "Save changes") || !strings.Contains(body, "Continue with Google") {
+		t.Fatalf("component preview: %d\n%s", rec.Code, body)
 	}
 	if strings.Contains(body, "data-look") {
-		t.Fatal("the default look carries data-look")
+		t.Fatal("the page carries a look selector; only one look exists")
 	}
 	checkNoInline(t, LooksPath, body)
-
+	// The switch between looks is gone.
 	rec = httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest("GET", LooksPath+"/use?look=b", nil))
-	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Set-Cookie"), lookCookie+"=b") {
-		t.Fatalf("switching look: %d %q", rec.Code, rec.Header().Get("Set-Cookie"))
-	}
-	r := httptest.NewRequest("GET", LooksPath, nil)
-	r.AddCookie(&http.Cookie{Name: lookCookie, Value: "b"})
-	rec = httptest.NewRecorder()
-	m.ServeHTTP(rec, r)
-	if !strings.Contains(rec.Body.String(), `data-look="b"`) {
-		t.Fatal("look B was not applied")
-	}
-	// A made-up look value falls back to the default.
-	rec = httptest.NewRecorder()
-	m.ServeHTTP(rec, httptest.NewRequest("GET", LooksPath+"/use?look=%22%3E%3Cscript%3E", nil))
-	if !strings.Contains(rec.Header().Get("Set-Cookie"), lookCookie+"=a") {
-		t.Fatalf("a made-up look was stored: %q", rec.Header().Get("Set-Cookie"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("the look switch still exists: %d", rec.Code)
 	}
 }

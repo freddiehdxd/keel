@@ -68,7 +68,6 @@ none appears in `go.mod`.
 | Tailwind CSS standalone CLI | 4.3.5 | `devkit` downloads the binary for the current platform from Tailwind's GitHub release, over HTTPS, into the user cache directory. | SHA-256 of every platform's binary is recorded in `devkit/tailwind.go` and checked before each use. A mismatch is never executed. |
 | templ generator | same as the templ runtime in `go.mod` | `go run github.com/a-h/templ/cmd/templ@<version>` | Go's checksum database. The version is read from `go.mod`, and a build fails if generated code was stamped by another version. |
 | govulncheck | v1.11.0 | `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0` | Go's checksum database. |
-| Inter font | 4.1 | Vendored as one file, `ui/assets/fonts/InterVariable.woff2`, from `https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2`, with its SIL Open Font License beside it. Used by look B only. | SHA-256 `693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3`, recorded in `ui/ui.go` and recomputed by a test. |
 | htmx | 4.0.2 | Vendored as one file, `ui/assets/vendor/htmx.min.js`, from `https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js`. No CDN. | SHA-256 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`, recorded in `ui/ui.go` and recomputed by a test. |
 
 A note on the Tailwind binary: it is a large executable with a JavaScript

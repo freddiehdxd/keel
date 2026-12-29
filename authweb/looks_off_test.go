@@ -20,9 +20,4 @@ func TestLooksPageDoesNotExistInProductionBuilds(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("%s returned %d in a production build", LooksPath, rec.Code)
 	}
-	r := httptest.NewRequest("GET", "/", nil)
-	r.AddCookie(&http.Cookie{Name: lookCookie, Value: "b"})
-	if DevLook(r, config.Development) != "" {
-		t.Fatal("the look cookie is honoured in a production build")
-	}
 }

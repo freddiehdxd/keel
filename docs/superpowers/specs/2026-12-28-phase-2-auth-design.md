@@ -441,6 +441,12 @@ important defects. All were fixed, each with a test that failed first.
 - The Google state cookie carries the `__Host-` prefix, and logout and
   session-ending events record the request's IP and user agent.
 
+### The owner's choices at the phase review
+
+The owner approved phase 2 on 2026-12-28 and chose look A, "Harbor". Look B
+("Graphite"), its tokens, the look switch and the vendored Inter font were
+removed. `/dev/looks` stays as a development component preview.
+
 ## Left to the builder
 
 File and function names, the Lua script's exact form, table indexes, the

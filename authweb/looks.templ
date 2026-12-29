@@ -2,23 +2,15 @@ package authweb
 
 import "github.com/freddiehdxd/keel/ui"
 
-// looksScreen shows every component and the real log-in form, so the two
-// looks can be compared. It is only reachable in development builds.
-templ looksScreen(current string, sample formView) {
+// looksScreen shows every component and the real log-in form with the
+// current theme. It is only reachable in development builds.
+templ looksScreen(sample formView) {
 	<div class="flex flex-col gap-3">
 		<h1 class="text-3xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.looks.title") }</h1>
 		<p class="text-ink-muted">
-			Two complete looks built only from tokens. You are viewing look { lookName(current) }.
-			Switch your system between light and dark to see both forms of each.
+			Every component with the current theme. Change a token in assets/css/theme.css and this page shows the result.
+			Switch your system between light and dark to see both forms.
 		</p>
-		<div class="flex flex-wrap gap-3">
-			@ui.LinkButton(LooksPath+"/use?look=a", lookButton(current, "a"), false) {
-				Look A: Harbor
-			}
-			@ui.LinkButton(LooksPath+"/use?look=b", lookButton(current, "b"), false) {
-				Look B: Graphite
-			}
-		</div>
 	</div>
 	@section("Buttons") {
 		<div class="flex flex-wrap items-center gap-3">

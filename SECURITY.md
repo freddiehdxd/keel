@@ -151,7 +151,7 @@ and `auth/sessions.go`.
 | Approved dependencies only | A test fails if `go.mod` gains a direct dependency outside the approved list. | `internal/deps/deps_test.go` |
 | Standard-library-only tooling | `devkit` and `config` may import only the standard library. | `internal/deps/deps_test.go` |
 | Pinned, verified Tailwind | The Tailwind binary is fetched over HTTPS from GitHub's release hosts and its SHA-256 is checked before every use. | `devkit/tailwind.go` |
-| Vendored htmx and font | htmx and the Inter font are files in the repo with recorded SHA-256 values that tests recompute. | `ui/ui.go`, `ui/ui_test.go`, `ui/components_test.go` |
+| Vendored htmx | htmx is one file in the repo with a recorded SHA-256 that a test recomputes. No CDN. | `ui/ui.go`, `ui/ui_test.go` |
 | One outside script | Turnstile's script is the only script loaded from another origin; Cloudflare does not allow it to be self-hosted. It loads only on forms that show the widget, with the page's nonce. | `ui/components.templ` (`Turnstile`) |
 | One templ version | The generator version is read from `go.mod`; a build fails if generated code was stamped by another version. | `devkit/templ.go` |
 | Pinned CI actions | GitHub Actions are referenced by commit hash, with read-only permissions. | `.github/workflows/ci.yml` |

@@ -151,7 +151,7 @@ func init() {
 		"auth.mail.googlelinked.after":   "If that was you, there is nothing to do. If not, choose a new password now and contact us:",
 		"auth.mail.googlelinked.button":  "Reset password",
 
-		// The dev-only page for comparing looks
-		"auth.looks.title": "Looks",
+		// The dev-only component preview
+		"auth.looks.title": "Components",
 	})
 }

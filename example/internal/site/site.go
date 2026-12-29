@@ -255,6 +255,5 @@ func (a *App) page(r *http.Request, title string) ui.Page {
 		Stylesheet: Stylesheet,
 		Assets:     a.Assets,
 		Dev:        devmode.Enabled(a.Env),
-		Look:       authweb.DevLook(r, a.Env),
 	}
 }

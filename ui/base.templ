@@ -4,7 +4,7 @@ package ui
 // stylesheet and the vendored htmx script, and the page content as children.
 templ Base(p Page) {
 	<!DOCTYPE html>
-	<html lang={ p.lang() } { lookAttrs(p.Look)... }>
+	<html lang={ p.lang() }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>

@@ -23,9 +23,11 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 - `authweb`: the account screens, their handlers and the account emails.
 - `cloudflare`: Turnstile verification, cache header helpers, cache purge.
 - `ui`: `Button`, `Field`, `Checkbox`, `Alert`, `Card`, `TextLink`,
-  `Turnstile`, the translation lookup `T`, and two looks to choose between.
+  `Turnstile`, the translation lookup `T`, and the default look ("Harbor":
+  cool blue-grey, cobalt accent, soft shadows, system fonts, light and dark).
 - `keeltest`: Redis helper and a test mail server.
-- `devmode`: the `/dev/mail` viewer. `authweb`: the `/dev/looks` page.
+- `devmode`: the `/dev/mail` viewer. `authweb`: the `/dev/looks` component
+  preview.
 - `devkit`: Tailwind now scans every Keel package that has markup.
 
 ### Changed in phase 2
@@ -33,7 +35,7 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
 - **Breaking for sites built on phase 1:** `SITE_URL`, `REDIS_URL`,
   `REDIS_KEY_PREFIX` and `MAIL_FROM` are new required settings, and
   `web.LogRequests` expects `web.ClientIP` before it.
-- `ui.Page` gained `Look` and `NoIndex`. The design tokens in `ui/css/keel.css`
+- `ui.Page` gained `NoIndex`. The design tokens in `ui/css/keel.css`
   were renamed and extended (`--keel-radius` became `--keel-radius-control`
   and `--keel-radius-card`).
 - `keeltest`: `KEEL_TEST_REQUIRE` is now `1` or a list such as

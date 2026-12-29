@@ -3,10 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,19 +145,13 @@ func TestTurnstileWidget(t *testing.T) {
 	}
 }
 
-func TestLookAttribute(t *testing.T) {
+func TestNoIndex(t *testing.T) {
 	a := testAssets(t)
-	if out := render(t, Page{Title: "t", Assets: a}, ""); strings.Contains(out, "data-look") {
-		t.Errorf("the default look carries a data-look attribute:\n%s", out)
-	}
-	if out := render(t, Page{Title: "t", Assets: a, Look: "b"}, ""); !strings.Contains(out, `<html lang="en" data-look="b">`) {
-		t.Errorf("look b:\n%s", out)
-	}
-	if out := render(t, Page{Title: "t", Assets: a, Look: `x" onload="alert(1)`}, ""); strings.Contains(out, "data-look") || strings.Contains(out, "onload") {
-		t.Errorf("an unknown look reached the page:\n%s", out)
-	}
 	if out := render(t, Page{Title: "t", Assets: a, NoIndex: true}, ""); !strings.Contains(out, `<meta name="robots" content="noindex">`) {
 		t.Errorf("NoIndex:\n%s", out)
+	}
+	if out := render(t, Page{Title: "t", Assets: a}, ""); strings.Contains(out, "noindex") {
+		t.Errorf("a normal page asks not to be indexed:\n%s", out)
 	}
 }
 
@@ -193,44 +184,20 @@ func TestTranslationLookup(t *testing.T) {
 	Register("en", map[string]string{"test.hello": "Something else"})
 }
 
-func TestVendoredFontChecksum(t *testing.T) {
-	data, err := fs.ReadFile(Assets, "fonts/InterVariable.woff2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(data)
-	if got := hex.EncodeToString(sum[:]); got != InterSHA256 {
-		t.Fatalf("vendored Inter has SHA-256 %s, but %s is recorded", got, InterSHA256)
-	}
-	if !strings.Contains(InterSource, "/v"+InterVersion+"/") {
-		t.Fatalf("InterSource %q does not point at version %s", InterSource, InterVersion)
-	}
-	if _, err := fs.ReadFile(Assets, "fonts/LICENSE-Inter.txt"); err != nil {
-		t.Fatal("the font's licence must ship beside it")
-	}
-}
-
-// Both looks must define every token, in light and in dark, or a component
-// would fall back to another look's colour.
-func TestBothLooksDefineEveryToken(t *testing.T) {
+// Light and dark must define the same colour tokens, or a component would
+// show a light colour on a dark page. Every token must be mapped onto
+// Tailwind exactly once.
+func TestLightAndDarkDefineTheSameColours(t *testing.T) {
 	data, err := os.ReadFile("css/keel.css")
 	if err != nil {
 		t.Fatal(err)
 	}
 	css := string(data)
-	blocks := map[string]string{}
-	header := regexp.MustCompile(`/\* ---- (Look [AB]: \w+ \((?:light|dark)\)) ---- \*/`)
-	marks := header.FindAllStringSubmatchIndex(css, -1)
+	light := strings.Index(css, "/* ---- Light ---- */")
+	dark := strings.Index(css, "/* ---- Dark ---- */")
 	end := strings.Index(css, "/* Map the tokens")
-	for i, m := range marks {
-		stop := end
-		if i+1 < len(marks) {
-			stop = marks[i+1][0]
-		}
-		blocks[css[m[2]:m[3]]] = css[m[1]:stop]
-	}
-	if len(blocks) != 4 {
-		t.Fatalf("found %d look blocks, want 4", len(blocks))
+	if light < 0 || dark < light || end < dark {
+		t.Fatal("the token file does not have its Light, Dark and mapping parts in order")
 	}
 	token := regexp.MustCompile(`(--keel-[a-z-]+):`)
 	names := func(block string) map[string]bool {
@@ -240,30 +207,25 @@ func TestBothLooksDefineEveryToken(t *testing.T) {
 		}
 		return out
 	}
-	// Colours must be set in all four blocks. Fonts, radii and shadows may
-	// be inherited by a dark block from its light one.
-	base := names(blocks["Look A: Harbor (light)"])
-	for name, block := range blocks {
-		have := names(block)
-		for tok := range base {
-			colour := !strings.Contains(tok, "font") && !strings.Contains(tok, "radius") && !strings.Contains(tok, "shadow")
-			if strings.Contains(name, "(light)") && strings.HasPrefix(name, "Look B") && !colour {
-				continue // look B may keep A's mono font; checked below
-			}
-			if colour && !have[tok] {
-				t.Errorf("%s does not define %s", name, tok)
-			}
-		}
+	lightTokens, darkTokens := names(css[light:dark]), names(css[dark:end])
+	if len(lightTokens) < 20 {
+		t.Fatalf("only %d tokens found; the scan is broken", len(lightTokens))
 	}
-	for _, tok := range []string{"--keel-font-sans", "--keel-radius-control", "--keel-radius-card", "--keel-shadow-card", "--keel-shadow-control"} {
-		if !names(blocks["Look B: Graphite (light)"])[tok] {
-			t.Errorf("look B does not define %s", tok)
+	for tok := range lightTokens {
+		colour := !strings.Contains(tok, "font") && !strings.Contains(tok, "radius")
+		if colour && !darkTokens[tok] {
+			t.Errorf("dark does not define %s", tok)
 		}
-	}
-	// Every token is mapped onto Tailwind exactly once.
-	for tok := range base {
 		if strings.Count(css, "var("+tok+")") != 1 {
 			t.Errorf("%s is mapped onto Tailwind %d times, want once", tok, strings.Count(css, "var("+tok+")"))
 		}
+	}
+	for tok := range darkTokens {
+		if !lightTokens[tok] {
+			t.Errorf("dark defines %s, which light does not", tok)
+		}
+	}
+	if strings.Contains(css, "[data-look") || strings.Contains(css, "@font-face {") {
+		t.Error("the token file still carries a second look or a web font")
 	}
 }
