@@ -68,6 +68,10 @@ func (silent) NewLogin(context.Context, string, auth.Meta, time.Time) {}
 func (silent) ConfirmEmailChange(context.Context, string, string)     {}
 func (silent) EmailChanged(context.Context, string)                   {}
 func (silent) GoogleLinked(context.Context, string)                   {}
+func (silent) TwoFactorEnabled(context.Context, string)               {}
+func (silent) TwoFactorDisabled(context.Context, string)              {}
+func (silent) RecoveryCodesRegenerated(context.Context, string)       {}
+func (silent) RecoveryCodeUsed(context.Context, string, int)          {}
 
 // transfer is a second provider, of the kind the screens must not trip
 // over: it sells one-time and prepaid prices only, keeps no customer

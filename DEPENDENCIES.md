@@ -31,6 +31,7 @@ replace one file.
 | `github.com/redis/go-redis/v9` | v9.24.1 | `kredis`, `ratelimit`, `auth`, `keeltest` | Redis client with a connection pool, for sessions and rate limits. | Write a small client for the handful of commands Keel uses. Feasible (the protocol is simple) but a pool and reconnects are easy to get wrong. It brings three indirect modules. |
 | `golang.org/x/crypto` | v0.62.0 | `auth` | argon2id password hashing. Cryptography is never hand-written. | None that is safe. The standard library has no argon2. |
 | `golang.org/x/oauth2` | v0.38.0 | `auth` | The OAuth exchange and PKCE for Google login. Only the core package is imported; Google's endpoints are written out, so the Google cloud module it can depend on is not linked. | Write the code exchange by hand: one POST and PKCE, about a hundred lines. Feasible. |
+| `github.com/stripe/stripe-go/v87` | v87.3.0 | `payments/stripe` only | Stripe's official SDK: Checkout Sessions, the billing portal, reading subscriptions and checking webhook signatures. A payment SDK is the kind of code that is less safe to write ourselves, and Stripe changes its API often. A site that does not import `payments/stripe` does not link it. It brings one indirect module, `github.com/shopspring/decimal`. | Call Stripe's HTTP API by hand: form-encoded requests and an HMAC check, about six endpoints. Feasible, at the cost of following Stripe's API changes ourselves. |
 | `golang.org/x/image` | v0.49.0 | `storage` | High-quality scaling (`draw`) for avatars and thumbnails, and reading WebP pictures (`webp`). The standard library can decode and encode JPEG, PNG and GIF but has only rough scaling and no WebP. No dependencies of its own that are linked. | Drop WebP uploads and write a scaler (about 150 lines for a good one). Feasible. |
 
 ### Example site (`github.com/freddiehdxd/keel-starter`)
@@ -57,6 +58,7 @@ Everything a built site binary contains beyond the standard library, from
 | `github.com/cespare/xxhash/v2` | go-redis | Hashing for cluster key slots. |
 | `go.uber.org/atomic` | go-redis | Atomic counters. |
 | `golang.org/x/sys` | x/crypto, go-redis | CPU feature detection and system calls. |
+| `github.com/shopspring/decimal` | stripe-go | Decimal numbers, used by the SDK for some amounts. Linked only into a site that imports `payments/stripe`. It is not on the approved list itself; it comes with the approved SDK and cannot be left out while the SDK is used. |
 
 That is fifteen modules in total in the phase 2 binary, counting the six
 direct ones (chi, templ, pgx, go-redis, x/crypto, x/oauth2) and Keel. It was
