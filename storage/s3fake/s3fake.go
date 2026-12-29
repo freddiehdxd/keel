@@ -306,14 +306,16 @@ func (s *Server) putPart(w http.ResponseWriter, r *http.Request, bucket, key, id
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failNext > 0 {
-		s.failNext--
-		fail(w, http.StatusInternalServerError, "InternalError", "a failure the test asked for")
-		return
-	}
 	u, ok := s.find(bucket, key, id)
 	if !ok {
 		fail(w, http.StatusNotFound, "NoSuchUpload", "no such upload")
+		return
+	}
+	// Only a part that would otherwise have been stored uses up a failure
+	// the test asked for; a stray part of a cancelled upload does not.
+	if s.failNext > 0 {
+		s.failNext--
+		fail(w, http.StatusInternalServerError, "InternalError", "a failure the test asked for")
 		return
 	}
 	u.parts[n] = data

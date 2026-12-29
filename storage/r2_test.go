@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freddiehdxd/keel/config"
 	"github.com/freddiehdxd/keel/storage/s3fake"
@@ -128,4 +129,31 @@ func TestR2Policy(t *testing.T) {
 	if got := d.PublicURL("avatar/2026/12/a b.jpg"); got != "https://files.example.com/avatar/2026/12/a%20b.jpg" {
 		t.Errorf("PublicURL = %q", got)
 	}
+}
+
+func TestStandInSwitches(t *testing.T) {
+	d, srv := fakeR2(t)
+	srv.MinPart = 1
+	ctx := context.Background()
+	id, err := d.CreateUpload(ctx, Private, "k/switches.bin", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := d.SignPart(Private, "k/switches.bin", id, 1, 3, time.Minute)
+	srv.FailNextPart(2)
+	var got []int
+	for i := 0; i < 3; i++ {
+		status, _, _ := httpDo(t, srv.Client(), "PUT", link, []byte("abc"))
+		got = append(got, status)
+	}
+	if got[0] != 500 || got[1] != 500 || got[2] != 200 {
+		t.Errorf("statuses with two failures asked for: %v", got)
+	}
+	srv.Slow(300 * time.Millisecond)
+	start := time.Now()
+	httpDo(t, srv.Client(), "PUT", link, []byte("abc"))
+	if time.Since(start) < 300*time.Millisecond {
+		t.Error("slow mode did not slow a part down")
+	}
+	_ = d.AbortUpload(ctx, Private, "k/switches.bin", id)
 }
