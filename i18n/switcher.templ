@@ -1,0 +1,71 @@
+package i18n
+
+import "github.com/freddiehdxd/keel/ui"
+
+// Switcher lets the visitor read the page they are on in another of the
+// site's languages. It is a menu named after the language being read; with
+// SwitcherProps.Inline it is a row of links for a footer. Each link leads
+// to the same page in that language and says so with lang and hreflang.
+//
+// The links work without scripts. They carry the visitor's choice
+// (ChoiceParam), which Localize remembers in a cookie before redirecting to
+// the clean address, so the choice also holds for addresses that name no
+// language. It renders nothing on a site with one language, and on a
+// request that did not pass through Localize.
+templ Switcher(p SwitcherProps) {
+	{{ v := newSwitcherView(ctx, p) }}
+	if len(v.links) > 1 {
+		if p.Inline {
+			<nav aria-label={ ui.T(ctx, "i18n.switcher.label") }>
+				<ul class="flex flex-wrap items-center gap-x-4 gap-y-2">
+					for _, l := range v.links {
+						<li>
+							<a href={ templ.URL(l.Href) } class={ inlineLinkClass } { l.attrs()... }>{ l.Name }</a>
+						</li>
+					}
+				</ul>
+			</nav>
+		} else {
+			@ui.Menu(ui.MenuProps{ID: v.id, Label: v.label, Trigger: switcherTrigger(v.current), AlignEnd: p.AlignEnd}) {
+				for _, l := range v.links {
+					<a href={ templ.URL(l.Href) } role="menuitem" class={ menuItemClass } { l.attrs()... }>{ l.Name }</a>
+				}
+			}
+		}
+	}
+}
+
+// switcherTrigger is the face of the menu's button: the language being
+// read.
+templ switcherTrigger(current langLink) {
+	<span lang={ current.Lang } class="inline-flex items-center gap-1 text-sm font-medium">
+		{ current.Name }
+		@ui.Icon(ui.IconChevronDown)
+	</span>
+}
+
+// Hint tells a visitor whose browser asks for another of the site's
+// languages that the page exists in it, with a link to read it there and
+// one to dismiss the line. Either link is a choice, remembered like the
+// switcher's, so the line is shown until the visitor answers and never
+// again. It renders nothing when there is nothing to offer (see
+// Bundle.Suggest).
+//
+// The offer is written in the language offered, so that the person it is
+// for can read it. Put it at the top of the page's content.
+templ Hint() {
+	{{ v := newHintView(ctx) }}
+	if v.lang != "" {
+		@ui.Alert(ui.AlertNotice) {
+			<div class="flex items-start justify-between gap-4">
+				<p lang={ v.lang }>
+					{ v.text }
+					<a href={ templ.URL(v.move) } hreflang={ v.lang } hx-boost="false" class={ hintLinkClass }>{ v.action }</a>
+				</p>
+				<a href={ templ.URL(v.stay) } hx-boost="false" aria-label={ ui.T(ctx, "ui.dismiss") } class={ hintCloseClass }>
+					@ui.Icon(ui.IconClose)
+				</a>
+			</div>
+		}
+	}
+}
