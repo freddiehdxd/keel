@@ -136,6 +136,10 @@ func TestAccountScreensAndEmailsFollowTheLanguage(t *testing.T) {
 	if got.Subject != "Confirma tu correo para Test Site" || !strings.Contains(got.Text, "Abre este enlace") || !strings.Contains(got.HTML, `<html lang="es">`) {
 		t.Errorf("the email after a Spanish sign-up: %q\n%s", got.Subject, got.Text)
 	}
+	// The link in a Spanish email opens the Spanish page.
+	if !strings.Contains(got.Text, "/es/verify?token=") {
+		t.Errorf("the link in the Spanish email does not lead to the Spanish page:\n%s", got.Text)
+	}
 
 	// The screens' own forms post to an address without a language. From
 	// a Spanish page they are still answered in Spanish.
@@ -152,7 +156,7 @@ func TestAccountScreensAndEmailsFollowTheLanguage(t *testing.T) {
 	if resp.StatusCode != 303 || resp.Header.Get("Location") != "/signup/sent" {
 		t.Errorf("sign-up in English: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if got := outbox.to(t, "eve@example.com"); got.Subject != "Confirm your email for Test Site" || !strings.Contains(got.HTML, `<html lang="en">`) {
+	if got := outbox.to(t, "eve@example.com"); got.Subject != "Confirm your email for Test Site" || !strings.Contains(got.HTML, `<html lang="en">`) || strings.Contains(got.Text, "/es/") || !strings.Contains(got.Text, "/verify?token=") {
 		t.Errorf("the email after an English sign-up: %q", got.Subject)
 	}
 

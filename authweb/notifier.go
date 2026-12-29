@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/i18n"
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
@@ -84,9 +85,10 @@ func (n *notifier) send(ctx context.Context, to string, e email) {
 	}
 }
 
-// link builds an address on the site that carries a token.
-func (n *notifier) link(path, token string) string {
-	return n.site.Abs(path + "?token=" + url.QueryEscape(token))
+// link builds an address on the site that carries a token. On a site with
+// more than one language it leads to the page in the language of the email.
+func (n *notifier) link(ctx context.Context, path, token string) string {
+	return n.site.Abs(i18n.Path(ctx, path) + "?token=" + url.QueryEscape(token))
 }
 
 // VerifySignUp implements auth.Notifier.
@@ -94,7 +96,7 @@ func (n *notifier) VerifySignUp(ctx context.Context, to, token string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.verify.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.verify.body", n.siteName)},
-		link:       n.link(pathVerify, token),
+		link:       n.link(ctx, pathVerify, token),
 		button:     ui.T(ctx, "auth.mail.verify.button"),
 		after:      []string{ui.T(ctx, "auth.mail.verify.after")},
 	})
@@ -105,9 +107,9 @@ func (n *notifier) AccountExists(ctx context.Context, to string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.exists.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.exists.body", n.siteName), ui.T(ctx, "auth.mail.exists.login")},
-		link:       n.site.Abs(pathLogin),
+		link:       n.site.Abs(i18n.Path(ctx, pathLogin)),
 		button:     ui.T(ctx, "auth.mail.exists.button"),
-		after:      []string{ui.T(ctx, "auth.mail.exists.reset") + " " + n.site.Abs(pathForgot)},
+		after:      []string{ui.T(ctx, "auth.mail.exists.reset") + " " + n.site.Abs(i18n.Path(ctx, pathForgot))},
 	})
 }
 
@@ -116,7 +118,7 @@ func (n *notifier) PasswordReset(ctx context.Context, to, token string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.reset.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.reset.body", n.siteName)},
-		link:       n.link(pathReset, token),
+		link:       n.link(ctx, pathReset, token),
 		button:     ui.T(ctx, "auth.mail.reset.button"),
 		after:      []string{ui.T(ctx, "auth.mail.reset.after")},
 	})
@@ -127,7 +129,7 @@ func (n *notifier) PasswordChanged(ctx context.Context, to string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.changed.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.changed.body", n.siteName), ui.T(ctx, "auth.mail.changed.after")},
-		link:       n.site.Abs(pathForgot),
+		link:       n.site.Abs(i18n.Path(ctx, pathForgot)),
 		button:     ui.T(ctx, "auth.mail.changed.button"),
 	})
 }
@@ -147,7 +149,7 @@ func (n *notifier) NewLogin(ctx context.Context, to string, m auth.Meta, at time
 			ui.T(ctx, "auth.mail.newlogin.browser", browser),
 			ui.T(ctx, "auth.mail.newlogin.after"),
 		},
-		link:   n.site.Abs(pathForgot),
+		link:   n.site.Abs(i18n.Path(ctx, pathForgot)),
 		button: ui.T(ctx, "auth.mail.newlogin.button"),
 	})
 }
@@ -157,7 +159,7 @@ func (n *notifier) ConfirmEmailChange(ctx context.Context, toNew, token string) 
 	n.send(ctx, toNew, email{
 		subject:    ui.T(ctx, "auth.mail.emailconfirm.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.emailconfirm.body", n.siteName)},
-		link:       n.link(pathEmailConfirm, token),
+		link:       n.link(ctx, pathEmailConfirm, token),
 		button:     ui.T(ctx, "auth.mail.emailconfirm.button"),
 		after:      []string{ui.T(ctx, "auth.mail.emailconfirm.after")},
 	})
@@ -176,7 +178,7 @@ func (n *notifier) GoogleLinked(ctx context.Context, to string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.googlelinked.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.googlelinked.body", n.siteName), ui.T(ctx, "auth.mail.googlelinked.after")},
-		link:       n.site.Abs(pathForgot),
+		link:       n.site.Abs(i18n.Path(ctx, pathForgot)),
 		button:     ui.T(ctx, "auth.mail.googlelinked.button"),
 	})
 }
@@ -194,7 +196,7 @@ func (n *notifier) TwoFactorDisabled(ctx context.Context, to string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.twofactor_off.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.twofactor_off.body", n.siteName), ui.T(ctx, "auth.mail.twofactor_off.after")},
-		link:       n.site.Abs(pathForgot),
+		link:       n.site.Abs(i18n.Path(ctx, pathForgot)),
 		button:     ui.T(ctx, "auth.mail.twofactor_off.button"),
 	})
 }
@@ -204,7 +206,7 @@ func (n *notifier) RecoveryCodesRegenerated(ctx context.Context, to string) {
 	n.send(ctx, to, email{
 		subject:    ui.T(ctx, "auth.mail.recovery_new.subject", n.siteName),
 		paragraphs: []string{ui.T(ctx, "auth.mail.recovery_new.body", n.siteName), ui.T(ctx, "auth.mail.recovery_new.after")},
-		link:       n.site.Abs(pathForgot),
+		link:       n.site.Abs(i18n.Path(ctx, pathForgot)),
 		button:     ui.T(ctx, "auth.mail.recovery_new.button"),
 	})
 }
@@ -218,7 +220,7 @@ func (n *notifier) RecoveryCodeUsed(ctx context.Context, to string, left int) {
 			ui.T(ctx, "auth.mail.recovery_used.left", left),
 			ui.T(ctx, "auth.mail.recovery_used.after"),
 		},
-		link:   n.site.Abs(pathForgot),
+		link:   n.site.Abs(i18n.Path(ctx, pathForgot)),
 		button: ui.T(ctx, "auth.mail.recovery_used.button"),
 	})
 }
