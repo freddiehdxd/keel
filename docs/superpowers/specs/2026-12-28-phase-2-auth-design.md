@@ -1,6 +1,8 @@
 # Keel phase 2: accounts and the security baseline
 
-Date: 2026-12-28. Status: awaiting approval.
+Date: 2026-12-28. Status: approved by the owner on 2026-12-28 as recommended:
+htmx option A (no `eval`, no extension), numeric user ids, and Inter may be
+vendored for one of the two looks.
 
 ## Intent
 
