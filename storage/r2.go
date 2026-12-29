@@ -61,6 +61,9 @@ func plainOrigin(s string) (*url.URL, bool) {
 		return nil, false
 	}
 	u.Path = ""
+	// Host names are not case-sensitive; the page's security policy wants
+	// them in lower case.
+	u.Host = strings.ToLower(u.Host)
 	return u, true
 }
 
@@ -421,7 +424,7 @@ func (r *R2) Policy() Policy {
 	s3 := r.endpoint.Scheme + "://" + r.endpoint.Host
 	show := []string{s3}
 	if u, err := url.Parse(r.cfg.PublicURL); err == nil && u.Host != "" {
-		show = append(show, u.Scheme+"://"+u.Host)
+		show = append(show, u.Scheme+"://"+strings.ToLower(u.Host))
 	}
 	return Policy{Connect: []string{s3}, Image: show, Media: append([]string(nil), show...)}
 }

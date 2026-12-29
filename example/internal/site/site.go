@@ -231,14 +231,16 @@ func NewFiles(pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger) *stor
 		},
 		DropOriginal: true,
 		MaxPixels:    12_000_000,
-		// Safe to run twice: it deletes every avatar but the newest.
+		// Safe to run twice: it only ever deletes pictures older than f.
 		OnComplete: func(ctx context.Context, f *storage.File) error {
 			old, err := files.FilesOf(ctx, f.Owner, KindAvatar, 20, 0)
 			if err != nil {
 				return err
 			}
 			for _, o := range old {
-				if o.ID != f.ID {
+				// Only pictures older than this one: if this check is a
+				// repeat for an old upload, a newer picture must survive it.
+				if o.ID != f.ID && o.CreatedAt.Before(f.CreatedAt) {
 					if err := files.Delete(ctx, o.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
 						log.Warn("an old profile picture could not be removed yet", "error", err.Error())
 					}
@@ -266,15 +268,28 @@ const (
 	KindFile = "file"
 )
 
-// Close stops the storage cleanup pass and waits for file checks that are
-// running, sends any mail still queued, for up to ten seconds, and closes
-// Redis. Call it after the HTTP server has stopped.
+// Close stops the storage cleanup pass, lets running file checks finish
+// for up to ten seconds, sends any mail still queued for up to ten more, and
+// closes Redis. Call it after the HTTP server has stopped.
 func (a *App) Close() {
 	if a.stopFiles != nil {
 		a.stopFiles()
 	}
 	if a.Files != nil {
-		a.Files.Wait()
+		// Give file checks that are running ten seconds to finish, then
+		// end them. One that is cut short decides nothing: its upload can
+		// be completed again after the restart.
+		checks := make(chan struct{})
+		go func() {
+			a.Files.Wait()
+			close(checks)
+		}()
+		select {
+		case <-checks:
+		case <-time.After(10 * time.Second):
+			a.Files.Stop()
+			<-checks
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -31,6 +31,7 @@ type spy struct {
 	completes  atomic.Int32
 	publicPuts atomic.Int32
 	failHead   atomic.Int32 // fail this many Head calls
+	hangHead   atomic.Bool  // Head waits until its context ends
 }
 
 func (s *spy) CompleteUpload(ctx context.Context, b Bucket, key, id string, parts []Part) error {
@@ -39,6 +40,10 @@ func (s *spy) CompleteUpload(ctx context.Context, b Bucket, key, id string, part
 }
 
 func (s *spy) Head(ctx context.Context, b Bucket, key string) (Object, error) {
+	if s.hangHead.Load() {
+		<-ctx.Done()
+		return Object{}, ctx.Err()
+	}
 	if s.failHead.Load() > 0 {
 		s.failHead.Add(-1)
 		return Object{}, errors.New("the storage service is having a bad moment")
@@ -896,6 +901,7 @@ func TestRegisterRefusesBadKinds(t *testing.T) {
 		"variant size":        {Name: "a", MaxSize: 1, Types: Images, Variants: []Variant{{Name: "x", Width: 0, Height: 1}}},
 		"variants, no images": {Name: "a", MaxSize: 1, Types: PDF, Variants: []Variant{{Name: "x", Width: 1, Height: 1}}},
 		"drop with nothing":   {Name: "a", MaxSize: 1, Types: Images, DropOriginal: true},
+		"public over 5 GiB":   {Name: "a", MaxSize: 5<<30 + 1, Types: Video, Public: true},
 	}
 	for name, k := range bad {
 		func() {
@@ -909,5 +915,69 @@ func TestRegisterRefusesBadKinds(t *testing.T) {
 	}
 	if k, ok := h.s.Kind("doc"); !ok || k.MaxSize != 1<<20 {
 		t.Errorf("Kind(doc) = %+v, %v", k, ok)
+	}
+}
+
+func TestStopEndsRunningChecksAtOnce(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.CompleteWait = 200 * time.Millisecond })
+	ctx := context.Background()
+	data := pdf(600, "stop")
+	up, _ := h.s.Begin(ctx, 7, input("doc", "stop.pdf", data))
+	h.send(7, up, data, 1)
+	// The storage service stops answering in the middle of the check.
+	h.spy.hangHead.Store(true)
+	res, err := h.s.Complete(ctx, 7, up.ID)
+	if err != nil || res.State != StateChecking {
+		t.Fatalf("with storage hanging: %+v, %v", res, err)
+	}
+	// Shutting down must not wait for it.
+	done := make(chan struct{})
+	go func() {
+		h.s.Stop()
+		h.s.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop and Wait did not return while a check was hanging")
+	}
+	// Nothing was decided: the upload can be completed after a restart.
+	h.spy.hangHead.Store(false)
+	if res, _ := h.s.Status(ctx, 7, up.ID); res.State != StatePending {
+		t.Errorf("after stopping: %+v", res)
+	}
+}
+
+func TestAnUploadJoinedButNotRecordedIsCarriedOn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	data := pdf(600, "joined")
+	up, _ := h.s.Begin(ctx, 7, input("doc", "joined.pdf", data))
+	h.send(7, up, data, 1)
+	// The server stopped right after the storage service joined the parts,
+	// before it could write that down: the object exists, the upload is
+	// gone, and the row still names the upload.
+	var key, id string
+	if err := h.pool.QueryRow(ctx, `select object_key, upload_id from keel.files where public_id = $1`, up.ID).Scan(&key, &id); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := h.d.ListParts(ctx, Private, key, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.d.CompleteUpload(ctx, Private, key, id, parts); err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.s.Complete(ctx, 7, up.ID)
+	if err != nil || res.State != StateReady {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	// And when neither the upload nor the object exists, it is lost.
+	up, _ = h.s.Begin(ctx, 7, input("doc", "lost.pdf", pdf(600, "lost")))
+	_ = h.pool.QueryRow(ctx, `select object_key, upload_id from keel.files where public_id = $1`, up.ID).Scan(&key, &id)
+	_ = h.d.AbortUpload(ctx, Private, key, id)
+	if res, _ := h.s.Complete(ctx, 7, up.ID); res.State != StateRefused || res.Reason != RefusedLost {
+		t.Errorf("an upload the storage service dropped: %+v", res)
 	}
 }

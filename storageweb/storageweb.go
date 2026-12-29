@@ -57,6 +57,11 @@ type Config struct {
 	// BeginsPerHour is how many uploads one account may start in an hour.
 	// Default 60.
 	BeginsPerHour int
+	// CompletesPerHour is how many times one account may ask for an upload
+	// to be checked in an hour. Each ask makes the server question the
+	// storage service, which R2 bills for. Default 600: an upload needs one,
+	// and a few more when parts went missing.
+	CompletesPerHour int
 }
 
 type handler struct {
@@ -81,6 +86,9 @@ func Mount(r Router, c Config) {
 	}
 	if c.BeginsPerHour <= 0 {
 		c.BeginsPerHour = 60
+	}
+	if c.CompletesPerHour <= 0 {
+		c.CompletesPerHour = 600
 	}
 	if c.Log == nil {
 		c.Log = slog.Default()
@@ -200,22 +208,16 @@ func (h *handler) begin(w http.ResponseWriter, r *http.Request, owner int64) {
 	if !h.read(w, r, &in) {
 		return
 	}
-	if h.Limiter != nil {
-		res, err := h.Limiter.Allow(r.Context(), "upload-begin", strconv.FormatInt(owner, 10), h.BeginsPerHour, time.Hour)
-		if err != nil {
-			// Without the limit the endpoint must not work at all.
-			h.Log.Error("upload rate limit unavailable", "error", err.Error())
-			h.fail(w, r, http.StatusServiceUnavailable, "server", "")
-			return
-		}
-		if !res.Allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(int(res.RetryAfter/time.Second)+1))
-			h.fail(w, r, http.StatusTooManyRequests, "rate", "")
-			return
-		}
+	if !h.allowed(w, r, "upload-begin", owner, h.BeginsPerHour) {
+		return
 	}
 	up, err := h.Files.Begin(r.Context(), owner, storage.BeginInput{Kind: in.Kind, Name: in.Name, Size: in.Size, Head: in.Head, Resume: in.Resume})
 	if err != nil {
+		var refused *storage.Refusal
+		if errors.As(err, &refused) {
+			// The account and the reason, never what was sent.
+			h.Log.Info("upload refused", "owner", owner, "kind", safeKind(h.Files, in.Kind), "reason", refused.Code)
+		}
 		h.failWith(w, r, err, in.Kind)
 		return
 	}
@@ -224,6 +226,36 @@ func (h *handler) begin(w http.ResponseWriter, r *http.Request, owner int64) {
 		done = []int{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": up.ID, "partSize": up.PartSize, "parts": up.Parts, "done": done})
+}
+
+// allowed applies a per-account limit. It answers the request itself and
+// returns false when the account is over the limit, or when the limit
+// cannot be checked: without the limit the endpoint must not work at all.
+func (h *handler) allowed(w http.ResponseWriter, r *http.Request, name string, owner int64, perHour int) bool {
+	if h.Limiter == nil {
+		return true
+	}
+	res, err := h.Limiter.Allow(r.Context(), name, strconv.FormatInt(owner, 10), perHour, time.Hour)
+	if err != nil {
+		h.Log.Error("upload rate limit unavailable", "error", err.Error())
+		h.fail(w, r, http.StatusServiceUnavailable, "server", "")
+		return false
+	}
+	if !res.Allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(int(res.RetryAfter/time.Second)+1))
+		h.fail(w, r, http.StatusTooManyRequests, "rate", "")
+		return false
+	}
+	return true
+}
+
+// safeKind returns name when it is a registered kind, and a fixed word
+// otherwise, so that a log line never carries text a visitor made up.
+func safeKind(files *storage.Service, name string) string {
+	if _, ok := files.Kind(name); ok {
+		return name
+	}
+	return "(unknown)"
 }
 
 func (h *handler) parts(w http.ResponseWriter, r *http.Request, owner int64) {
@@ -277,6 +309,9 @@ func (h *handler) result(w http.ResponseWriter, r *http.Request, res storage.Res
 }
 
 func (h *handler) complete(w http.ResponseWriter, r *http.Request, owner int64) {
+	if !h.allowed(w, r, "upload-complete", owner, h.CompletesPerHour) {
+		return
+	}
 	res, err := h.Files.Complete(r.Context(), owner, r.PathValue("id"))
 	if err != nil {
 		h.failWith(w, r, err, "")

@@ -111,7 +111,8 @@ phase 10, run sites on your own machine only.
 |------------|--------------|-------|
 | Bytes never pass through the server | A file goes from the browser to R2 through signed links. The Go server hands out instructions and checks results. | `storage/begin.go`, `storageweb/storageweb.go` |
 | Keys the visitor cannot choose | The object key is `<kind>/<year>/<month>/<26 random characters>.<ext>`, made by the server. The extension comes from the detected type. The visitor's file name is cleaned and kept only as text. | `storage/begin.go` (`start`), `storage/storage.go` (`cleanName`) |
-| Type from the bytes, twice | The type is worked out from the file's first 4 KiB by Keel's own signature table, before anything is uploaded, and must be on the kind's list. The same check runs again on the stored object; a mismatch deletes it. The browser's stated type is never used. SVG and HTML are in no list. | `storage/sniff.go`, `storage/begin.go`, `storage/complete.go` |
+| Type from the bytes, twice | The type is worked out from the file's first 4 KiB by Keel's own signature table, before anything is uploaded, and must be on the kind's list. The same check runs again on the stored object; a mismatch deletes it. The browser's stated type is never used. SVG and HTML are in no list. A video's first box must state a plausible length, so a program or a script that merely holds a video's four letters in bytes its own format leaves free does not pass. | `storage/sniff.go`, `storage/begin.go`, `storage/complete.go` |
+| Names cannot mislead | A stored file's name always ends in an extension of its detected type: one is added when it does not (`setup.exe` that passed as a video becomes `setup.exe.mp4`). A download is therefore never saved as something the file is not. | `storage/sniff.go` (`fitName`), `storage/begin.go` |
 | Size limit | Every kind has a required size limit, checked when the upload starts. Every part link fixes its exact `Content-Length`. Before the parts are joined, R2's own list must show each part at exactly the agreed size. | `storage/begin.go`, `storage/complete.go` |
 | Links for one part, briefly | A signed link is for one part number of one upload, lasts 15 minutes, and stops working when the upload is finished or cancelled, so a checked file cannot be overwritten through an old link. Links are only made for part numbers that belong to the upload. | `storage/r2.go` (`SignPart`), `storage/begin.go` (`PartLinks`) |
 | Parts are not taken on trust | The server asks R2 which parts arrived and joins exactly that list; a part replaced in between makes the join fail. | `storage/complete.go` |
@@ -120,12 +121,12 @@ phase 10, run sites on your own machine only.
 | Other accounts see nothing | Every endpoint is tied to the logged-in account; another account's upload id gets 404, the same as one that does not exist. Ids in URLs are 128 random bits, not row numbers. | `storage/storage.go` (`load`), `storageweb/storageweb.go` |
 | Pictures cannot exhaust memory | A picture's stated dimensions are checked against the kind's pixel limit (24 megapixels by default) before any pixel is decoded, files over 64 MiB are not decoded at all, and one picture is resized at a time. | `storage/image.go`, `storage/complete.go` |
 | No metadata in resized pictures | Variants are encoded afresh, so they carry no EXIF data such as GPS position. `DropOriginal` deletes the uploaded picture and keeps only the variants. | `storage/image.go`, `storage/complete.go` |
-| Abuse limits | Starting uploads is limited to 60 an hour per account. An account has at most 20 unfinished uploads; unfinished uploads are removed after 24 hours. Request bodies are capped at 64 KiB and unknown JSON fields are refused. Refused uploads are logged with the account and the reason. | `storageweb/storageweb.go`, `storage/begin.go`, `storage/sweep.go` |
+| Abuse limits | Starting uploads is limited to 60 an hour per account, and asking for a check, which makes the server question R2, to 600. An account has at most 20 unfinished uploads; unfinished uploads are removed after 24 hours. Request bodies are capped at 64 KiB and unknown JSON fields are refused. Refused uploads are logged with the account and the reason, never with what was sent. | `storageweb/storageweb.go`, `storage/begin.go`, `storage/sweep.go` |
 | Deleting an account deletes its files | The account's files are marked for deletion in the same transaction that deletes the account, and no upload can start for it afterwards. | `storage/files.go` (`DeleteOwner`) |
 | Own request signing, tested | Keel signs R2 requests itself with HMAC-SHA256 from the standard library. A signing mistake makes R2 refuse a request; it cannot make R2 accept one. The signer is tested against Amazon's published examples and against signatures made by the AWS SDK. The secret is used only as an HMAC key and never appears in a URL, a log or an error. | `storage/internal/sigv4`, `storage/r2_test.go` |
 | The dropzone's script | Same written rules as `keel.js`, with one difference: it makes network requests in exactly two places, to the endpoint the server rendered and to a link that endpoint returned. Part requests carry no cookies and no extra headers. A test enforces all of it. | `storageweb/assets/js/upload.js`, `storageweb/script_test.go` |
 | Policy additions are narrow | `connect-src`, `img-src` and `media-src` gain the storage address only. `LocalPreviews` adds `blob:` to pictures and media and to nothing else. | `web/security.go`, `storage/r2.go` (`Policy`) |
-| The folder driver stays in development | `STORAGE_DRIVER=disk` is reported as a settings problem by a production build. Its links are HMAC-signed and expire; its files are served with `nosniff`, a sandbox policy and no caching; its keys cannot leave the folder. | `storage/config.go`, `storage/disk.go` |
+| The folder driver stays in development | `STORAGE_DRIVER=disk` is reported as a settings problem by a production build. Its links are HMAC-signed and expire; its files are served with `nosniff` and a sandbox policy, private ones with caching forbidden; its keys cannot leave the folder. | `storage/config.go`, `storage/disk.go` |
 
 ## Google login
 
@@ -254,6 +255,17 @@ and `auth/sessions.go`.
   that everyone may see.
 - R2's own behaviour is covered by a stand-in server written from the
   documentation, until the tests are run against a real bucket.
+- If an account is deleted while one of its uploads is in the middle of
+  being checked, and the cleanup pass runs in that same moment, an object the
+  check stores afterwards can be left in the bucket with no record. It holds
+  nothing anyone can reach through the site.
+- Adding the same file again while its first upload is still being checked
+  uploads it a second time.
+- An unfinished upload has 24 hours from its start; resuming does not extend
+  that.
+- A kind that accepts video accepts any file whose first bytes are a valid
+  video header, whatever follows. It is stored and served as that video
+  type, from the storage service's address.
 
 ## Reporting a problem
 

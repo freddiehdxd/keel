@@ -83,6 +83,9 @@ const staleCheck = 10 * time.Minute
 // read why.
 const refusedKeep = time.Hour
 
+// maxPublicBytes is the largest file a public kind may accept.
+const maxPublicBytes = 5 << 30
+
 // maxPictureBytes is the largest picture file that is read into memory to be
 // resized.
 const maxPictureBytes = 64 << 20
@@ -184,6 +187,9 @@ type Service struct {
 	// runs holds the checks running in this process, by row id.
 	runMu sync.Mutex
 	runs  map[int64]*run
+	// base is the context background checks run under; stop ends it.
+	base context.Context
+	stop context.CancelFunc
 }
 
 // run is a check in progress.
@@ -215,7 +221,9 @@ func New(pool *pgxpool.Pool, d Driver, log *slog.Logger, o Options) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{pool: pool, d: d, log: log, o: o, kinds: map[string]Kind{}, pictures: make(chan struct{}, 1), runs: map[int64]*run{}}
+	base, stop := context.WithCancel(context.Background())
+	return &Service{pool: pool, d: d, log: log, o: o, kinds: map[string]Kind{}, pictures: make(chan struct{}, 1), runs: map[int64]*run{},
+		base: base, stop: stop}
 }
 
 var (
@@ -243,6 +251,8 @@ func (s *Service) Register(k Kind) {
 		problem = "it is public but no public bucket is configured"
 	case k.DropOriginal && len(k.Variants) == 0:
 		problem = "DropOriginal needs Variants"
+	case k.Public && k.MaxSize > maxPublicBytes:
+		problem = "a public kind cannot accept files over 5 GiB: publishing is one copy request, and the storage service limits one request to that"
 	}
 	pictures := 0
 	for _, t := range k.Types {
@@ -302,8 +312,15 @@ func (s *Service) DiskHandler() http.Handler {
 }
 
 // Wait blocks until the checks running in the background have finished.
-// Call it when the server shuts down, after it has stopped taking requests.
+// At shutdown, after the server has stopped taking requests, give them a
+// moment with Wait and then call Stop.
 func (s *Service) Wait() { s.bg.Wait() }
+
+// Stop ends the checks running in the background, so that shutting down
+// never waits on the storage service. A check that is cut short decides
+// nothing: its upload goes back to waiting and can be completed again. The
+// service must not be used to complete uploads after Stop.
+func (s *Service) Stop() { s.stop() }
 
 // randomID returns 26 random characters: 128 bits in lower-case base32.
 func randomID() string {

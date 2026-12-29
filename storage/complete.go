@@ -154,7 +154,7 @@ func (s *Service) startCheck(ctx context.Context, rowID int64) *run {
 	go func() {
 		defer s.bg.Done()
 		// The check outlives the request that asked for it.
-		checkCtx, cancel := context.WithTimeout(context.Background(), staleCheck)
+		checkCtx, cancel := context.WithTimeout(s.base, staleCheck)
 		defer cancel()
 		s.check(checkCtx, job, rowID)
 		s.runMu.Lock()
@@ -172,6 +172,10 @@ func (s *Service) check(ctx context.Context, job *run, rowID int64) {
 		return
 	}
 	release := func() {
+		// Handing the row back must work even when the check was cut short
+		// by a shutdown, so it gets a short time of its own.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
 		if _, err := s.pool.Exec(ctx,
 			`update keel.files set status = 'pending', check_started_at = null where id = $1 and status = 'checking'`, r.id); err != nil {
 			s.log.Error("storage: an upload could not be handed back", "error", err.Error())

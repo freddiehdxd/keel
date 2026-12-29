@@ -301,6 +301,44 @@ func TestStartingUploadsIsRateLimited(t *testing.T) {
 	}
 }
 
+func TestAskingToCompleteIsRateLimited(t *testing.T) {
+	limiter := ratelimit.New(keeltest.NewRedis(t))
+	s := newSite(t, func(c *Config) { c.Limiter, c.CompletesPerHour = limiter, 3 })
+	var up beginOut
+	s.call(7, "POST", "/uploads", beginBody("doc", "a.pdf", pdf(300)), &up)
+	// Each of these makes the server ask the storage service for the parts,
+	// which costs money on R2. An account cannot do it without limit.
+	for i := 0; i < 3; i++ {
+		if status, _ := s.call(7, "POST", "/uploads/"+up.ID+"/complete", nil, nil); status != 200 {
+			t.Fatalf("complete %d: %d", i+1, status)
+		}
+	}
+	var out beginOut
+	status, h := s.call(7, "POST", "/uploads/"+up.ID+"/complete", nil, &out)
+	if status != 429 || out.Error.Code != "rate" || h.Get("Retry-After") == "" {
+		t.Errorf("the fourth complete in an hour: %d %+v", status, out.Error)
+	}
+	// Asking how far it has got costs nothing and is not limited.
+	if status, _ := s.call(7, "GET", "/uploads/"+up.ID, nil, nil); status != 200 {
+		t.Errorf("status after the limit: %d", status)
+	}
+}
+
+func TestRefusedUploadsAreLogged(t *testing.T) {
+	var logged bytes.Buffer
+	s := newSite(t, func(c *Config) { c.Log = slog.New(slog.NewTextHandler(&logged, nil)) })
+	s.call(7, "POST", "/uploads", beginBody("doc", "page.pdf", []byte("<html><script>alert(1)</script></html>")), nil)
+	line := logged.String()
+	for _, want := range []string{"upload refused", "owner=7", "kind=doc", "reason=type"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the log lacks %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "page.pdf") || strings.Contains(line, "alert") {
+		t.Errorf("the log holds what the visitor sent: %s", line)
+	}
+}
+
 func TestWithoutAnOwnerFunctionTheLoggedInAccountIsUsed(t *testing.T) {
 	s := newSite(t, func(c *Config) { c.Owner = nil })
 	// No auth middleware ran, so nobody is logged in.

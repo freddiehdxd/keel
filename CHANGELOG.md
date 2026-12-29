@@ -33,6 +33,8 @@ Until `v0.1.0` is tagged at the end of phase 10, anything may change.
   `R2_PUBLIC_URL`.
 - Example site: a members' files page with a profile picture and a file
   list, and the `check-storage` command.
+- `devkit`: `go run ./cmd/dev check-storage` runs a site's storage check
+  with the settings from `.env`.
 - Dependency: `golang.org/x/image` v0.49.0.
 
 ### Changed (phase 4)

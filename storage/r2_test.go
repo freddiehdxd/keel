@@ -116,6 +116,20 @@ func TestR2ErrorsNeverHoldTheSecret(t *testing.T) {
 	}
 }
 
+func TestR2AddressesAreLowerCasedForThePolicy(t *testing.T) {
+	d, err := NewR2(R2Config{Endpoint: "https://ABC123.R2.CloudflareStorage.com", AccessKeyID: "k", SecretAccessKey: "s",
+		Bucket: "b", PublicBucket: "p", PublicURL: "https://Files.Example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Policy()
+	// web.SecureHeaders refuses a source with capital letters, and would
+	// stop the site at start-up.
+	if p.Connect[0] != "https://abc123.r2.cloudflarestorage.com" || p.Image[1] != "https://files.example.com" {
+		t.Errorf("policy = %+v", p)
+	}
+}
+
 func TestR2Policy(t *testing.T) {
 	d, _ := NewR2(R2Config{Endpoint: "https://abc.eu.r2.cloudflarestorage.com/", AccessKeyID: "k", SecretAccessKey: "s",
 		Bucket: "b", PublicBucket: "p", PublicURL: "https://files.example.com/"})
