@@ -221,6 +221,17 @@
     var light = getComputedStyle(document.body).backgroundColor;
     one('keel-theme [data-keel-theme-value="dark"]').click();
     check('choosing dark sets data-theme', document.documentElement.getAttribute('data-theme') === 'dark');
+    if (CSS.supports('selector(:has(*))') && getComputedStyle(one('main')).display === 'flex') {
+      var start = theme.firstElementChild;
+      var chosen = theme.querySelector('[aria-pressed="true"]');
+      var distance = Math.abs(chosen.getBoundingClientRect().left - start.getBoundingClientRect().left);
+      var aligned = await until(function () {
+        var highlight = getComputedStyle(start, '::before');
+        return Math.abs(parseFloat(highlight.insetInlineStart) - distance) < 1 &&
+          Math.abs(parseFloat(highlight.width) - chosen.getBoundingClientRect().width) < 1;
+      }, 1000);
+      check('the theme highlight lands on the selected icon', aligned);
+    }
     var dark = getComputedStyle(document.body).backgroundColor;
     one('keel-theme [data-keel-theme-value="light"]').click();
     var forcedLight = getComputedStyle(document.body).backgroundColor;
@@ -300,6 +311,11 @@
     check('aria-expanded follows the menu', menuButton.getAttribute('aria-expanded') === 'true');
     var box = menu.getBoundingClientRect();
     var anchor = menuButton.getBoundingClientRect();
+    var origin = getComputedStyle(menu).transformOrigin.split(' ');
+    var centre = anchor.left + anchor.width / 2 - menu.offsetLeft;
+    check('the menu grows from the button on its top edge',
+      Math.abs(parseFloat(origin[0]) - Math.max(0, Math.min(centre, menu.offsetWidth))) <= 1 &&
+      parseFloat(origin[1]) === 0, origin);
     check('the menu sits under its button', Math.abs(box.top - anchor.bottom) < 12 && Math.abs(box.left - anchor.left) < 12,
       'menu ' + Math.round(box.left) + ',' + Math.round(box.top) + ' button ' + Math.round(anchor.left) + ',' + Math.round(anchor.bottom));
     var items = Array.prototype.slice.call(menu.querySelectorAll('[role="menuitem"]'));
@@ -310,6 +326,18 @@
     check('End moves to the last item', document.activeElement === items[items.length - 1]);
     key(menu, 'ArrowDown');
     check('ArrowDown wraps to the first item', document.activeElement === items[0]);
+    menuButton.scrollIntoView({ block: 'end', behavior: 'instant' });
+    var bottomAnchor = menuButton.getBoundingClientRect();
+    if (bottomAnchor.top > menu.offsetHeight + 16 && bottomAnchor.bottom + menu.offsetHeight > window.innerHeight) {
+      // Wait for the scroll handler to reposition the menu. Its old position
+      // in the middle of the screen is also above the button.
+      var flipped = await until(function () {
+        return Math.abs(menu.offsetTop + menu.offsetHeight - bottomAnchor.top) < 12;
+      }, 500);
+      var pivot = getComputedStyle(menu).transformOrigin.split(' ');
+      check('a menu above its button grows from its bottom edge',
+        flipped && Math.abs(parseFloat(pivot[1]) - menu.offsetHeight) < 1, pivot);
+    }
     menu.hidePopover();
     await until(function () { return menuButton.getAttribute('aria-expanded') === 'false'; }, 500);
     check('aria-expanded follows the menu closing', menuButton.getAttribute('aria-expanded') === 'false');

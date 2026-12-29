@@ -267,18 +267,58 @@
     }
   }
 
-  /* Fade at the position measured by keel-menu before the first paint. */
+  /* The three theme icons have equal widths. Size the highlight to the
+     first button and move it one button plus one gap per choice. */
+  keel-theme {
+    --theme-gap: 0.125rem;
+    gap: var(--theme-gap);
+    isolation: isolate;
+  }
+  keel-theme > button:first-child {
+    position: relative;
+  }
+  keel-theme:has(> [data-keel-theme-value="light"][aria-pressed="true"]) {
+    --theme-index: 1;
+  }
+  keel-theme:has(> [data-keel-theme-value="dark"][aria-pressed="true"]) {
+    --theme-index: 2;
+  }
+  keel-theme:has(> [aria-pressed="true"]) > button:first-child::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+    inset-block: 0;
+    inset-inline-start: calc(var(--theme-index, 0) * (100% + var(--theme-gap)));
+    width: 100%;
+    border-radius: inherit;
+    background-color: var(--keel-surface-raised);
+    box-shadow: var(--keel-shadow-control);
+    transition: inset-inline-start var(--keel-duration-base) var(--keel-ease-out);
+  }
+  @supports not selector(:has(*)) {
+    keel-theme > [aria-pressed="true"] {
+      background-color: var(--keel-surface-raised);
+      box-shadow: var(--keel-shadow-control);
+    }
+  }
+
+  /* keel-menu sets the origin on the edge facing the trigger. */
   [popover].keel-popover {
     opacity: 0;
+    transform: scale(0.97);
     transition:
       opacity var(--keel-duration-fast) ease-out,
+      transform var(--keel-duration-fast) var(--keel-ease-out),
       overlay var(--keel-duration-fast) allow-discrete,
       display var(--keel-duration-fast) allow-discrete;
   }
   [popover].keel-popover:popover-open {
     opacity: 1;
+    transform: none;
     @starting-style {
       opacity: 0;
+      transform: scale(0.97);
     }
   }
 

@@ -76,7 +76,7 @@ templ MenuSeparator() {
 // The choice is kept in their browser. It is rendered hidden and shown by
 // the script, because it can do nothing without it.
 templ ThemeSwitch() {
-	<keel-theme hidden class="inline-flex items-center gap-0.5 rounded-control border border-line bg-surface-sunken p-0.5" role="group" aria-label={ T(ctx, "ui.theme") }>
+	<keel-theme hidden class="inline-flex items-center rounded-control border border-line bg-surface-sunken p-0.5" role="group" aria-label={ T(ctx, "ui.theme") }>
 		@themeButton("system", IconMonitor, T(ctx, "ui.theme.system"))
 		@themeButton("light", IconSun, T(ctx, "ui.theme.light"))
 		@themeButton("dark", IconMoon, T(ctx, "ui.theme.dark"))
@@ -85,7 +85,7 @@ templ ThemeSwitch() {
 
 // themeButton is one choice of the theme switch.
 templ themeButton(value string, icon IconName, label string) {
-	<button type="button" data-keel-theme-value={ value } aria-pressed="false" aria-label={ label } class="inline-flex cursor-pointer items-center justify-center rounded-[calc(var(--keel-radius-control)-2px)] p-1.5 text-sm text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-pressed:bg-surface-raised aria-pressed:text-ink aria-pressed:shadow-control">
+	<button type="button" data-keel-theme-value={ value } aria-pressed="false" aria-label={ label } class="inline-flex cursor-pointer items-center justify-center rounded-[calc(var(--keel-radius-control)-2px)] p-1.5 text-sm text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-pressed:text-ink">
 		@Icon(icon)
 	</button>
 }

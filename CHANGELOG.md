@@ -50,6 +50,9 @@ their own **Breaking** heading in the release that makes them.
 
 ### Changed (`ui`: fixes from a UX audit of the kitchen sink)
 
+- The highlight in `ui.ThemeSwitch` slides to the selected icon. A `ui.Menu`
+  opens from the edge closest to its button, including when it opens above
+  the button. Both changes respect reduced motion.
 - A request that gets no answer (a lost connection, a timeout) now shows an
   error toast; before, it failed without a word. The text is the new message
   `ui.error.network`, which a site with its own language must translate.

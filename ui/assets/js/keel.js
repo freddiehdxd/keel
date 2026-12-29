@@ -405,6 +405,9 @@
       if (top + height > window.innerHeight - edge && button.top - gap - height >= edge) {
         top = button.top - gap - height;
       }
+      // Grow from the button's centre, even when a viewport edge shifts the list.
+      var origin = Math.max(0, Math.min(width, button.left + button.width / 2 - left));
+      style.transformOrigin = Math.round(origin) + 'px ' + (top < button.top ? 'bottom' : 'top');
       style.left = Math.round(left) + 'px';
       style.top = Math.round(top) + 'px';
     }
