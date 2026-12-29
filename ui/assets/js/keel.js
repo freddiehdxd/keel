@@ -39,13 +39,31 @@
   //
   // Any element with data-keel-open="ID" opens it; any element inside it with
   // data-keel-close closes it, as do Escape and a click on the backdrop. The
-  // browser traps focus inside an open <dialog> and returns it to the opener.
+  // browser traps focus inside an open <dialog>. Focus goes back to the
+  // control that opened it when it closes; the browser does that only when
+  // the control had focus, and a click does not focus a button everywhere.
 
-  function openDialog(dialog) {
+  var openers = new WeakMap();
+
+  function openDialog(dialog, opener) {
     if (dialog instanceof HTMLDialogElement && !dialog.open) {
+      if (opener) {
+        openers.set(dialog, opener);
+      }
       dialog.showModal();
     }
   }
+
+  // "close" does not bubble, so it is caught on the way down.
+  document.addEventListener('close', function (event) {
+    var opener = openers.get(event.target);
+    if (opener) {
+      openers.delete(event.target);
+      if (opener.isConnected) {
+        opener.focus();
+      }
+    }
+  }, true);
 
   document.addEventListener('click', function (event) {
     var opener = closest(event.target, '[data-keel-open]');
@@ -53,7 +71,7 @@
       var target = document.getElementById(opener.getAttribute('data-keel-open'));
       if (target instanceof HTMLDialogElement) {
         event.preventDefault();
-        openDialog(target);
+        openDialog(target, opener);
       }
       return;
     }

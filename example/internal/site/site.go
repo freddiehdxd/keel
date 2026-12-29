@@ -27,6 +27,7 @@ import (
 	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/ui/kitchensink"
 	"github.com/freddiehdxd/keel/web"
 
 	"github.com/freddiehdxd/keel-starter/assets"
@@ -242,7 +243,7 @@ func (a *App) Routes() http.Handler {
 
 		// Development only. In a production build these calls do nothing:
 		// the code behind them is not compiled in.
-		authweb.MountLooks(r, a.Env, accounts)
+		kitchensink.Mount(r, a.Env, a.page)
 		devmode.MountMail(r, a.Env, a.Capture, a.Assets.Path(Stylesheet))
 		devmode.Mount(r, a.Env, a.ReloadFile)
 	})

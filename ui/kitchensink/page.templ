@@ -1,0 +1,497 @@
+package kitchensink
+
+import (
+	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/web"
+)
+
+// document is the whole kitchen sink page.
+templ document(p ui.Page, v view) {
+	@ui.Base(p) {
+		<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-control focus:bg-surface-raised focus:px-4 focus:py-2 focus:text-sm focus:shadow-pop">Skip to content</a>
+		<header class="sticky top-0 z-30 border-b border-line bg-surface-raised">
+			<div class="mx-auto flex h-14 w-full max-w-7xl items-center gap-4 px-4 sm:px-6">
+				<a href={ templ.URL(Path) } class="text-base font-semibold tracking-tight text-ink">Kitchen sink</a>
+				@ui.Badge(ui.BadgeNotice) {
+					Development only
+				}
+				<div class="ml-auto flex items-center gap-3">
+					<a href="/" class="text-sm font-medium text-ink-muted hover:text-ink">Back to the site</a>
+					@ui.ThemeSwitch()
+				</div>
+			</div>
+		</header>
+		<div class="mx-auto flex w-full max-w-7xl gap-10 px-4 py-8 sm:px-6 lg:py-12">
+			<nav aria-label="Sections" class="sticky top-24 hidden h-fit w-48 shrink-0 lg:block">
+				<ul class="flex flex-col gap-1 border-l border-line">
+					for _, s := range sections {
+						<li>
+							<a href={ templ.SafeURL("#" + s.ID) } class="-ml-px block border-l border-transparent py-1 pl-4 text-sm text-ink-muted hover:border-line-strong hover:text-ink">{ s.Title }</a>
+						</li>
+					}
+				</ul>
+			</nav>
+			<main id="main" class="flex min-w-0 flex-1 flex-col gap-16">
+				<div class="flex flex-col gap-3">
+					<h1 class="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Every Keel component</h1>
+					<p class="max-w-2xl text-base text-ink-muted">
+						Each part is shown in every kind and state. Change a token in assets/css/theme.css and this page shows the result.
+						The switch at the top right changes the theme of the whole page; the paired boxes show light and dark side by side.
+					</p>
+				</div>
+				@colours()
+				@buttons()
+				@forms(v)
+				@feedback()
+				@overlays()
+				@navigation()
+				@tableSection(v)
+				@layoutSection()
+				@errorSection()
+			</main>
+		</div>
+		<div id="sink-modal-slot"></div>
+		if v.SelfTest {
+			<pre id="selftest-result" hidden class="mx-auto mb-12 w-full max-w-7xl overflow-x-auto rounded-card border border-line bg-surface-raised p-5 font-mono text-xs text-ink"></pre>
+			<script src={ p.Assets.Path("dev/selftest.js") } defer nonce={ web.Nonce(ctx) }></script>
+		}
+	}
+}
+
+// part is one section of the page.
+templ part(id, title, lead string) {
+	<section id={ id } class="flex scroll-mt-24 flex-col gap-6">
+		<div class="flex flex-col gap-1 border-b border-line pb-3">
+			<h2 class="text-xl font-semibold tracking-tight text-ink">{ title }</h2>
+			<p class="max-w-2xl text-sm text-ink-muted">{ lead }</p>
+		</div>
+		{ children... }
+	</section>
+}
+
+// example is one thing shown, with a line on when to use it.
+templ example(title, note string) {
+	<div class="flex flex-col gap-3">
+		<div>
+			<h3 class="text-sm font-semibold text-ink">{ title }</h3>
+			if note != "" {
+				<p class="text-sm text-ink-muted">{ note }</p>
+			}
+		</div>
+		{ children... }
+	</div>
+}
+
+// both shows its children twice: in light and in dark. Only for content
+// without ids, since everything appears twice.
+templ both() {
+	<div class="grid gap-3 xl:grid-cols-2">
+		<div data-theme="light" class="flex flex-wrap items-start gap-3 rounded-card border border-line bg-surface p-5 text-ink">
+			{ children... }
+		</div>
+		<div data-theme="dark" class="flex flex-wrap items-start gap-3 rounded-card border border-line bg-surface p-5 text-ink">
+			{ children... }
+		</div>
+	</div>
+}
+
+// stack lays its children out in a column inside a box of both().
+templ stack() {
+	<div class="flex w-full flex-col gap-3">
+		{ children... }
+	</div>
+}
+
+templ colours() {
+	@part("colours", "Colours", "Every colour comes from a token, written once with its light and dark value. A site overrides tokens in theme.css.") {
+		@both() {
+			<ul class="grid w-full grid-cols-2 gap-3 sm:grid-cols-3">
+				for _, s := range swatches {
+					<li class="flex items-center gap-2">
+						<span class={ "size-8 shrink-0 rounded-control border border-line-strong " + s.Class }></span>
+						<span class="font-mono text-xs text-ink-muted">{ s.Name }</span>
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+templ buttons() {
+	@part("buttons", "Buttons", "One primary action per screen. Secondary for the alternative, danger for anything that destroys, quiet for low-key actions.") {
+		@example("Kinds", "") {
+			@both() {
+				@ui.Button(ui.ButtonProps{Type: "button"}) {
+					Save changes
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary}) {
+					Cancel
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonDanger}) {
+					Delete account
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonQuiet}) {
+					Skip
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Attrs: templ.Attributes{"disabled": true}}) {
+					Disabled
+				}
+				@ui.LinkButton("#buttons", ui.ButtonSecondary, false) {
+					A link as a button
+				}
+				@ui.TextLink("#buttons") {
+					A text link
+				}
+			}
+		}
+		@example("Loading", "The spinner shows, and the button is disabled, while its request is in flight. Press it.") {
+			<div class="flex flex-wrap gap-3">
+				@ui.Button(ui.ButtonProps{Type: "button", Loading: true, Attrs: templ.Attributes{"hx-post": Path + "/slow", "hx-swap": "none", "hx-disable": "this"}}) {
+					Save and wait
+				}
+			</div>
+		}
+		@example("Full width", "For the one action of a narrow form.") {
+			<div class="max-w-sm">
+				@ui.Button(ui.ButtonProps{Type: "button", Full: true}) {
+					Continue
+				}
+			</div>
+		}
+	}
+}
+
+templ forms(v view) {
+	@part("forms", "Form controls", "Every control has a visible label. Help text sits under the label; the error sits under the control and is read out with it.") {
+		@example("A form that answers through htmx", "Send it empty: the server answers 422 with the form and its problems. Fill it in: the form clears and a toast confirms.") {
+			@ui.Card() {
+				@sampleForm(v.Form)
+			}
+		}
+		@example("States", "Plain, with help text, and with an error.") {
+			<div class="grid gap-6 md:grid-cols-3">
+				@ui.Field(ui.FieldProps{Name: "s-plain", Label: "Full name", Autocomplete: "name"})
+				@ui.Field(ui.FieldProps{Name: "s-hint", Label: "Password", Type: "password", Hint: "At least 10 characters."})
+				@ui.Field(ui.FieldProps{Name: "s-error", Label: "Email address", Type: "email", Value: "ana@", Error: "Enter a complete email address."})
+			</div>
+		}
+	}
+}
+
+// sampleForm is the form of the htmx example. It replaces itself with the
+// server's answer.
+templ sampleForm(f formView) {
+	<form id="sink-form" class="flex flex-col gap-5" method="post" action={ templ.URL(Path + "/form") } hx-post={ Path + "/form" } hx-target="this" hx-swap="outerHTML" hx-disable="find button" novalidate>
+		if len(f.Errors) > 0 {
+			@ui.AlertTitled(ui.AlertError, "The invitation was not sent") {
+				Fix the fields marked below and send it again.
+			}
+		}
+		<div class="grid gap-5 sm:grid-cols-2">
+			@ui.Field(ui.FieldProps{Name: "name", Label: "Name", Value: f.Name, Error: f.Errors["name"], Autocomplete: "name"})
+			@ui.Field(ui.FieldProps{Name: "email", Label: "Email address", Type: "email", Value: f.Email, Error: f.Errors["email"], Hint: "We send the invitation here."})
+		</div>
+		@ui.Select(ui.SelectProps{Name: "plan", Label: "Plan", Value: f.Plan, Placeholder: "Choose a plan", Options: planOptions, Error: f.Errors["plan"]})
+		@ui.RadioGroup(ui.RadioProps{Name: "size", Legend: "Team size", Value: f.Size, Options: sizeOptions, Error: f.Errors["size"]})
+		@ui.Textarea(ui.TextareaProps{Name: "about", Label: "A note for them", Value: f.About, Hint: "Optional. Up to 200 characters.", Error: f.Errors["about"], Rows: 3})
+		@ui.Checkbox("terms", "Send me a copy", f.Terms)
+		<div>
+			@ui.Button(ui.ButtonProps{Loading: true}) {
+				Send invitation
+			}
+		</div>
+	</form>
+}
+
+templ feedback() {
+	@part("feedback", "Feedback", "Alerts sit in the page. Toasts appear over it and leave by themselves, except errors. Badges label a status.") {
+		@example("Alerts", "") {
+			@both() {
+				@stack() {
+					@ui.Alert(ui.AlertNotice) {
+						A new version of the terms takes effect on 1 March.
+					}
+					@ui.Alert(ui.AlertSuccess) {
+						Your email address is confirmed.
+					}
+					@ui.Alert(ui.AlertWarning) {
+						Your card expires next month.
+					}
+					@ui.Alert(ui.AlertError) {
+						That password is not correct. Try again.
+					}
+					@ui.AlertTitled(ui.AlertError, "The payment did not go through") {
+						Your bank declined the charge. Try another card.
+					}
+				}
+			}
+		}
+		@example("Badges and spinner", "") {
+			@both() {
+				@ui.Badge(ui.BadgeNeutral) {
+					Draft
+				}
+				@ui.Badge(ui.BadgeSuccess) {
+					Paid
+				}
+				@ui.Badge(ui.BadgeNotice) {
+					Processing
+				}
+				@ui.Badge(ui.BadgeWarning) {
+					Past due
+				}
+				@ui.Badge(ui.BadgeDanger) {
+					Failed
+				}
+				<span class="text-ink-muted">
+					@ui.Spinner()
+				</span>
+			}
+		}
+		@example("Toasts", "Each button sends an htmx request; the server answers with a message, which shows as a toast.") {
+			<div class="flex flex-wrap gap-3">
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-toast", "hx-post": Path + "/toast?kind=success", "hx-swap": "none"}}) {
+					Success
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"hx-post": Path + "/toast?kind=notice", "hx-swap": "none"}}) {
+					Notice
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"hx-post": Path + "/toast?kind=warning", "hx-swap": "none"}}) {
+					Warning
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"hx-post": Path + "/toast?kind=error", "hx-swap": "none"}}) {
+					Error
+				}
+			</div>
+		}
+		@example("A request that fails", "The server answers 500. The page stays as it was and a toast says what happened.") {
+			<div id="st-fail-target" class="flex flex-wrap items-center gap-3">
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-fail", "hx-post": Path + "/fail", "hx-target": "#st-fail-target"}}) {
+					Break something
+				}
+				<span class="text-sm text-ink-muted">This line must still be here afterwards.</span>
+			</div>
+		}
+		@example("Empty state", "What a list shows when it has nothing in it: what is missing and the one action that fills it.") {
+			@ui.EmptyState(ui.EmptyProps{Title: "No videos yet", Body: "Upload your first video and it will show up here."}) {
+				@ui.LinkButton("#feedback", ui.ButtonPrimary, false) {
+					Upload a video
+				}
+			}
+		}
+	}
+}
+
+templ overlays() {
+	@part("overlays", "Modal, menu, confirm", "A modal is for a short task that should not lose your place. A menu holds a few actions. Destructive actions ask first.") {
+		@example("Modal", "Opens over the page. Escape, the close button and a click outside all close it; focus returns to the button.") {
+			<div class="flex flex-wrap gap-3">
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: mergeAttrs(ui.OpenModal("sink-modal"), templ.Attributes{"id": "st-modal-open"})}) {
+					Invite someone
+				}
+				@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: templ.Attributes{"id": "st-modal-load", "hx-get": Path + "/modal", "hx-target": "#sink-modal-slot", "hx-swap": "innerHTML"}}) {
+					Load a modal from the server
+				}
+			</div>
+			@ui.Modal(ui.ModalProps{ID: "sink-modal", Title: "Invite someone", Footer: modalFooter()}) {
+				<div class="flex flex-col gap-4">
+					<p class="text-sm text-ink-muted">They get an email with a link to join your team.</p>
+					@ui.Field(ui.FieldProps{Name: "invite-email", Label: "Email address", Type: "email"})
+				</div>
+			}
+		}
+		@example("Dropdown menu", "Opens under its button. Arrow keys move through it; Escape closes it.") {
+			<div class="flex flex-wrap items-center gap-6">
+				@ui.Menu(ui.MenuProps{ID: "sink-menu", Label: "Options"}) {
+					@ui.MenuLink("#overlays") {
+						Edit
+					}
+					@ui.MenuLink("#overlays") {
+						Duplicate
+					}
+					@ui.MenuSeparator()
+					@ui.MenuButton(Path + "/toast?kind=notice") {
+						Archive
+					}
+				}
+				@ui.Menu(ui.MenuProps{ID: "sink-menu-user", Label: "Account menu", AlignEnd: true, Trigger: ui.Icon(ui.IconUser)}) {
+					@ui.MenuLink("#overlays") {
+						Account
+					}
+					@ui.MenuButton(Path + "/toast?kind=notice") {
+						Log out
+					}
+				}
+			</div>
+		}
+		@example("Confirm before a destructive action", "Remove asks first. Cancel keeps the row; Continue sends the request and the row fades out.") {
+			<ul id="sink-people" class="flex max-w-md flex-col divide-y divide-line rounded-card border border-line bg-surface-raised">
+				for _, m := range members[:3] {
+					<li class="flex items-center justify-between gap-4 px-4 py-3">
+						<span class="text-sm text-ink">{ m.Name }</span>
+						@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonQuiet, Attrs: templ.Attributes{
+							"data-st-delete": true,
+							"hx-post":        removeURL(m.Name),
+							"hx-confirm":     "Remove " + m.Name + " from the team?",
+							"hx-target":      "closest li",
+							"hx-swap":        ui.SwapOut,
+						}}) {
+							Remove
+						}
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// modalFooter is the actions of the sample modal.
+templ modalFooter() {
+	@ui.Button(ui.ButtonProps{Type: "button", Kind: ui.ButtonSecondary, Attrs: ui.CloseModal()}) {
+		Cancel
+	}
+	@ui.Button(ui.ButtonProps{Type: "button", Attrs: ui.CloseModal()}) {
+		Send invitation
+	}
+}
+
+// loadedModal is the modal the server sends for the "load a modal" example.
+templ loadedModal(at string) {
+	@ui.Modal(ui.ModalProps{ID: "sink-modal-loaded", Title: "Loaded from the server", AutoOpen: true, Remove: true}) {
+		<p class="text-sm text-ink-muted">This dialog was rendered by the server at { at } and opened as soon as it arrived. Closing it removes it from the page.</p>
+	}
+}
+
+templ navigation() {
+	@part("navigation", "Navigation", "Tabs switch panels in place. Link tabs, breadcrumbs and pagination are ordinary links.") {
+		@example("Tabs", "Arrow keys move between tabs. Without scripts the panels all show, one under another.") {
+			@ui.Tabs(ui.TabsProps{Label: "Sample settings", Tabs: []ui.Tab{
+				{ID: "sink-tab-profile", Label: "Profile", Content: tabText("Your name and picture, as other people see them.")},
+				{ID: "sink-tab-security", Label: "Security", Content: tabText("Your password, two-step login and active sessions.")},
+				{ID: "sink-tab-billing", Label: "Billing", Content: tabText("Your plan, invoices and payment method.")},
+			}})
+		}
+		@example("Link tabs", "Each tab is its own address; the server marks the current one.") {
+			@ui.NavTabs("Team sections", []ui.NavItem{{Label: "Overview", Href: "#navigation", Current: true}, {Label: "Members", Href: "#navigation"}, {Label: "Settings", Href: "#navigation"}})
+		}
+		@example("Breadcrumbs", "") {
+			@ui.Breadcrumbs([]ui.NavItem{{Label: "Home", Href: "/"}, {Label: "Videos", Href: "#navigation"}, {Label: "Holiday 2026", Current: true}})
+		}
+	}
+}
+
+// tabText is the content of a sample tab panel.
+templ tabText(s string) {
+	<p class="text-sm text-ink-muted">{ s }</p>
+}
+
+templ tableSection(v view) {
+	@part("table", "Table and pagination", "Column headings sort; the pages are links. With htmx only the table is replaced; without scripts the page reloads.") {
+		@memberTable(v)
+	}
+}
+
+// memberTable is the sample table with its pagination. htmx replaces the
+// whole of it when a heading or a page is clicked.
+templ memberTable(v view) {
+	<div id="sink-table" class="flex flex-col gap-4" { tableAttrs... }>
+		@ui.Table("Team members") {
+			@ui.THead() {
+				@ui.Tr() {
+					@ui.SortTh("Name", "name", v.Sort, v.sortHref("name"))
+					@ui.SortTh("Email", "email", v.Sort, v.sortHref("email"))
+					@ui.SortTh("Plan", "plan", v.Sort, v.sortHref("plan"))
+					@ui.Th() {
+						Status
+					}
+				}
+			}
+			@ui.TBody() {
+				for _, m := range v.Rows {
+					@ui.Tr() {
+						@ui.Td() {
+							<span class="font-medium" data-st-name>{ m.Name }</span>
+						}
+						@ui.Td() {
+							<span class="text-ink-muted">{ m.Email }</span>
+						}
+						@ui.Td() {
+							{ m.Plan }
+						}
+						@ui.Td() {
+							@ui.Badge(statusBadge(m.Status)) {
+								{ m.Status }
+							}
+						}
+					}
+				}
+			}
+		}
+		@ui.Pagination(v.Pager, v.pageHref)
+	</div>
+}
+
+templ layoutSection() {
+	@part("layout", "Layout", "The frame around every page. A site fills in its own name, links and footer once.") {
+		@example("Navbar", "On a narrow window the links fold into a menu that opens without scripts.") {
+			<div class="overflow-hidden rounded-card border border-line">
+				@ui.Navbar(ui.NavbarProps{
+					Brand: "Example",
+					Links: []ui.NavItem{{Label: "Home", Href: "#layout", Current: true}, {Label: "Pricing", Href: "#layout"}, {Label: "Docs", Href: "#layout"}},
+					End:   navEnd(),
+				})
+			</div>
+		}
+		@example("Page header", "") {
+			@ui.PageHeader("Videos", "Everything you have uploaded, newest first.") {
+				@ui.LinkButton("#layout", ui.ButtonPrimary, false) {
+					Upload a video
+				}
+			}
+		}
+		@example("Card", "") {
+			<div class="max-w-md">
+				@ui.Card() {
+					<h3 class="text-base font-semibold text-ink">Pro plan</h3>
+					<p class="mt-1 text-sm text-ink-muted">Renews on 1 March. You can cancel at any time.</p>
+				}
+			</div>
+		}
+		@example("Footer", "") {
+			<div class="overflow-hidden rounded-card border border-line">
+				@ui.Footer(ui.FooterProps{
+					Columns: []ui.FooterColumn{
+						{Title: "Product", Links: []ui.NavItem{{Label: "Pricing", Href: "#layout"}, {Label: "Changelog", Href: "#layout"}}},
+						{Title: "Company", Links: []ui.NavItem{{Label: "About", Href: "#layout"}, {Label: "Contact", Href: "#layout"}}},
+						{Title: "Legal", Links: []ui.NavItem{{Label: "Terms", Href: "#layout"}, {Label: "Privacy", Href: "#layout"}}},
+					},
+					Note: "© 2026 Example Ltd. All rights reserved.",
+				})
+			</div>
+		}
+	}
+}
+
+// navEnd is the right-hand side of the sample navbar.
+templ navEnd() {
+	@ui.LinkButton("#layout", ui.ButtonQuiet, false) {
+		Log in
+	}
+	@ui.LinkButton("#layout", ui.ButtonPrimary, false) {
+		Sign up
+	}
+}
+
+templ errorSection() {
+	@part("errors", "Error pages", "Every refusal Keel makes shows as one of these, in the site's look. Each link opens the real page with its real status.") {
+		<ul class="flex flex-wrap gap-3">
+			for _, status := range errorStatuses {
+				<li>
+					@ui.LinkButton(Path + "/error?status=" + statusText(status), ui.ButtonSecondary, false) {
+						{ statusText(status) }
+					}
+				</li>
+			}
+		</ul>
+	}
+}

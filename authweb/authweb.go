@@ -162,8 +162,8 @@ type formView struct {
 	Token         string
 	SiteKey       string
 	Google        bool
-	// Autofocus puts the cursor in the form's first field. It is off on the
-	// looks page, where the form is a sample far down the page.
+	// Autofocus puts the cursor in the form's first field. Leave it off
+	// where the form is not the main thing on the page.
 	Autofocus bool
 }
 
