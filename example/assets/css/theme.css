@@ -1,0 +1,11 @@
+/*
+ * This site's theme. It is the one file where a site changes how Keel looks:
+ * override any --keel-* token here and every Keel component follows.
+ *
+ * Example:
+ *
+ *   :root {
+ *     --keel-accent: #0f766e;
+ *     --keel-radius: 0.75rem;
+ *   }
+ */

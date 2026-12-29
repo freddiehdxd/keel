@@ -1,0 +1,50 @@
+package site
+
+import "github.com/freddiehdxd/keel/ui"
+
+// homePage is the hello-world page: server-rendered with templ, styled with
+// Tailwind, and made interactive by one htmx request.
+templ homePage(p ui.Page) {
+	@ui.Base(p) {
+		<main class="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center gap-8 px-6 py-16">
+			<div class="flex flex-col gap-3">
+				<p class="text-sm font-medium tracking-wide text-accent uppercase">Keel starter</p>
+				<h1 class="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
+					Go, templ, Tailwind and htmx. No Node.
+				</h1>
+				<p class="text-lg text-ink-muted text-pretty">
+					This page was rendered on the server by a single Go binary. The button below asks
+					the server for a piece of HTML, and htmx swaps it into the page.
+				</p>
+			</div>
+			<div class="flex flex-col gap-4 rounded-keel border border-line bg-surface-raised p-6">
+				<div id="greeting" class="min-h-14 text-ink-muted" aria-live="polite">
+					Nothing loaded yet.
+				</div>
+				<div>
+					<button
+						type="button"
+						class="inline-flex cursor-pointer items-center rounded-keel bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+						hx-get="/fragments/greeting"
+						hx-target="#greeting"
+						hx-swap="innerHTML"
+					>
+						Ask the server
+					</button>
+				</div>
+			</div>
+			<p class="text-sm text-ink-muted">
+				Edit <code class="rounded bg-surface-raised px-1 py-0.5 font-mono text-ink">internal/site/home.templ</code>
+				and save: the page reloads by itself.
+			</p>
+		</main>
+	}
+}
+
+// greetingFragment is the HTML the button loads.
+templ greetingFragment(d greetingData) {
+	<p class="text-lg font-medium text-ink">{ d.Body }</p>
+	<p class="text-sm text-ink-muted">
+		Answered by Postgres { d.PostgresVersion } at { d.At.Format("15:04:05") }.
+	</p>
+}

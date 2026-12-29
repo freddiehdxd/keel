@@ -1,0 +1,13 @@
+/*
+ * The site's Tailwind entry file. The dev runner compiles it to
+ * assets/static/css/site.css.
+ *
+ * Order matters:
+ *   1. Tailwind itself.
+ *   2. Keel's design tokens and the location of Keel's components, generated
+ *      by the dev runner into .keel/keel.css.
+ *   3. This site's theme, which overrides any token.
+ */
+@import "tailwindcss";
+@import "../../.keel/keel.css";
+@import "./theme.css";

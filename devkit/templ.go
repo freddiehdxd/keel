@@ -24,7 +24,30 @@ const templVersionPrefix = "// templ: version:"
 // generator is run with "go run module@version", which keeps its own
 // dependencies out of the site's go.mod; Go verifies the download against its
 // checksum database.
+//
+// templ stamps each generated file with its template's path relative to the
+// folder the generator ran in, so every module is always generated from its
+// own root: dir first, then each Go module nested inside dir, from that
+// module's root and at that module's templ version. The output is therefore
+// the same whichever folder generation was started from.
 func Generate(ctx context.Context, dir string) error {
+	if err := generateModule(ctx, dir); err != nil {
+		return err
+	}
+	nested, err := nestedTemplModules(dir)
+	if err != nil {
+		return err
+	}
+	for _, n := range nested {
+		if err := Generate(ctx, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// generateModule runs the generator once, in dir.
+func generateModule(ctx context.Context, dir string) error {
 	version, err := ModuleVersion(ctx, dir, TemplModule)
 	if err != nil {
 		return err
@@ -36,9 +59,61 @@ func Generate(ctx context.Context, dir string) error {
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("templ generate: %w\n%s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("templ generate in %s: %w\n%s", dir, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// nestedTemplModules returns the roots of Go modules directly nested inside
+// root that contain .templ files. Modules nested deeper are found when
+// Generate recurses.
+func nestedTemplModules(root string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() || path == root {
+			return nil
+		}
+		if skipDir(d.Name()) {
+			return filepath.SkipDir
+		}
+		if _, err := os.Stat(filepath.Join(path, "go.mod")); err != nil {
+			return nil
+		}
+		has, err := hasTemplFiles(path)
+		if err != nil {
+			return err
+		}
+		if has {
+			out = append(out, path)
+		}
+		return filepath.SkipDir
+	})
+	return out, err
+}
+
+// hasTemplFiles reports whether any .templ file exists under root.
+func hasTemplFiles(root string) (bool, error) {
+	found := false
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && skipDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".templ") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 // skipDir reports whether a directory is never searched for source files.

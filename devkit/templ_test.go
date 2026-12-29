@@ -1,6 +1,7 @@
 package devkit
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,5 +75,62 @@ func TestCheckTemplVersionsStopsAtNestedModule(t *testing.T) {
 	}
 	if err := CheckTemplVersions(dir, "v0.3.1118"); err != nil {
 		t.Fatalf("a nested module has its own templ version and must not be checked: %v", err)
+	}
+}
+
+// templ stamps each generated file with its template's path relative to the
+// folder the generator ran in. Generating must therefore always happen from a
+// module's own root, or the committed output would depend on who ran it.
+func TestGenerateUsesModuleRelativePathsForNestedModules(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the real templ generator")
+	}
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const gomod = "\n\ngo 1.27.0\n\nrequire github.com/a-h/templ v0.3.1118\n"
+	write("go.mod", "module example.com/outer"+gomod)
+	write("ui/a.templ", "package ui\n\ntempl A(name string) {\n\t<p>{ name }</p>\n}\n")
+	write("site/go.mod", "module example.com/inner"+gomod)
+	write("site/pages/b.templ", "package pages\n\ntempl B(name string) {\n\t<p>{ name }</p>\n}\n")
+	write("tools/go.mod", "module example.com/tools\n\ngo 1.27.0\n") // no templ here: must be left alone
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "-mod=mod")
+
+	if err := Generate(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	a, err := os.ReadFile(filepath.Join(root, "ui", "a_templ.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "site", "pages", "b_templ.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(a), "`ui/a.templ`") {
+		t.Errorf("outer module's file is not stamped relative to its module root:\n%s", a)
+	}
+	if strings.Contains(string(b), "site/pages/b.templ") || !strings.Contains(string(b), "`pages/b.templ`") {
+		t.Errorf("nested module's file must be stamped relative to its own root (pages/b.templ)")
+	}
+
+	// Generating the nested module on its own must give the identical file.
+	if err := Generate(context.Background(), filepath.Join(root, "site")); err != nil {
+		t.Fatal(err)
+	}
+	again, err := os.ReadFile(filepath.Join(root, "site", "pages", "b_templ.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != string(b) {
+		t.Error("generated code differs depending on which folder generation started from")
 	}
 }

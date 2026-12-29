@@ -1,0 +1,10 @@
+# Local settings and secrets. Never commit these.
+.env
+.env.local
+
+# Build output
+bin/
+.keel/
+
+# Built by the dev runner from assets/css/site.css
+assets/static/css/site.css

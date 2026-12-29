@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -140,4 +141,24 @@ func dropDatabase(ctx context.Context, admin *pgx.Conn, name string) error {
 	}
 	_, err := admin.Exec(ctx, "drop database if exists "+pgx.Identifier{name}.Sanitize()+" with (force)")
 	return err
+}
+
+// DatabaseURL returns a connection URL for the test database behind pool, for
+// tests that start a separate process (such as a built server binary) against
+// it. KEEL_TEST_DATABASE_URL must be in URL form (postgres://...).
+func DatabaseURL(t testing.TB, pool *pgxpool.Pool) string {
+	t.Helper()
+	u, err := url.Parse(os.Getenv(DatabaseURLKey))
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		t.Fatalf("%s must be a postgres:// URL for this test", DatabaseURLKey)
+	}
+	var name string
+	if err := pool.QueryRow(context.Background(), `select current_database()`).Scan(&name); err != nil {
+		t.Fatalf("read test database name: %v", err)
+	}
+	if err := checkTestDBName(name); err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	return u.String()
 }
