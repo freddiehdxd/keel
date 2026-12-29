@@ -73,12 +73,13 @@ func (s *Service) lookup(ctx context.Context, raw string) (*Token, *auth.User, e
 	// made of, so that what a handler sees is what a session would give it.
 	err := s.pool.QueryRow(ctx, `
 		select t.id, t.user_id, t.name, t.prefix, t.scopes, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.token_hash,
-		       u.email, u.role, u.suspended_at is not null, u.password_hash is not null, u.google_sub is not null, u.created_at
+		       u.email, u.role, u.suspended_at is not null, u.password_hash is not null, u.google_sub is not null, u.created_at,
+		       exists (select 1 from keel.two_factor f where f.user_id = u.id and f.confirmed_at is not null)
 		from keel.api_tokens t
 		join keel.users u on u.id = t.user_id
 		where t.token_hash = $1`, hash).Scan(
 		&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Scopes, &t.CreatedAt, &lastUsed, &expires, &revoked, &stored,
-		&u.Email, &role, &suspended, &u.HasPassword, &u.GoogleLinked, &u.CreatedAt)
+		&u.Email, &role, &suspended, &u.HasPassword, &u.GoogleLinked, &u.CreatedAt, &u.TwoFactor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, errNoToken
 	}

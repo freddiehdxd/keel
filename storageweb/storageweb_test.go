@@ -429,3 +429,39 @@ func TestSizesAndTypeListsReadNaturally(t *testing.T) {
 		t.Errorf("typeList(PDF) = %q", got)
 	}
 }
+
+// countingRouter notes every pattern mounted on it.
+type countingRouter struct{ patterns []string }
+
+func (c *countingRouter) Method(method, pattern string, _ http.Handler) {
+	c.patterns = append(c.patterns, method+" "+pattern)
+}
+
+func TestASecondMountCanLeaveOutTheDiskRoutes(t *testing.T) {
+	disk, err := storage.NewDisk(t.TempDir(), storage.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := storage.New(keeltest.NewDB(t, storage.Migrations), disk, nil, storage.Options{})
+	t.Cleanup(files.Wait)
+	var first, second countingRouter
+	Mount(&first, Config{Files: files})
+	Mount(&second, Config{Files: files, Path: "/api/v1/uploads", NoDisk: true})
+	has := func(r countingRouter, part string) bool {
+		for _, p := range r.patterns {
+			if strings.Contains(p, part) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(first, storage.DiskPath+"/part") {
+		t.Error("the first mount does not serve the disk stand-in")
+	}
+	if has(second, storage.DiskPath) {
+		t.Errorf("the second mount serves the disk stand-in again: %v", second.patterns)
+	}
+	if !has(second, "/api/v1/uploads/{id}/complete") {
+		t.Errorf("the second mount lacks the upload endpoints: %v", second.patterns)
+	}
+}

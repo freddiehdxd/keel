@@ -62,6 +62,10 @@ type Config struct {
 	// storage service, which R2 bills for. Default 600: an upload needs one,
 	// and a few more when parts went missing.
 	CompletesPerHour int
+	// NoDisk leaves out the disk driver's stand-in routes. Set it on a
+	// second mount of the endpoints (for an API beside the HTML site): the
+	// stand-in is served once, by the first mount.
+	NoDisk bool
 }
 
 type handler struct {
@@ -108,7 +112,7 @@ func Mount(r Router, c Config) {
 	r.Method(http.MethodGet, c.Path+"/{id}", h.member(h.status))
 	r.Method(http.MethodDelete, c.Path+"/{id}", h.member(h.cancel))
 
-	if disk := c.Files.DiskHandler(); disk != nil {
+	if disk := c.Files.DiskHandler(); disk != nil && !c.NoDisk {
 		// The links carry their own signature, so these need no account.
 		r.Method(http.MethodPut, storage.DiskPath+"/part", disk)
 		r.Method(http.MethodGet, storage.DiskPath+"/object", disk)
