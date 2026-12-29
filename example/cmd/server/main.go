@@ -1,24 +1,31 @@
 // Command server is the site. One binary holds the code, the templates, the
 // static files and the migrations.
 //
-//	server            serve the site (the default)
-//	server migrate    apply database migrations, then exit
-//	server check      check the settings, the database and Redis, then exit
+//	server                      serve the site (the default)
+//	server migrate              apply database migrations, then exit
+//	server check                check the settings, the database and Redis, then exit
+//	server check-storage        try the configured file storage, then exit
+//	server make-admin <email>   give an existing account the admin role
+//	server backup               make a database backup now (needs BACKUP_R2_BUCKET)
+//	server restore-check        restore the newest backup into a scratch database and check it
 //
 // Settings come from environment variables only; see .env.example.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/config"
 	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/devmode"
 	"github.com/freddiehdxd/keel/kredis"
+	"github.com/freddiehdxd/keel/ops"
 	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/web"
 
@@ -108,6 +115,67 @@ func run(args []string) int {
 		fmt.Println("storage is fine")
 		return 0
 
+	case "make-admin":
+		// The first admin: the person signs up on the site, then this is
+		// run on the server by someone who has access to it. Nothing in a
+		// request can reach it.
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: server make-admin <email>")
+			return 2
+		}
+		app, err := site.New(ctx, cfg, pool, log)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer app.Close()
+		user, err := app.Auth.GrantAdmin(auth.AsOperator(ctx, "make-admin command"), args[1])
+		if errors.Is(err, auth.ErrUserNotFound) {
+			fmt.Fprintln(os.Stderr, "there is no account with that email address; sign up on the site first, then run this again")
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "make-admin:", err)
+			return 1
+		}
+		fmt.Printf("%s is now an admin. The admin panel asks for two-step login; set it up on the account page.\n", user.Email)
+		return 0
+
+	case "backup", "restore-check":
+		// The backup's own table is created first, so that a backup can be
+		// taken before the site's other migrations run: the deploy command
+		// relies on that.
+		if _, err := db.Migrate(ctx, pool, ops.Migrations); err != nil {
+			fmt.Fprintln(os.Stderr, "backup:", err)
+			return 1
+		}
+		app, err := site.New(ctx, cfg, pool, log)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer app.Close()
+		if app.Backups == nil {
+			fmt.Fprintln(os.Stderr, "backups are off: set BACKUP_R2_BUCKET (see .env.example)")
+			return 1
+		}
+		if command == "backup" {
+			b, err := app.Backups.Run(ctx)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "backup:", err)
+				return 1
+			}
+			fmt.Printf("backup stored: %s (%d bytes)\n", b.Key, b.Size)
+			return 0
+		}
+		report, err := app.Backups.RestoreCheck(ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "restore-check:", err)
+			return 1
+		}
+		fmt.Printf("the backup %s restores: %d migrations, %d tables, in %s\n", report.Backup.Key, report.Migrations, report.Tables, report.Took.Round(time.Second))
+		return 0
+
 	case "seed":
 		if seed == nil {
 			fmt.Fprintln(os.Stderr, "seed is only available in development builds")
@@ -157,6 +225,6 @@ func run(args []string) int {
 		return 0
 	}
 
-	fmt.Fprintf(os.Stderr, "unknown command %q; use serve, migrate, check or check-storage\n", command)
+	fmt.Fprintf(os.Stderr, "unknown command %q; use serve, migrate, check, check-storage, make-admin, backup or restore-check\n", command)
 	return 2
 }

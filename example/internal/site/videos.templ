@@ -13,8 +13,14 @@ import (
 templ videosPage(a *App, d videosData) {
 	<div class="mx-auto flex max-w-3xl flex-col gap-8">
 		@ui.PageHeader("Your videos", "A video goes straight from your browser to storage. A background job then makes a poster and a copy every browser can play.")
-		@ui.Card() {
-			@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindVideo, Assets: a.Assets, Multiple: true, Label: "Choose videos"})
+		if d.Paused {
+			@ui.Alert(ui.AlertNotice) {
+				New video uploads are paused for the moment. Your videos are still here.
+			}
+		} else {
+			@ui.Card() {
+				@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindVideo, Assets: a.Assets, Multiple: true, Label: "Choose videos"})
+			}
 		}
 		<div
 			id="video-list"

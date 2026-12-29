@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/freddiehdxd/keel/api"
 	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/seo"
 	"github.com/freddiehdxd/keel/storage"
@@ -64,10 +65,14 @@ func (a *App) about(w http.ResponseWriter, r *http.Request) {
 // sitemap lists the pages search engines should know about. A real site
 // adds its content here, read from the database.
 func (a *App) sitemap(context.Context) ([]seo.Entry, error) {
-	return []seo.Entry{
+	// Each page is listed once per language it is offered in.
+	return a.Langs.Sitemap([]seo.Entry{
 		{Path: "/"},
 		{Path: "/about", LastMod: aboutPublished},
-	}, nil
+		{Path: "/terms", LastMod: legalUpdated},
+		{Path: "/privacy", LastMod: legalUpdated},
+		{Path: "/refunds", LastMod: legalUpdated},
+	}), nil
 }
 
 // members serves a page only logged-in visitors can see.
@@ -245,4 +250,51 @@ func sizeText(n int64) string {
 		return strconv.Itoa(int(v+0.5)) + " " + units[u]
 	}
 	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[u]
+}
+
+// legalPage serves one of the three legal pages.
+func (a *App) legalPage(which string) http.HandlerFunc {
+	pages := map[string]struct {
+		title, description string
+		content            templ.Component
+	}{
+		"terms":   {"Terms of service", "The agreement between you and us when you use this site.", termsPage()},
+		"privacy": {"Privacy policy", "What this site knows about you, why, and what you can do about it.", privacyPage()},
+		"refunds": {"Refund policy", "When you can get your money back, and how to ask.", refundsPage()},
+	}
+	page := pages[which]
+	return func(w http.ResponseWriter, r *http.Request) {
+		a.show(w, r, a.view(w, r, page.title+" · "+Name, page.description), page.content)
+	}
+}
+
+// apiMe answers GET /api/v1/me: whose token this is.
+func (a *App) apiMe(w http.ResponseWriter, r *http.Request) {
+	u := auth.CurrentUser(r.Context())
+	api.JSON(w, http.StatusOK, map[string]any{"id": u.ID, "email": u.Email})
+}
+
+// apiFile is one file in the API's list.
+type apiFile struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Type      string    `json:"type"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// apiFiles answers GET /api/v1/files: the files of the token's account,
+// the same ones its files page lists.
+func (a *App) apiFiles(w http.ResponseWriter, r *http.Request) {
+	list, err := a.Files.FilesOf(r.Context(), auth.CurrentUser(r.Context()).ID, KindFile, 100, 0)
+	if err != nil {
+		a.Log.Error("listing files for the API failed", "error", err.Error())
+		api.Error(w, r, http.StatusInternalServerError, "internal", "Something went wrong on our side.")
+		return
+	}
+	out := make([]apiFile, len(list))
+	for i, f := range list {
+		out[i] = apiFile{ID: f.ID, Name: f.Name, Type: f.ContentType, Size: f.Size, CreatedAt: f.CreatedAt}
+	}
+	api.JSON(w, http.StatusOK, api.NewPage(out, ""))
 }

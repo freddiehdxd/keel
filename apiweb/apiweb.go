@@ -152,12 +152,14 @@ func Mount(r Router, c Config) {
 	route(http.MethodPost, c.Path+"/revoke-all", h.revokeAll)
 }
 
-// person lets a request through only when it comes with a browser session.
-// A request that proved itself with an access token has an account and no
-// session; it may not look at or change the account's tokens.
+// person lets a request through only when it comes with a browser session
+// of the account's own. A request that proved itself with an access token
+// has an account and no session; it may not look at or change the account's
+// tokens. Neither may an admin who is using the site as the account: a
+// token would outlive the half hour they are allowed.
 func (h *handler) person(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if auth.CurrentSession(r.Context()) == nil {
+		if auth.CurrentSession(r.Context()) == nil || auth.IsActing(r.Context()) {
 			web.Error(w, r, http.StatusForbidden)
 			return
 		}

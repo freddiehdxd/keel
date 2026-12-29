@@ -23,7 +23,6 @@ import (
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/mail"
 	"github.com/freddiehdxd/keel/storage"
-	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 
@@ -39,7 +38,7 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 func newAppWith(t *testing.T, change func(*site.Parts)) (*site.App, http.Handler) {
 	t.Helper()
 	pool := keeltest.NewDB(t, site.Migrations()...)
-	assets, err := web.NewAssets(ui.Assets, storageweb.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
+	assets, err := web.NewAssets(append(site.KeelAssets(), fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +61,19 @@ func newAppWith(t *testing.T, change func(*site.Parts)) (*site.App, http.Handler
 		Sender:    discardMail{},
 		Driver:    disk,
 		Turnstile: cloudflare.TurnstileConfig{Disabled: true},
-		Auth:      auth.Options{Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2}},
+		Auth: auth.Options{
+			Password:  auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
+			SecretKey: auth.SecretKey(bytes.Repeat([]byte{9}, 32)),
+		},
 	}
 	if change != nil {
 		change(&parts)
 	}
 	// Background jobs are not started: a test runs them with app.Jobs.Drain.
-	app := site.Build(parts)
+	app, err := site.Build(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(app.Files.Wait)
 	return app, app.Routes()
 }

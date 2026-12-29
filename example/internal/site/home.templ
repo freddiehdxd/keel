@@ -1,69 +1,91 @@
 package site
 
 import (
+	"github.com/freddiehdxd/keel/admin"
+	"github.com/freddiehdxd/keel/apiweb"
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/i18n"
+	"github.com/freddiehdxd/keel/legal"
 	"github.com/freddiehdxd/keel/storageweb"
 	"github.com/freddiehdxd/keel/ui"
 )
 
 // layout is the whole document: Keel's base page with the site's frame
-// around the content.
-templ layout(p ui.Page, shell ui.ShellProps, content templ.Component) {
+// around the content. The cookie banner comes first so a keyboard reaches
+// it first; the bar that shows while an admin uses the site as someone else
+// is above everything else on the page.
+templ layout(p ui.Page, f frameData, content templ.Component) {
 	@ui.Base(p) {
-		@ui.Shell(shell) {
+		@f.Banner
+		@admin.ActingBar(f.Acting)
+		@ui.Shell(f.Shell) {
+			@i18n.Hint()
 			@content
 		}
+		<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
+			@legal.SettingsLink()
+		</div>
 	}
 }
 
-// navEnd is the right-hand side of the navigation: the theme switch, and
-// either the visitor's menu or the links to log in and sign up.
+// navEnd is the right-hand side of the navigation: the language and theme
+// switches, and either the visitor's menu or the links to log in and sign
+// up.
 templ navEnd(user *auth.User) {
+	@i18n.Switcher(i18n.SwitcherProps{AlignEnd: true})
 	@ui.ThemeSwitch()
 	if user != nil {
-		@ui.Menu(ui.MenuProps{ID: "user-menu", Label: "Account menu", AlignEnd: true, Trigger: ui.Icon(ui.IconUser)}) {
+		@ui.Menu(ui.MenuProps{ID: "user-menu", Label: ui.T(ctx, "site.menu.label"), AlignEnd: true, Trigger: ui.Icon(ui.IconUser)}) {
 			<p class="truncate px-3 py-2 text-xs text-ink-muted">{ user.Email }</p>
 			@ui.MenuSeparator()
-			@ui.MenuLink("/account") {
-				Your account
+			@ui.MenuLink(i18n.Path(ctx, "/account")) {
+				{ ui.T(ctx, "site.nav.account") }
 			}
-			@ui.MenuLink("/members") {
-				Members area
+			@ui.MenuLink(i18n.Path(ctx, "/billing")) {
+				{ ui.T(ctx, "site.nav.billing") }
+			}
+			@ui.MenuLink(i18n.Path(ctx, apiweb.DefaultPath)) {
+				{ ui.T(ctx, "site.nav.tokens") }
+			}
+			if user.Role == auth.RoleAdmin {
+				@ui.MenuLink("/admin") {
+					{ ui.T(ctx, "site.nav.admin") }
+				}
 			}
 			@ui.MenuSeparator()
 			@ui.MenuButton("/logout") {
-				Log out
+				{ ui.T(ctx, "site.nav.logout") }
 			}
 		}
 	} else {
-		@ui.LinkButton("/login", ui.ButtonQuiet, false) {
-			Log in
+		@ui.LinkButton(i18n.Path(ctx, "/login"), ui.ButtonQuiet, false) {
+			{ ui.T(ctx, "site.nav.login") }
 		}
 		<span class="hidden sm:inline-flex">
-			@ui.LinkButton("/signup", ui.ButtonPrimary, false) {
-				Create account
+			@ui.LinkButton(i18n.Path(ctx, "/signup"), ui.ButtonPrimary, false) {
+				{ ui.T(ctx, "site.nav.signup") }
 			}
 		</span>
 	}
 }
 
 // homePage is the hello-world page: server-rendered with templ, styled with
-// Tailwind, and made interactive by one htmx request.
+// Tailwind, and made interactive by one htmx request. Its text goes through
+// ui.T, so it is the page to copy when translating a page of your own.
 templ homePage() {
 	<div class="mx-auto flex max-w-2xl flex-col gap-10 py-6 sm:py-12">
 		<div class="flex flex-col gap-4">
 			<h1 class="text-4xl font-semibold tracking-tight text-balance text-ink sm:text-5xl">
-				Go, templ, Tailwind and htmx. No Node.
+				{ ui.T(ctx, "site.home.title") }
 			</h1>
 			<p class="text-lg text-pretty text-ink-muted">
-				This page was rendered on the server by a single Go binary. The button below asks
-				the server for a piece of HTML, and htmx swaps it into the page.
+				{ ui.T(ctx, "site.home.lead") }
 			</p>
 		</div>
 		@ui.Card() {
 			<div class="flex flex-col gap-4">
 				<div id="greeting" class="min-h-14 text-ink-muted" aria-live="polite">
-					Nothing loaded yet.
+					{ ui.T(ctx, "site.home.nothing") }
 				</div>
 				<div>
 					@ui.Button(ui.ButtonProps{Type: "button", Loading: true, Attrs: templ.Attributes{
@@ -72,7 +94,7 @@ templ homePage() {
 						"hx-swap":    "innerHTML",
 						"hx-disable": "this",
 					}}) {
-						Ask the server
+						{ ui.T(ctx, "site.home.ask") }
 					}
 				</div>
 			</div>

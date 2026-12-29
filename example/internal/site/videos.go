@@ -56,6 +56,11 @@ type videoJob struct {
 // transaction, so there is never one without the other. Storage may call it
 // twice for one upload; the second call changes nothing.
 func (a *App) videoUploaded(ctx context.Context, f *storage.File) error {
+	// The page hides the dropzone while uploads are paused; this is the
+	// check that counts, for an upload sent without the page.
+	if a.Settings.Bool(ctx, SettingVideosPaused) {
+		return errors.New("video uploads are paused")
+	}
 	title := strings.TrimSpace(strings.TrimSuffix(f.Name, filepath.Ext(f.Name)))
 	if title == "" {
 		title = "Untitled video"
@@ -299,6 +304,8 @@ type videosData struct {
 	// Processing reports that some video is still being processed, so the
 	// list should keep refreshing itself.
 	Processing bool
+	// Paused reports that an admin has paused new uploads.
+	Paused bool
 }
 
 // videos shows the member's videos with a dropzone to add more. The list
@@ -340,6 +347,8 @@ func (a *App) videos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Rows = list
+	// An admin can pause uploads on the panel's settings page.
+	data.Paused = a.Settings.Bool(r.Context(), SettingVideosPaused)
 	p := a.view(w, r, "Your videos · "+Name, "")
 	p.NoIndex = true
 	// The page holds signed links, so no cache may keep it.
