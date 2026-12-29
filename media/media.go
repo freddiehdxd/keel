@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -98,7 +99,35 @@ func Find(o Options) (*Tools, error) {
 		}
 		*p.into = path
 	}
+	// A build of ffmpeg without the H.264 or AAC encoder cannot make the
+	// copy browsers play. Say so now, instead of failing every upload.
+	out, err := exec.Command(t.ffmpeg, "-hide_banner", "-encoders").Output()
+	if err != nil {
+		return nil, fmt.Errorf("%w: ffmpeg at %q could not be run. %s", ErrNotInstalled, t.ffmpeg, installHelp)
+	}
+	if missing := missingEncoders(string(out)); len(missing) > 0 {
+		return nil, fmt.Errorf("%w: the ffmpeg at %q was built without %s, which the playable copy needs. Install a full build. %s",
+			ErrNotInstalled, t.ffmpeg, strings.Join(missing, " and "), installHelp)
+	}
 	return t, nil
+}
+
+// missingEncoders returns which of the encoders Transcode needs are absent
+// from the output of "ffmpeg -encoders".
+func missingEncoders(listing string) []string {
+	have := map[string]bool{}
+	for _, line := range strings.Split(listing, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 {
+			have[f[1]] = true
+		}
+	}
+	var missing []string
+	for _, name := range []string{"libx264", "aac"} {
+		if !have[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing
 }
 
 // demuxer returns ffmpeg's name for the container of a content type, and
@@ -124,6 +153,13 @@ func input(path, contentType string) ([]string, error) {
 	args := []string{"-protocol_whitelist", "file", "-f", format}
 	args = append(args, extra...)
 	return append(args, "-i", path), nil
+}
+
+// threadArgs limits how many threads decoding and filtering use. They go
+// before the input; the encoder's own limit goes with the output.
+func (t *Tools) threadArgs() []string {
+	n := strconv.Itoa(t.threads)
+	return []string{"-threads", n, "-filter_threads", n}
 }
 
 // Info is what Probe learns about a video file.
@@ -189,8 +225,19 @@ func (t *Tools) Probe(ctx context.Context, path, contentType string) (Info, erro
 }
 
 // Poster writes one frame of a video, taken at the given time, to out as a
-// JPEG no wider than maxWidth. at must be inside the video.
+// JPEG no wider than maxWidth. When there is no picture at that time (a
+// file can have sound that runs longer than its picture), the first frame
+// is used instead.
 func (t *Tools) Poster(ctx context.Context, in, contentType, out string, at time.Duration, maxWidth int) error {
+	err := t.poster(ctx, in, contentType, out, at, maxWidth)
+	if errors.Is(err, ErrUnreadable) && at > 0 {
+		return t.poster(ctx, in, contentType, out, 0, maxWidth)
+	}
+	return err
+}
+
+// poster is Poster without the fallback.
+func (t *Tools) poster(ctx context.Context, in, contentType, out string, at time.Duration, maxWidth int) error {
 	inArgs, err := input(in, contentType)
 	if err != nil {
 		return err
@@ -198,16 +245,23 @@ func (t *Tools) Poster(ctx context.Context, in, contentType, out string, at time
 	if maxWidth <= 0 {
 		maxWidth = 1280
 	}
-	args := []string{"-nostdin", "-v", "error", "-threads", strconv.Itoa(t.threads),
-		"-ss", strconv.FormatFloat(at.Seconds(), 'f', 3, 64)}
+	args := append([]string{"-nostdin", "-v", "error"}, t.threadArgs()...)
+	args = append(args, "-ss", strconv.FormatFloat(at.Seconds(), 'f', 3, 64))
 	args = append(args, inArgs...)
 	args = append(args,
 		"-map", "0:v:0", "-frames:v", "1",
 		"-vf", fmt.Sprintf("scale='min(%d,iw)':-2", maxWidth),
-		"-q:v", "3", "-map_metadata", "-1",
+		"-q:v", "3", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact",
 		"-f", "mjpeg", "-y", out)
-	_, err = t.run(ctx, t.ffmpeg, args)
-	return err
+	if _, err = t.run(ctx, t.ffmpeg, args); err != nil {
+		return err
+	}
+	// ffmpeg can exit cleanly having written nothing when the time is past
+	// the last frame.
+	if st, statErr := os.Stat(out); statErr != nil || st.Size() == 0 {
+		return fmt.Errorf("%w: there is no picture at that time", ErrUnreadable)
+	}
+	return nil
 }
 
 // TranscodeOptions shape the copy Transcode makes. The zero value is a 720p
@@ -236,12 +290,16 @@ func (t *Tools) Transcode(ctx context.Context, in, contentType, out string, o Tr
 	if o.MaxHeight <= 0 {
 		o.MaxHeight = 720
 	}
-	args := []string{"-nostdin", "-v", "error"}
+	args := append([]string{"-nostdin", "-v", "error"}, t.threadArgs()...)
 	args = append(args, inArgs...)
 	args = append(args,
 		"-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
 		"-map_metadata", "-1", "-map_chapters", "-1",
+		// Leave out the lines that name the ffmpeg and encoder versions.
+		"-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+		// x264 writes its version and settings into the stream unless told not to.
+		"-bsf:v", "filter_units=remove_types=6",
 		// Both sides must be even for H.264.
 		"-vf", fmt.Sprintf("scale=-2:'min(%d,trunc(ih/2)*2)'", o.MaxHeight),
 		"-c:a", "aac", "-b:a", "128k", "-ac", "2",
@@ -262,6 +320,8 @@ func (t *Tools) Transcode(ctx context.Context, in, contentType, out string, o Tr
 // it printed. A failure that is the input's fault wraps ErrUnreadable.
 func (t *Tools) run(ctx context.Context, program string, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
+	// A parser of untrusted files gets none of the server's settings.
+	cmd.Env = childEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &limited{max: 4 << 10, buf: &stderr}
@@ -277,21 +337,43 @@ func (t *Tools) run(ctx context.Context, program string, args []string) ([]byte,
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
+		if !inputsFault(exit.ExitCode()) {
+			return nil, fmt.Errorf("the video program was ended from outside (out of memory, or stopped by hand): %s", lastLine(stderr.String()))
+		}
 		return nil, fmt.Errorf("%w: %s", ErrUnreadable, lastLine(stderr.String()))
 	}
 	return nil, fmt.Errorf("the video program could not be started: %w", err)
+}
+
+// inputsFault reports whether an exit code means "the program gave up on
+// its input". A negative code means the program was ended by a signal,
+// which is the machine's doing (out of memory, an operator), not the
+// file's.
+func inputsFault(exitCode int) bool { return exitCode >= 0 }
+
+// childEnv is the environment ffmpeg runs with: where programs and
+// libraries are found and where temp files go, and nothing else. The
+// server's own environment holds its database address and keys.
+func childEnv() []string {
+	var env []string
+	for _, name := range []string{"PATH", "Path", "SYSTEMROOT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LD_LIBRARY_PATH"} {
+		if v, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+v)
+		}
+	}
+	return env
 }
 
 // lastLine returns the last non-empty line of ffmpeg's messages, which is
 // the one that says what went wrong.
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
-	last := strings.TrimSpace(lines[len(lines)-1])
+	last := strings.ToValidUTF8(strings.TrimSpace(lines[len(lines)-1]), "?")
 	if last == "" {
 		return "ffmpeg gave no reason"
 	}
-	if len(last) > 300 {
-		last = last[:300]
+	if r := []rune(last); len(r) > 300 {
+		last = string(r[:300])
 	}
 	return last
 }

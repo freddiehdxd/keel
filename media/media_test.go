@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +227,77 @@ func TestTheContextStopsTheProgram(t *testing.T) {
 	}
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("stopping took %s", took)
+	}
+}
+
+func TestPosterStillWorksWhenTheTimeIsPastTheLastPicture(t *testing.T) {
+	tl := tools(t)
+	// Ten seconds of sound with under half a second of picture: the file
+	// says it is ten seconds long, but there is nothing to see at second 1.
+	in := filepath.Join(t.TempDir(), "short-picture.mp4")
+	msg, err := exec.Command(tl.ffmpeg, "-nostdin", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=0.4:size=320x240:rate=15",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", in).CombinedOutput()
+	if err != nil {
+		t.Fatalf("making the sample: %v\n%s", err, msg)
+	}
+	out := filepath.Join(t.TempDir(), "poster.jpg")
+	if err := tl.Poster(context.Background(), in, "video/mp4", out, time.Second, 320); err != nil {
+		t.Fatalf("Poster: %v", err)
+	}
+	if st, err := os.Stat(out); err != nil || st.Size() == 0 {
+		t.Fatalf("no poster was written: %v", err)
+	}
+}
+
+func TestTheCopyDoesNotNameTheProgramsThatMadeIt(t *testing.T) {
+	tl := tools(t)
+	out := filepath.Join(t.TempDir(), "plain.mp4")
+	if err := tl.Transcode(context.Background(), sample(t, tl, "mp4", "320x240"), "video/mp4", out, TranscodeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out)
+	// "Lavf62.4.100", "Lavc62.11.100 libx264", "x264 - core 165 ...".
+	if found := regexp.MustCompile(`Lav[cf][0-9]+\.[0-9]+|x264 - core`).Find(data); found != nil {
+		t.Errorf("the copy carries %q, which tells a visitor the server's ffmpeg version", found)
+	}
+}
+
+func TestFFmpegIsNotGivenTheServersSecrets(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:secret@host/db")
+	t.Setenv("R2_SECRET_ACCESS_KEY", "secret")
+	env := strings.Join(childEnv(), "\n")
+	for _, name := range []string{"DATABASE_URL", "R2_SECRET_ACCESS_KEY"} {
+		if strings.Contains(env, name) {
+			t.Errorf("%s is handed to ffmpeg", name)
+		}
+	}
+	if !strings.Contains(strings.ToUpper(env), "PATH=") {
+		t.Error("PATH is not handed on; ffmpeg may not find its libraries")
+	}
+}
+
+func TestABuildWithoutTheNeededEncodersIsReported(t *testing.T) {
+	full := " V....D libx264              libx264 H.264\n A....D aac                  AAC (Advanced Audio Coding)\n"
+	if missing := missingEncoders(full); len(missing) != 0 {
+		t.Errorf("a full build is reported as missing %v", missing)
+	}
+	if missing := missingEncoders(" A....D aac                  AAC\n V....D libx264rgb x\n"); len(missing) != 1 || missing[0] != "libx264" {
+		t.Errorf("missing = %v; want libx264 (libx264rgb is another encoder)", missing)
+	}
+	if missing := missingEncoders(""); len(missing) != 2 {
+		t.Errorf("missing = %v; want both", missing)
+	}
+}
+
+func TestOnlyTheInputsFaultIsCalledUnreadable(t *testing.T) {
+	// ffmpeg ended by a signal (out of memory, an operator's kill) is the
+	// server's problem, not the upload's.
+	if inputsFault(-1) {
+		t.Error("a process ended by a signal is blamed on the input")
+	}
+	if !inputsFault(1) {
+		t.Error("a plain failure exit is not blamed on the input")
 	}
 }

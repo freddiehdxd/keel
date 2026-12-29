@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -177,7 +179,8 @@ func (q *Queue) Drain(ctx context.Context) (int, error) {
 	for {
 		found := false
 		for _, queue := range q.workedQueues() {
-			claimed, err := q.claim(ctx, queue, 10)
+			// One at a time: a claimed job's time limit is already running.
+			claimed, err := q.claim(ctx, queue, 1)
 			if err != nil {
 				return ran, err
 			}
@@ -202,6 +205,11 @@ func (q *Queue) claim(ctx context.Context, queue string, n int) ([]*Job, error) 
 		return nil, nil
 	}
 	now := q.now()
+	// A claim that reached the database must be heard back from: jobs
+	// claimed and then forgotten would sit until their deadline. So the
+	// statement is not cut short by a shutdown that arrives mid-flight.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	rows, err := q.pool.Query(ctx, `
 		with picked as (
 			select id from keel.jobs
@@ -215,8 +223,7 @@ func (q *Queue) claim(ctx context.Context, queue string, n int) ([]*Job, error) 
 			deadline = $2 + make_interval(secs => j.timeout_seconds + $6)
 		from picked
 		where j.id = picked.id
-		returning j.id, j.kind, j.queue, j.payload, j.status, j.run_at, j.attempts, j.max_attempts, j.forget,
-			coalesce(j.unique_key, ''), j.last_error, j.created_at, j.finished_at`,
+		returning `+jobColumnsJ,
 		queue, now, kinds, n, q.worker, deadlineGrace.Seconds())
 	if err != nil {
 		return nil, err
@@ -230,7 +237,14 @@ func (q *Queue) execute(handlers context.Context, j *Job) {
 	k := q.kinds[j.Kind]
 	q.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeoutCause(handlers, k.Timeout, errTimeout)
+	// The limit stored with the job is what the takeover of dead jobs goes
+	// by, so the attempt never runs longer than that, even if the kind's
+	// limit was raised since the job was written.
+	limit := k.Timeout
+	if j.timeout > 0 && j.timeout < limit {
+		limit = j.timeout
+	}
+	ctx, cancel := context.WithTimeoutCause(handlers, limit, errTimeout)
 	err := q.call(ctx, k.handler, j)
 	timedOut := errors.Is(context.Cause(ctx), errTimeout)
 	cancel()
@@ -245,19 +259,19 @@ func (q *Queue) execute(handlers context.Context, j *Job) {
 		q.record(rec, j, "finishing", `
 			update keel.jobs set status = 'done', finished_at = $3, last_error = '', locked_by = null, deadline = null,
 				payload = case when forget then '{}'::jsonb else payload end
-			where id = $1 and status = 'running' and locked_by = $2`, j.ID, q.worker, q.now())
+			where id = $1 and status = 'running' and locked_by = $2 and attempts = $4`, j.ID, q.worker, q.now(), j.Attempts)
 
 	case errors.Is(context.Cause(handlers), errShutdown):
 		// The server stopped under the job. That is not the job's fault:
 		// put it back without counting the attempt.
 		q.record(rec, j, "putting back", `
 			update keel.jobs set status = 'queued', attempts = greatest(attempts - 1, 0), run_at = $3, locked_by = null, deadline = null
-			where id = $1 and status = 'running' and locked_by = $2`, j.ID, q.worker, q.now())
+			where id = $1 and status = 'running' and locked_by = $2 and attempts = $4`, j.ID, q.worker, q.now(), j.Attempts)
 
 	default:
 		reason := err
 		if timedOut {
-			reason = fmt.Errorf("the job took longer than its limit of %s", k.Timeout)
+			reason = fmt.Errorf("the job took longer than its limit of %s", limit)
 		}
 		var permanent *permanentError
 		if errors.As(err, &permanent) || j.Attempts >= j.MaxAttempts {
@@ -268,7 +282,7 @@ func (q *Queue) execute(handlers context.Context, j *Job) {
 		q.log.Warn("jobs: a job failed and will be tried again", "kind", j.Kind, "id", j.ID, "attempt", j.Attempts, "in", pause.Round(time.Second).String(), "error", cut(reason.Error()))
 		q.record(rec, j, "scheduling another try for", `
 			update keel.jobs set status = 'queued', run_at = $3, last_error = $4, locked_by = null, deadline = null
-			where id = $1 and status = 'running' and locked_by = $2`, j.ID, q.worker, q.now().Add(pause), cut(reason.Error()))
+			where id = $1 and status = 'running' and locked_by = $2 and attempts = $5`, j.ID, q.worker, q.now().Add(pause), cut(reason.Error()), j.Attempts)
 	}
 }
 
@@ -287,11 +301,12 @@ func (q *Queue) call(ctx context.Context, h Handler, j *Job) (err error) {
 // giveUp marks a job failed for good and tells Options.OnGiveUp.
 func (q *Queue) giveUp(ctx context.Context, j *Job, reason error) {
 	q.log.Error("jobs: a job was given up", "kind", j.Kind, "id", j.ID, "attempts", j.Attempts, "error", cut(reason.Error()))
-	q.record(ctx, j, "giving up", `
+	if q.record(ctx, j, "giving up", `
 		update keel.jobs set status = 'failed', finished_at = $3, last_error = $4, locked_by = null, deadline = null,
 			payload = case when forget then '{}'::jsonb else payload end
-		where id = $1 and status = 'running' and locked_by = $2`, j.ID, q.worker, q.now(), cut(reason.Error()))
-	q.tellGiveUp(*j, reason)
+		where id = $1 and status = 'running' and locked_by = $2 and attempts = $5`, j.ID, q.worker, q.now(), cut(reason.Error()), j.Attempts) {
+		q.tellGiveUp(*j, reason)
+	}
 }
 
 // tellGiveUp calls Options.OnGiveUp, shielding the worker from a panic in
@@ -313,26 +328,52 @@ func (q *Queue) tellGiveUp(j Job, reason error) {
 	q.o.OnGiveUp(j, reason)
 }
 
-// record writes a job's outcome. When the row is no longer this worker's
-// (another worker took the job over after its deadline), nothing is written.
-func (q *Queue) record(ctx context.Context, j *Job, doing, sql string, args ...any) {
-	tag, err := q.pool.Exec(ctx, sql, args...)
-	if err != nil {
-		// The job stays "running" and is taken over after its deadline.
-		q.log.Error("jobs: "+doing+" a job could not be written down", "kind", j.Kind, "id", j.ID, "error", err.Error())
-		return
+// record writes a job's outcome and reports whether it was written. The
+// statement names the attempt it speaks for (the row's status, this
+// worker and the attempt's number), so an attempt that returns after the
+// job was taken over and started again cannot touch the newer attempt. A
+// brief database problem is retried: a result that is not written down
+// means the work is done again.
+func (q *Queue) record(ctx context.Context, j *Job, doing, sql string, args ...any) bool {
+	var err error
+	for try := 0; try < 3; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(try) * 500 * time.Millisecond):
+			}
+		}
+		var rows int64
+		if tag, execErr := q.pool.Exec(ctx, sql, args...); execErr != nil {
+			err = execErr
+			continue
+		} else {
+			rows = tag.RowsAffected()
+		}
+		if rows == 0 {
+			q.log.Warn("jobs: a job was taken over while this attempt still had it; this attempt's result is dropped", "kind", j.Kind, "id", j.ID, "attempt", j.Attempts)
+			return false
+		}
+		return true
 	}
-	if tag.RowsAffected() == 0 {
-		q.log.Warn("jobs: a job was taken over by another worker while this one still had it", "kind", j.Kind, "id", j.ID)
-	}
+	// The job stays "running" and is taken over after its deadline.
+	q.log.Error("jobs: "+doing+" a job could not be written down", "kind", j.Kind, "id", j.ID, "error", err.Error())
+	return false
 }
 
-// cut shortens a failure reason to what the table keeps.
+// cut makes a failure reason storable: valid text with no NUL, at most
+// maxErrorLen bytes, never cut inside a character. Reasons often carry a
+// program's raw output.
 func cut(s string) string {
-	if len(s) > maxErrorLen {
-		return s[:maxErrorLen]
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "?")
+	if len(s) <= maxErrorLen {
+		return s
 	}
-	return s
+	n := maxErrorLen
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // rescue takes over jobs whose worker stopped without a word: still marked
@@ -348,8 +389,7 @@ func (q *Queue) rescue(ctx context.Context) (int, error) {
 			payload = case when attempts >= max_attempts and forget then '{}'::jsonb else payload end,
 			run_at = $1, locked_by = null, deadline = null, last_error = $2
 		where status = 'running' and deadline < $1
-		returning j.id, j.kind, j.queue, j.payload, j.status, j.run_at, j.attempts, j.max_attempts, j.forget,
-			coalesce(j.unique_key, ''), j.last_error, j.created_at, j.finished_at`, now, reason)
+		returning `+jobColumnsJ, now, reason)
 	if err != nil {
 		return 0, err
 	}

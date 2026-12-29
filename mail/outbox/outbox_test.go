@@ -174,3 +174,34 @@ func TestSendRefusesAnEmptyMessage(t *testing.T) {
 		t.Fatal("an empty message was accepted")
 	}
 }
+
+func TestTheLogIsPutRightWhenAJobEndsWithoutDelivering(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.box.Send(ctx, letter)
+	h.box.Send(ctx, mail.Message{To: "grace@example.com", Subject: "Second", Text: "x"})
+	// An operator removes the first message's job before it is sent.
+	var jobID int64
+	if err := h.pool.QueryRow(ctx, `select job_id from keel.mail_log where to_addr = $1`, letter.To).Scan(&jobID); err != nil || jobID == 0 {
+		t.Fatalf("the log does not know its job: %d, %v", jobID, err)
+	}
+	if err := h.queue.Discard(ctx, jobID); err != nil {
+		t.Fatal(err)
+	}
+	// A moment later nothing is touched: the other message is simply waiting.
+	h.box.Clean(ctx)
+	if entries, _, _ := h.box.Log(ctx, "queued", "", 10, 0); len(entries) != 2 {
+		t.Fatalf("%d rows still waiting right away; want both", len(entries))
+	}
+	// An hour on, the row whose job is gone says so; the one whose job is
+	// still waiting is left alone.
+	h.now = h.now.Add(2 * time.Hour)
+	h.box.Clean(ctx)
+	failed, _, _ := h.box.Log(ctx, "failed", "", 10, 0)
+	if len(failed) != 1 || failed[0].To != letter.To || failed[0].Error == "" {
+		t.Fatalf("after the clean-up: %+v", failed)
+	}
+	if waiting, _, _ := h.box.Log(ctx, "queued", "", 10, 0); len(waiting) != 1 || waiting[0].To != "grace@example.com" {
+		t.Fatalf("still waiting: %+v", waiting)
+	}
+}

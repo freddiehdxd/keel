@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freddiehdxd/keel/db"
@@ -68,6 +69,9 @@ var (
 	ErrForgotten = errors.New("jobs: this job's details were wiped when it ended; it cannot be run again")
 	// ErrRunning means the job is being run right now and cannot be removed.
 	ErrRunning = errors.New("jobs: the job is running")
+	// ErrKeyTaken means Retry could not put a job back because another job
+	// with the same Unique key is already waiting or running.
+	ErrKeyTaken = errors.New("jobs: another job with the same key is already waiting or running")
 )
 
 // Status is where a job is in its life.
@@ -183,6 +187,9 @@ type Job struct {
 	CreatedAt time.Time
 	// FinishedAt is when it finished or was given up; zero before that.
 	FinishedAt time.Time
+
+	// timeout is the time limit stored with the job when it was written.
+	timeout time.Duration
 }
 
 // Decode reads the job's payload into v, like json.Unmarshal.
@@ -375,7 +382,10 @@ func (q *Queue) Enqueue(ctx context.Context, name string, payload any, opts ...E
 			returning id`,
 			name, k.Queue, body, runAt, k.MaxAttempts, timeout, k.Forget, unique, q.now()).Scan(&id)
 		if err == nil {
-			q.signal(k.Queue)
+			// A job inside a transaction cannot be seen yet; see Wake.
+			if o.tx == nil {
+				q.signal(k.Queue)
+			}
 			return id, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -393,6 +403,19 @@ func (q *Queue) Enqueue(ctx context.Context, name string, payload any, opts ...E
 	return 0, fmt.Errorf("jobs: write %q: the job with key %q kept changing; try again", name, o.unique)
 }
 
+// Wake makes this process's workers look for jobs of a kind at once
+// instead of at their next poll. Enqueue does it by itself, except for a job
+// written with In: that job cannot be seen until the transaction commits,
+// so call Wake after the commit when a second's wait matters.
+func (q *Queue) Wake(kind string) {
+	q.mu.RLock()
+	k, ok := q.kinds[kind]
+	q.mu.RUnlock()
+	if ok {
+		q.signal(k.Queue)
+	}
+}
+
 // signal wakes the workers of a queue in this process.
 func (q *Queue) signal(queue string) {
 	q.mu.RLock()
@@ -408,18 +431,24 @@ func (q *Queue) signal(queue string) {
 
 // jobColumns is the column list every query that returns a Job uses.
 const jobColumns = `id, kind, queue, payload, status, run_at, attempts, max_attempts, forget,
-	coalesce(unique_key, ''), last_error, created_at, finished_at`
+	coalesce(unique_key, ''), last_error, created_at, finished_at, timeout_seconds`
+
+// jobColumnsJ is jobColumns for a statement that names the table "j".
+const jobColumnsJ = `j.id, j.kind, j.queue, j.payload, j.status, j.run_at, j.attempts, j.max_attempts, j.forget,
+	coalesce(j.unique_key, ''), j.last_error, j.created_at, j.finished_at, j.timeout_seconds`
 
 // scanJob reads one row of jobColumns.
 func scanJob(row pgx.Row) (*Job, error) {
 	var j Job
 	var finished *time.Time
 	var payload []byte
+	var timeout int
 	if err := row.Scan(&j.ID, &j.Kind, &j.Queue, &payload, &j.Status, &j.RunAt, &j.Attempts, &j.MaxAttempts,
-		&j.Forget, &j.UniqueKey, &j.LastError, &j.CreatedAt, &finished); err != nil {
+		&j.Forget, &j.UniqueKey, &j.LastError, &j.CreatedAt, &finished, &timeout); err != nil {
 		return nil, err
 	}
 	j.Payload = payload
+	j.timeout = time.Duration(timeout) * time.Second
 	if finished != nil {
 		j.FinishedAt = *finished
 	}
@@ -493,7 +522,8 @@ func (q *Queue) List(ctx context.Context, f Filter) ([]Job, int, error) {
 
 // Retry puts a given-up job back in the queue with its attempts counted
 // from zero. It returns ErrNotFound, ErrNotFailed for a job that was not
-// given up, or ErrForgotten for one whose payload was wiped.
+// given up, ErrForgotten for one whose payload was wiped, or ErrKeyTaken
+// when another job with its Unique key is already waiting.
 func (q *Queue) Retry(ctx context.Context, id int64) error {
 	var queue string
 	err := q.pool.QueryRow(ctx, `
@@ -503,6 +533,10 @@ func (q *Queue) Retry(ctx context.Context, id int64) error {
 	if err == nil {
 		q.signal(queue)
 		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return ErrKeyTaken
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err

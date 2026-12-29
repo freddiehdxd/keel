@@ -120,10 +120,19 @@ func (b *Outbox) Send(ctx context.Context, m mail.Message) error {
 		m.To, m.Subject, b.o.Now()).Scan(&id); err != nil {
 		return err
 	}
-	if _, err := b.queue.Enqueue(ctx, JobKind, message{LogID: id, To: m.To, Subject: m.Subject, Text: m.Text, HTML: m.HTML}, jobs.In(tx)); err != nil {
+	jobID, err := b.queue.Enqueue(ctx, JobKind, message{LogID: id, To: m.To, Subject: m.Subject, Text: m.Text, HTML: m.HTML}, jobs.In(tx))
+	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if _, err := tx.Exec(ctx, `update keel.mail_log set job_id = $2 where id = $1`, id, jobID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// The job can be seen now; do not make the message wait for a poll.
+	b.queue.Wake(JobKind)
+	return nil
 }
 
 // deliver is the job: hand one message to the mail server and write down
@@ -225,9 +234,21 @@ func likeEscape(s string) string {
 }
 
 // Clean removes mail log rows older than Options.Keep and returns how many
-// it removed. Schedule it daily.
+// it removed. It also puts the log right for messages whose job ended
+// without the delivery code having the last word (taken over after a crash
+// and given up, or removed by an operator): after an hour such a row is
+// marked failed instead of saying "waiting" for ever. Schedule it hourly or
+// daily.
 func (b *Outbox) Clean(ctx context.Context) (int, error) {
-	tag, err := b.pool.Exec(ctx, `delete from keel.mail_log where created_at < $1`, b.o.Now().Add(-b.o.Keep))
+	now := b.o.Now()
+	if _, err := b.pool.Exec(ctx, `
+		update keel.mail_log m set status = 'failed', error = 'the job that would have sent it ended without sending'
+		where m.status = 'queued' and m.created_at < $1
+			and not exists (select 1 from keel.jobs j where j.id = m.job_id and j.status in ('queued', 'running'))`,
+		now.Add(-time.Hour)); err != nil {
+		return 0, err
+	}
+	tag, err := b.pool.Exec(ctx, `delete from keel.mail_log where created_at < $1`, now.Add(-b.o.Keep))
 	if err != nil {
 		return 0, err
 	}

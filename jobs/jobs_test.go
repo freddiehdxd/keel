@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -684,5 +685,122 @@ func TestRegisterRefusesBadKinds(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+func TestAStaleAttemptCannotTouchTheJobsNextAttempt(t *testing.T) {
+	q, c, pool := newQueue(t)
+	ctx := context.Background()
+	finish := make(chan error, 1)
+	q.Register("slow", func(context.Context, *Job) error { return <-finish }, Kind{Timeout: time.Minute})
+	id, _ := q.Enqueue(ctx, "slow", nil)
+
+	// The first attempt hangs past its deadline; the job is taken over and
+	// this same process claims it again.
+	first, _ := q.claim(ctx, "default", 1)
+	c.Add(5 * time.Minute)
+	q.rescue(ctx)
+	second, _ := q.claim(ctx, "default", 1)
+	if len(first) != 1 || len(second) != 1 || second[0].Attempts != 2 {
+		t.Fatalf("setup: %d and %d claimed", len(first), len(second))
+	}
+
+	// Now the first attempt finally returns, with success and then with an
+	// error. Neither may change the row: it belongs to the second attempt.
+	for _, result := range []error{nil, errors.New("late failure")} {
+		finish <- result
+		q.execute(ctx, first[0])
+		if s, attempts := status(t, pool, id); s != "running" || attempts != 2 {
+			t.Fatalf("after the stale attempt returned %v the job is %s with %d attempts; want running with 2", result, s, attempts)
+		}
+	}
+	// The second attempt's own result is recorded.
+	finish <- nil
+	q.execute(ctx, second[0])
+	if s, _ := status(t, pool, id); s != "done" {
+		t.Fatalf("the second attempt's result was not recorded: %s", s)
+	}
+}
+
+func TestAReasonThatIsNotCleanTextIsStillRecorded(t *testing.T) {
+	q, _, pool := newQueue(t)
+	ctx := context.Background()
+	// Bytes from a program's output: not UTF-8, a NUL, and far too long,
+	// with a multi-byte character right where the cut falls.
+	ugly := "bad \xff\xfe bytes \x00 here " + strings.Repeat("é", 2000)
+	q.Register("ugly", func(context.Context, *Job) error { return Permanent(errors.New(ugly)) }, Kind{})
+	id, _ := q.Enqueue(ctx, "ugly", nil)
+	q.Drain(ctx)
+	if s, _ := status(t, pool, id); s != "failed" {
+		t.Fatalf("the job is %s; its failure could not be written down", s)
+	}
+	j, _ := q.Get(ctx, id)
+	if !strings.HasPrefix(j.LastError, "bad ") || strings.ContainsRune(j.LastError, 0) || !utf8.ValidString(j.LastError) || len(j.LastError) > maxErrorLen {
+		t.Fatalf("stored reason: %q", j.LastError)
+	}
+}
+
+func TestTheHandlerNeverRunsPastTheTimeItWasWrittenWith(t *testing.T) {
+	q, _, pool := newQueue(t)
+	ctx := context.Background()
+	// Written when the kind allowed one second; the site now allows an
+	// hour. The attempt still ends at the stored limit, so the takeover of
+	// "dead" jobs can never hit one that is alive.
+	q.Register("grew", func(ctx context.Context, _ *Job) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, Kind{Timeout: time.Hour})
+	id, _ := q.Enqueue(ctx, "grew", nil)
+	if _, err := pool.Exec(ctx, `update keel.jobs set timeout_seconds = 1 where id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { q.Drain(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handler ran past the limit stored with the job")
+	}
+}
+
+func TestRetryOfAJobWhoseKeyIsTakenSaysSo(t *testing.T) {
+	q, _, _ := newQueue(t)
+	ctx := context.Background()
+	fail := true
+	q.Register("sync", func(context.Context, *Job) error {
+		if fail {
+			return Permanent(errors.New("no"))
+		}
+		return nil
+	}, Kind{})
+	failed, _ := q.Enqueue(ctx, "sync", nil, Unique("the-key"))
+	q.Drain(ctx)
+	// The next run is already waiting under the same key.
+	q.Enqueue(ctx, "sync", nil, Unique("the-key"))
+	if err := q.Retry(ctx, failed); !errors.Is(err, ErrKeyTaken) {
+		t.Fatalf("Retry = %v; want ErrKeyTaken", err)
+	}
+}
+
+func TestWakeMakesAWaitingWorkerLookAtOnce(t *testing.T) {
+	q, _, pool := newQueue(t, func(o *Options) { o.Now = nil; o.Poll = time.Hour })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ran := make(chan struct{}, 1)
+	q.Register("ping", func(context.Context, *Job) error { ran <- struct{}{}; return nil }, Kind{})
+	go q.Run(ctx, Pools{"default": 1})
+	time.Sleep(200 * time.Millisecond) // the worker has looked once and found nothing
+
+	tx, _ := pool.Begin(ctx)
+	if _, err := q.Enqueue(ctx, "ping", nil, In(tx)); err != nil {
+		t.Fatal(err)
+	}
+	tx.Commit(ctx)
+	// With an hour between looks, only a wake-up gets this job run.
+	q.Wake("ping")
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker did not look after Wake")
 	}
 }
