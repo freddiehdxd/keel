@@ -1,0 +1,122 @@
+package legal
+
+import (
+	"github.com/freddiehdxd/keel/ui"
+	"time"
+)
+
+// Banner is the cookie consent banner. Put it once in the site's layout,
+// as early in <body> as the layout allows, so that keyboard and screen
+// reader users meet it first; it is shown fixed to the bottom of the
+// window. It offers three answers of equal weight: necessary cookies only,
+// all of them, or a choice by category.
+//
+// The server renders everything, hidden. The script, <keel-consent>, shows
+// it to a visitor who has not answered the current question, records the
+// answer in the cookie, and fires the keel:consent event on the element
+// (it bubbles) with detail {decided, allowed}, so a page can react without
+// a reload. The element also offers allowed(key) and open() to scripts. It
+// does not trap focus or cover the page: the site can be read and used
+// while it is showing.
+//
+// Without JavaScript it stays hidden and nothing optional ever loads. It
+// renders nothing for a site that lists no categories.
+templ (c *Consents) Banner() {
+	if len(c.opts.Categories) > 0 {
+		<keel-consent { c.attrs()... }>
+			<section data-banner hidden aria-labelledby="keel-consent-title" class="fixed inset-x-0 bottom-0 z-40 p-3 sm:p-4">
+				<div class="mx-auto flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col gap-4 overflow-y-auto rounded-card border border-line bg-surface-raised p-5 text-ink shadow-pop sm:p-6">
+					<div class="flex items-start justify-between gap-4">
+						<h2 id="keel-consent-title" tabindex="-1" class="text-base font-semibold tracking-tight focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ ui.T(ctx, "legal.consent.title") }</h2>
+						<button type="button" data-action="close" hidden aria-label={ ui.T(ctx, "ui.close") } class={ closeClass }>
+							@ui.Icon(ui.IconClose)
+						</button>
+					</div>
+					<p class="text-sm text-ink-muted">
+						{ ui.T(ctx, "legal.consent.body") }
+						if c.opts.PolicyHref != "" {
+							<a href={ templ.URL(c.opts.PolicyHref) } class={ textLinkClass }>{ ui.T(ctx, "legal.consent.policy") }</a>
+						}
+					</p>
+					<div data-choices id="keel-consent-choices" hidden class="flex flex-col gap-4">
+						<fieldset class="flex flex-col gap-3">
+							<legend class="sr-only">{ ui.T(ctx, "legal.consent.options") }</legend>
+							<label class="flex items-start gap-3 text-sm text-ink">
+								<input type="checkbox" checked disabled class={ boxClass }/>
+								@choiceText(ui.T(ctx, "legal.consent.necessary.name"), ui.T(ctx, "legal.consent.necessary.description"))
+							</label>
+							for _, cat := range c.opts.Categories {
+								<label class="flex items-start gap-3 text-sm text-ink">
+									<input type="checkbox" data-category value={ cat.Key } class={ boxClass }/>
+									@choiceText(ui.T(ctx, cat.Name), ui.T(ctx, cat.Description))
+								</label>
+							}
+						</fieldset>
+						<div>
+							<button type="button" data-action="save" class={ ui.ButtonClass(ui.ButtonPrimary, false) }>{ ui.T(ctx, "legal.consent.save") }</button>
+						</div>
+					</div>
+					<div class="flex flex-wrap gap-3">
+						<button type="button" data-action="necessary" class={ ui.ButtonClass(answerClassKind, false) }>{ ui.T(ctx, "legal.consent.necessary_only") }</button>
+						<button type="button" data-action="all" class={ ui.ButtonClass(answerClassKind, false) }>{ ui.T(ctx, "legal.consent.accept_all") }</button>
+						<button type="button" data-action="choose" aria-expanded="false" aria-controls="keel-consent-choices" class={ ui.ButtonClass(ui.ButtonQuiet, false) }>{ ui.T(ctx, "legal.consent.choose") }</button>
+					</div>
+				</div>
+			</section>
+			<p data-status data-saved={ ui.T(ctx, "legal.consent.saved") } class="sr-only" role="status" aria-live="polite"></p>
+		</keel-consent>
+		@scriptOnce.Once() {
+			<script src={ c.scriptSrc() } defer { nonceAttrs(ctx)... }></script>
+		}
+	}
+}
+
+// choiceText is the name of a category and the sentence about it.
+templ choiceText(name, description string) {
+	<span class="flex flex-col gap-0.5">
+		<span class="font-medium">{ name }</span>
+		if description != "" {
+			<span class="text-ink-muted">{ description }</span>
+		}
+	</span>
+}
+
+// SettingsLink is the "Cookie settings" control that opens the banner
+// again, so that a visitor can change their answer at any time. Put it in
+// the footer. It is rendered hidden and shown by the banner's script,
+// because it can do nothing without it. Escape, or the banner's close
+// button, puts the banner away again and leaves the answer as it was.
+templ SettingsLink() {
+	<button type="button" data-keel-consent-open hidden class={ textLinkClass + " text-sm" }>{ ui.T(ctx, "legal.consent.settings") }</button>
+}
+
+// Script is a script tag that is in the page only when the visitor allowed
+// its category: legal.Script("analytics", "/static/js/analytics.js"). It
+// carries the page's nonce and is deferred. Before an answer, and after
+// "necessary only", it renders nothing, so the script is never requested.
+//
+// The request must have passed through Consents.Middleware. A script from
+// another site also needs that site in the page's policy for whatever it
+// connects to (web.SecurityOptions).
+templ Script(category, src string) {
+	if FromContext(ctx).Allowed(category) {
+		<script src={ src } defer { nonceAttrs(ctx)... }></script>
+	}
+}
+
+// When renders its children only when the visitor allowed the category. Use
+// it for anything optional that is not a plain script file: an embedded
+// video, a tracking pixel, a chat widget's markup.
+templ When(category string) {
+	if FromContext(ctx).Allowed(category) {
+		{ children... }
+	}
+}
+
+// LastUpdated is the line a terms, privacy or refund page ends with: "Last
+// updated: 29 December 2026", in the page's language, with the date marked
+// up for machines.
+templ LastUpdated(t time.Time) {
+	{{ before, date, after := updatedParts(ctx, t) }}
+	<p class="text-sm text-ink-muted">{ before }<time datetime={ t.Format("2006-01-02") }>{ date }</time>{ after }</p>
+}
