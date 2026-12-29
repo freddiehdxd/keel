@@ -58,8 +58,9 @@ func (st *state) switchTo(lang string) string {
 		}
 	}
 	kept = append(kept, ChoiceParam+"="+url.QueryEscape(lang))
-	path := (&url.URL{Path: st.bundle.PathFor(lang, st.original)}).EscapedPath()
-	return path + "?" + strings.Join(kept, "&")
+	// The path is kept as it was sent, so that an encoded slash in it
+	// stays one.
+	return st.bundle.PathFor(lang, st.escaped) + "?" + strings.Join(kept, "&")
 }
 
 // switcherView is what the switcher shows.

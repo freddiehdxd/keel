@@ -63,6 +63,14 @@ func TestSwitcherLinksToTheSamePageInEachLanguage(t *testing.T) {
 		t.Errorf("a stale marker survived:\n%s", out)
 	}
 
+	// The address keeps its encoding: an encoded slash is not a slash.
+	out = page(t, b, menu, "/es/files/a%2Fb%20c")
+	for _, want := range []string{`href="/files/a%2Fb%20c?lang=en"`, `href="/es/files/a%2Fb%20c?lang=es"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("an encoded path: missing %s\n%s", want, out)
+		}
+	}
+
 	out = page(t, b, func() templ.Component { return Switcher(SwitcherProps{Inline: true, ID: "foot-lang"}) }, "/es/pricing")
 	for _, want := range []string{`<nav aria-label="Idioma"`, `href="/pricing?lang=en"`, `href="/es/pricing?lang=es"`, `hreflang="en"`, `aria-current="true"`} {
 		if !strings.Contains(out, want) {

@@ -28,6 +28,8 @@ type state struct {
 	bundle *Bundle
 	// original is the path the visitor asked for, language included.
 	original string
+	// escaped is the same path as it was sent, with its encoding.
+	escaped string
 	// query is the request's query string.
 	query string
 	// accept is what the browser says the visitor reads.
@@ -109,6 +111,11 @@ func Path(ctx context.Context, path string) string {
 //     The page is read from the Referer header and counts only when it is
 //     on the same host.
 //
+// A shared cache in front of the site sees none of this for a page it
+// already holds: a visitor who chose Spanish and asks for a cached /pricing
+// gets the English page, with the switcher on it. The redirects made here
+// are marked so that they are never stored.
+//
 // A redirect that a handler or the router makes to a path of the site is
 // kept in the request's language: on a Spanish page, a redirect to /account
 // leaves as /es/account. The same goes for the htmx headers that name an
@@ -147,7 +154,7 @@ func (b *Bundle) Localize(next http.Handler) http.Handler {
 		if !prefixed {
 			rest, restEscaped = path, escaped
 		}
-		st := &state{bundle: b, original: path, query: r.URL.RawQuery, accept: r.Header.Get("Accept-Language"), chosen: b.chosen(r)}
+		st := &state{bundle: b, original: path, escaped: escaped, query: r.URL.RawQuery, accept: r.Header.Get("Accept-Language"), chosen: b.chosen(r)}
 		page := r.Method == http.MethodGet || r.Method == http.MethodHead
 
 		// The visitor used the switcher: remember it and show the clean
