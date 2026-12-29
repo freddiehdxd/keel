@@ -1,6 +1,7 @@
 # Keel phase 3: the component library, SEO and the kitchen sink
 
-Status: waiting for the owner's approval. Nothing in this document is built.
+Status: approved by the owner on 2026-12-28, with approach 3B (the light and
+dark switch) and approach 7A (stronger input borders).
 
 Phase 3 of ten. Phases 1 and 2 are on `main`: the build without Node, the
 database, the web baseline, accounts and the auth screens with the first few
@@ -574,6 +575,5 @@ sink, and the sample content on `/about`.
 11. The light value of faint ink is darkened slightly to reach 4.5:1.
 12. Account deletion keeps its typed `DELETE` field and gets no dialog.
 
-The owner's two decisions are approach 3 (a light and dark switch, or the
-system setting only) and approach 7 (stronger input borders, or the approved
-soft ones).
+The owner's two decisions were approach 3 and approach 7. The owner chose 3B
+(the switch) and 7A (the `control-line` token at 3:1).
