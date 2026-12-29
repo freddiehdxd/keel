@@ -307,7 +307,8 @@
   ::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Even a tiny duration delays visibility and focus until the next frame. */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

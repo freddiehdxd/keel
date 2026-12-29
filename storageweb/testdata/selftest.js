@@ -118,12 +118,19 @@
     pick(many, [pdf('seven.pdf', 6 * PART + 500, 2)]);
     row = await until(() => rowOf(many, 'seven.pdf'));
     const seen = new Set();
-    const states = new Set();
+    // The server can finish checking between polls. Each state the row
+    // leaves is recorded even if several changes arrive in one batch.
+    const states = new Set([state(row)]);
+    const changes = new MutationObserver((records) => {
+      for (const record of records) states.add(record.oldValue);
+      states.add(state(row));
+    });
+    changes.observe(row, { attributeFilter: ['data-state'], attributeOldValue: true });
     await until(() => {
       seen.add(bar(row).value);
-      states.add(state(row));
       return state(row) === 'done' || state(row) === 'failed';
     }, 30000);
+    changes.disconnect();
     check('a file in seven parts uploads', state(row) === 'done', state(row) + ': ' + detail(row));
     check('progress moves while it uploads', Array.from(seen).some((v) => v > 0 && v < 100), Array.from(seen).join(','));
     check('the row passes through uploading and checking', states.has('uploading') && states.has('checking'), Array.from(states).join(','));

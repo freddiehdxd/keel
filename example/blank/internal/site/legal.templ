@@ -1,0 +1,69 @@
+package site
+
+import (
+	"github.com/freddiehdxd/keel/legal"
+	"github.com/freddiehdxd/keel/ui"
+	"time"
+)
+
+// The legal pages. They are templates to edit, not legal advice: every
+// paragraph in square brackets is a placeholder to replace with your own
+// text, ideally with a lawyer's help, before the site takes real visitors.
+// Change legalUpdated whenever you change them.
+
+// legalUpdated is when the legal pages were last changed.
+var legalUpdated = time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+
+// legalFrame is the shape the three pages share.
+templ legalFrame(title, lead string) {
+	<article class="mx-auto flex max-w-2xl flex-col gap-8">
+		@ui.PageHeader(title, lead)
+		<p class="text-sm text-ink-muted">
+			@legal.LastUpdated(legalUpdated)
+		</p>
+		<div class="flex flex-col gap-5 text-base leading-relaxed text-ink-muted [&_h2]:mt-2 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-ink">
+			{ children... }
+		</div>
+	</article>
+}
+
+// termsPage is the terms of service.
+templ termsPage() {
+	@legalFrame("Terms of service", "The agreement between you and us when you use this site.") {
+		<p>[Who runs this site: the company or person's legal name, address and how to reach them.]</p>
+		<h2>Your account</h2>
+		<p>[Who may open an account, that they must keep their password to themselves, and that they answer for what happens under their account.]</p>
+		<h2>What you may not do</h2>
+		<p>[The uses you do not allow: breaking the law, uploading what you have no right to share, abusing the service or other people.]</p>
+		<h2>What you upload</h2>
+		<p>[That members keep the rights to what they upload, what permission they give you so the site can store and show it, and that you may remove what breaks these terms.]</p>
+		<h2>Paid plans</h2>
+		<p>[What is sold, how it renews, how to cancel, and where the refund policy is.]</p>
+		<h2>If something goes wrong</h2>
+		<p>[What you are and are not responsible for, which country's law applies, and how the terms can change.]</p>
+	}
+}
+
+// privacyPage is the privacy policy. The parts about what Keel itself
+// stores are true of this starter as it comes; check them against what your
+// site adds.
+templ privacyPage() {
+	@legalFrame("Privacy policy", "What this site knows about you, why, and what you can do about it.") {
+		<p>[Who is responsible for your data: the legal name, address and a contact for privacy questions.]</p>
+		<h2>What we keep</h2>
+		<p>
+			Your email address and a hash of your password, which cannot be turned back into the password. The files you upload.
+			A record of logins and of changes to your account (when, from which internet address and which browser), kept for a year.
+			A record of the emails we sent you (to whom and the subject line, never the text), kept for thirty days. If you buy something, what you bought and when; card details go to our payment provider and never reach our servers.
+		</p>
+		<h2>Cookies</h2>
+		<p>
+			One cookie keeps you logged in and one remembers the browser you log in from. One remembers your choice of language if you make one, and one remembers what you answered when asked about optional cookies.
+			[List any optional cookies your site sets, such as analytics, and who receives the data. This starter sets none.]
+		</p>
+		<h2>Who else sees your data</h2>
+		<p>[The companies that process data for you: hosting, file storage, email delivery, payments. Name each and say where they are.]</p>
+		<h2>Your choices</h2>
+		<p>You can change your email address and password, see and end your sessions, and delete your account with everything in it from your account page. [How to ask for a copy of your data, and how to complain to the authority in your country.]</p>
+	}
+}

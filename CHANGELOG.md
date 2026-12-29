@@ -8,6 +8,20 @@ their own **Breaking** heading in the release that makes them.
 
 ### Added
 
+- `go run ./cmd/dev starter --blank --with admin,uploads <folder>` exports a
+  blank starter: one page, no demo site, the core (accounts, email, jobs,
+  languages, alerts, metrics, backups, deployment) and only the pieces
+  named: `admin`, `api`, `cookies`, `payments`, `uploads`, or `all`. A piece
+  that is left out is not in the site's code, and a site without
+  `payments` does not contain Stripe's library. Its files live in
+  `example/blank`, with each piece's code marked, and are compiled and
+  tested with the example. The export with the demo site still has every
+  piece and leaves that folder out.
+- The server command says "the commands are listed at the top of
+  cmd/server/main.go" for an unknown command, in place of a list.
+- Both starters carry `.claude/skills/keel/SKILL.md`, which tells an agent
+  such as Claude how to build on Keel: starting a site, pages, forms,
+  tables, uploads, payments, jobs, the admin panel, tests and deploys.
 - Sites migrating existing accounts can opt into `auth.Options.VerifyLegacyPassword`.
   Prefix each imported hash with `$legacy$`. Keel passes the original encoding and
   submitted password to the site after login limits, then upgrades a match to
@@ -45,6 +59,9 @@ their own **Breaking** heading in the release that makes them.
 
 ### Fixed
 
+- With reduced motion enabled, closing the cookie banner returns focus to
+  the settings button immediately, and theme changes take effect without
+  waiting for another frame.
 - Development tabs share one live-reload connection per origin in browsers
   with Web Locks and BroadcastChannel. Opening more tabs no longer stalls
   navigation when the HTTP/1.1 connection pool fills up.

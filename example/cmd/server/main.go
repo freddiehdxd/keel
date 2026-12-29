@@ -4,10 +4,12 @@
 //	server                      serve the site (the default)
 //	server migrate              apply database migrations, then exit
 //	server check                check the settings, the database and Redis, then exit
-//	server check-storage        try the configured file storage, then exit
-//	server make-admin <email>   give an existing account the admin role
 //	server backup               make a database backup now (needs BACKUP_R2_BUCKET)
 //	server restore-check        restore the newest backup into a scratch database and check it
+//
+// Two more commands exist on a site that has the piece they belong to, and
+// are described where they are handled below: check-storage (file uploads)
+// and make-admin <email> (the admin panel).
 //
 // Settings come from environment variables only; see .env.example.
 package main
@@ -97,6 +99,7 @@ func run(args []string) int {
 		fmt.Printf("settings, database and Redis are fine; %d migration(s) waiting\n", len(pending))
 		return 0
 
+	// keel:uploads begin
 	case "check-storage":
 		// One small upload, download and delete against the configured
 		// storage, and the question a browser asks before it may upload.
@@ -114,7 +117,9 @@ func run(args []string) int {
 		}
 		fmt.Println("storage is fine")
 		return 0
+	// keel:uploads end
 
+	// keel:admin begin
 	case "make-admin":
 		// The first admin: the person signs up on the site, then this is
 		// run on the server by someone who has access to it. Nothing in a
@@ -140,6 +145,7 @@ func run(args []string) int {
 		}
 		fmt.Printf("%s is now an admin. The admin panel asks for two-step login; set it up on the account page.\n", user.Email)
 		return 0
+	// keel:admin end
 
 	case "backup", "restore-check":
 		// The backup's own table is created first, so that a backup can be
@@ -227,6 +233,6 @@ func run(args []string) int {
 		return 0
 	}
 
-	fmt.Fprintf(os.Stderr, "unknown command %q; use serve, migrate, check, check-storage, make-admin, backup or restore-check\n", command)
+	fmt.Fprintf(os.Stderr, "unknown command %q; the commands are listed at the top of cmd/server/main.go\n", command)
 	return 2
 }

@@ -56,6 +56,8 @@ See also [CHANGELOG.md](CHANGELOG.md) and [DEPENDENCIES.md](DEPENDENCIES.md).
 | `devkit` | The dev task runner every site's `cmd/dev` calls. |
 | `keeltest` | Helpers for tests that need a real Postgres, Redis or mail server. |
 | `example` | A working site built on Keel, and the development copy of the `keel-starter` template: `go run ./cmd/dev starter` exports it. Its own [README](example/README.md) is the "new site in ten minutes" guide, and [`example/deploy/README.md`](example/deploy/README.md) the server guide. |
+| `example/blank` | What the [blank starter](#the-blank-starter) has in place of the demo site: one page, the core, and the pieces asked for. `go run ./cmd/dev starter --blank --with ...` exports it. |
+| `example/.claude/skills/keel` | What an agent such as Claude is told about building a site on Keel. It is exported with both starters. |
 | `docs` | Design documents and build plans, one per phase. |
 
 ## Run the example site on Windows
@@ -189,7 +191,7 @@ In development nothing needs setting up: files are kept in the folder
 default there). Log in to the example site and open `/files`.
 
 A site declares each kind of upload it accepts in Go, as the example does in
-`internal/site/site.go` (`NewFiles`):
+`internal/site/site.go` (`newFiles`):
 
 ```go
 files.Register(storage.Kind{
@@ -439,6 +441,67 @@ Once `v0.1.1` is available, the standalone export from Keel's root is
 `go run ./cmd/dev starter --version v0.1.1 ../my-new-site`. Follow the
 [starter guide](example/README.md) in the exported folder. A source
 archive can run the example directly. Exporting requires Git's file list.
+
+### The blank starter
+
+The starter comes with a demo site: a pricing page, a member dashboard,
+file and video uploads. For a real site, or to move an existing site onto
+Keel and keep its design, export the blank starter instead, with the pieces
+the site needs:
+
+```powershell
+go run ./cmd/dev starter --blank --with admin,uploads ..\my-new-site
+```
+
+It takes the same `--version` and `--tidy=false`. It has one page and the
+core: accounts, email through the job queue, background jobs, languages,
+legal page templates, alerts, metrics, backups and deployment. `--with`
+adds pieces, separated by commas:
+
+| Piece | What it adds |
+|-------|--------------|
+| `admin` | The admin panel, with the settings an admin changes and maintenance mode. |
+| `api` | The JSON API and personal access tokens. |
+| `cookies` | The cookie consent banner. |
+| `payments` | Plans, checkout and the billing page, through Stripe. |
+| `uploads` | File uploads from the browser to storage. |
+
+`--with all` takes every piece and no `--with` takes none. A piece that is
+left out is not in the exported site's code, and the packages only it uses
+are not in the binary: a site without `payments` does not contain Stripe's
+library. (The admin panel can show payments and uploads, so a binary with
+`admin` contains Keel's `payments` and `storage` packages either way, but
+never Stripe's.) The exported site's own [README](example/blank/README.md)
+is the guide.
+
+How it is made:
+
+- The blank starter is the files it shares with the example (`blankShared`
+  in `devkit/starter.go`) with the files of `example/blank` laid over them,
+  at the same paths without the folder's name. A file added to the demo
+  site does not reach it unless it is added to `blankShared`.
+- `example/blank` is part of the example's module and holds the site with
+  every piece in it, so `go run ./cmd/dev test` compiles and tests it with
+  everything else.
+- What a piece adds to a file is marked there: a line of Go that ends
+  `// keel:payments`, or a block between `// keel:payments begin` and
+  `// keel:payments end` (in a settings file `# keel:payments begin`, in
+  Markdown `<!-- keel:payments begin -->`). An export keeps the marked code
+  of the pieces asked for, drops the rest with the imports it leaves
+  unused, and takes every marker out. Whole files that belong to a piece
+  are listed in `pieceFiles` in `devkit/pieces.go`. A template cannot be
+  marked in part, because its generated code would no longer match: give
+  the piece a `.templ` file of its own.
+- The server command, `example/cmd/server/main.go`, is shared by both
+  starters and marks its two optional commands the same way.
+- Keel's tests export the blank starter with no pieces, with every piece,
+  with each piece alone and with each piece left out, and build every one.
+
+Both starters carry `.claude/skills/keel/SKILL.md`, which tells an agent
+such as Claude how a Keel site is laid out, which pieces there are and how
+to add a page, a table, an upload, a plan, a job or an admin section. Ask
+the agent to build on Keel from inside a site made from a starter and it
+follows that file.
 
 ## Optional link preloading
 

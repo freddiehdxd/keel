@@ -1,0 +1,12 @@
+package site
+
+import "github.com/freddiehdxd/keel/legal"
+
+// cookieSettings is the strip at the foot of every page that reopens the
+// cookie banner, so a visitor can change their answer. It belongs to the
+// cookies piece.
+templ cookieSettings() {
+	<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
+		@legal.SettingsLink()
+	</div>
+}
