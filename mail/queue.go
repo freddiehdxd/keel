@@ -25,7 +25,8 @@ var errQueueClosed = errors.New("the mail queue is closed")
 //
 // The queue lives in memory: a message that is waiting when the process is
 // killed is lost. Close gives waiting messages a chance to go out during a
-// normal shutdown. In phase 5 the queue moves onto the job system.
+// normal shutdown. A site that uses the jobs package should send through
+// mail/outbox instead, which keeps waiting mail in the database.
 type Queue struct {
 	sender Sender
 	log    *slog.Logger
@@ -103,6 +104,10 @@ func (q *Queue) deliver(m Message) {
 		}
 	}
 }
+
+// Reason reduces a delivery error to a short reason that is safe to log and
+// to show an operator: it never repeats the recipient or the server's text.
+func Reason(err error) string { return classify(err) }
 
 // classify reduces a delivery error to a short reason that is safe to log.
 func classify(err error) string {
