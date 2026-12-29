@@ -86,6 +86,28 @@ func (l *Limiter) Allow(ctx context.Context, name, key string, limit int, window
 	return res, nil
 }
 
+// Peek reports where key stands against limit under name without recording
+// an event. Allowed is true while another event would still fit. Use it when
+// only failures should count: Peek before the attempt, Allow when it fails.
+func (l *Limiter) Peek(ctx context.Context, name, key string, limit int) (Result, error) {
+	k := l.redisKey("rl", name, key)
+	pipe := l.c.Pipeline()
+	count := pipe.Get(ctx, k)
+	ttl := pipe.PTTL(ctx, k)
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return Result{}, ErrUnavailable
+	}
+	n, err := count.Int()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return Result{}, ErrUnavailable
+	}
+	res := Result{Allowed: n < limit, Remaining: max(0, limit-n)}
+	if !res.Allowed {
+		res.RetryAfter = max(ttl.Val(), time.Second)
+	}
+	return res, nil
+}
+
 // Reset clears the counter and the backoff state for key under name.
 func (l *Limiter) Reset(ctx context.Context, name, key string) error {
 	if err := l.c.Del(ctx, l.redisKey("rl", name, key), l.redisKey("bo", name, key)).Err(); err != nil {

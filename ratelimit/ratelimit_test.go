@@ -287,3 +287,28 @@ func TestByIPMiddleware(t *testing.T) {
 		t.Fatalf("a forged X-Real-IP reset the limit: %d", rec.Code)
 	}
 }
+
+func TestPeekDoesNotCount(t *testing.T) {
+	c := keeltest.NewRedis(t)
+	l := ratelimit.New(c)
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		res, err := l.Peek(ctx, "fails", "k", 2)
+		if err != nil || !res.Allowed || res.Remaining != 2 {
+			t.Fatalf("Peek %d on an untouched key: %+v, %v", i, res, err)
+		}
+	}
+	l.Allow(ctx, "fails", "k", 2, time.Minute)
+	if res, _ := l.Peek(ctx, "fails", "k", 2); !res.Allowed || res.Remaining != 1 {
+		t.Fatalf("after one event: %+v", res)
+	}
+	l.Allow(ctx, "fails", "k", 2, time.Minute)
+	res, err := l.Peek(ctx, "fails", "k", 2)
+	if err != nil || res.Allowed || res.RetryAfter <= 0 || res.RetryAfter > time.Minute {
+		t.Fatalf("at the limit: %+v, %v", res, err)
+	}
+	c.Close()
+	if _, err := l.Peek(ctx, "fails", "k", 2); !errors.Is(err, ratelimit.ErrUnavailable) {
+		t.Fatalf("Peek with Redis down: %v", err)
+	}
+}
