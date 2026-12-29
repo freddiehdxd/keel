@@ -55,6 +55,28 @@ func Confirm(question string) templ.Attributes {
 	return templ.Attributes{"data-keel-confirm": question}
 }
 
+// ConfirmDanger is Confirm for a form that destroys something. The dialog's
+// button is red and says accept, which names the action ("Delete project")
+// in place of "Continue".
+func ConfirmDanger(question, accept string) templ.Attributes {
+	return templ.Attributes{
+		"data-keel-confirm":        question,
+		"data-keel-confirm-accept": accept,
+		"data-keel-confirm-danger": true,
+	}
+}
+
+// HXConfirmDanger is ConfirmDanger for an htmx request: it returns
+// hx-confirm with the question, and the red, named button. Put it among the
+// element's other attributes.
+func HXConfirmDanger(question, accept string) templ.Attributes {
+	return templ.Attributes{
+		"hx-confirm":               question,
+		"data-keel-confirm-accept": accept,
+		"data-keel-confirm-danger": true,
+	}
+}
+
 // MenuProps describes a dropdown menu. The component's children are its
 // items: MenuLink, MenuButton and MenuSeparator.
 type MenuProps struct {
@@ -87,8 +109,8 @@ func (p MenuProps) buttonAttrs() templ.Attributes {
 }
 
 const (
-	iconButtonClass = "inline-flex cursor-pointer items-center justify-center rounded-control p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink " +
+	iconButtonClass = "inline-flex cursor-pointer items-center justify-center rounded-control min-h-11 min-w-11 p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink " +
 		"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-	menuItemClass = "flex w-full cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-surface-sunken " +
+	menuItemClass = "flex w-full cursor-pointer items-center gap-2 rounded-sm min-h-11 px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-surface-sunken " +
 		"focus-visible:bg-surface-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
 )

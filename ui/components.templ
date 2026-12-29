@@ -4,13 +4,17 @@ import "github.com/freddiehdxd/keel/cloudflare"
 
 // Button is a button. Its label is the component's children.
 templ Button(p ButtonProps) {
-	<button class={ buttonClass(p.Kind, p.Full) } { p.attrs()... }>
+	<button class={ p.class() } { p.attrs()... }>
 		if p.Loading {
 			<span class="keel-busy">
 				@Spinner()
 			</span>
+			<span class="keel-label">
+				{ children... }
+			</span>
+		} else {
+			{ children... }
 		}
-		{ children... }
 	</button>
 }
 
@@ -35,7 +39,7 @@ templ TextLink(href string) {
 templ Field(p FieldProps) {
 	<div class="flex flex-col gap-1.5">
 		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
-		<input class={ inputClass } { p.inputAttrs()... }/>
+		<input class={ inputClass + fieldHeight } { p.inputAttrs()... }/>
 		@fieldMessages(p.id(), p.Hint, p.Error)
 	</div>
 }

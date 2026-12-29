@@ -155,3 +155,66 @@ func TestFormControlsUseTheControlBorder(t *testing.T) {
 		}
 	}
 }
+
+// A disabled control says so in its markup and in its look.
+func TestDisabledControlsLookDisabled(t *testing.T) {
+	for name, out := range map[string]string{
+		"field":    html(t, Field(FieldProps{Name: "a", Label: "A", Disabled: true}), ""),
+		"textarea": html(t, Textarea(TextareaProps{Name: "a", Label: "A", Disabled: true}), ""),
+		"select":   html(t, Select(SelectProps{Name: "a", Label: "A", Disabled: true}), ""),
+	} {
+		if !regexp.MustCompile(`<(input|textarea|select)[^>]* disabled[ >/]`).MatchString(out) {
+			t.Errorf("%s is not disabled:\n%s", name, out)
+		}
+		for _, want := range []string{"disabled:bg-surface-sunken", "disabled:text-ink-faint", "disabled:cursor-not-allowed"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s lacks %s:\n%s", name, want, out)
+			}
+		}
+	}
+	if out := html(t, Field(FieldProps{Name: "a", Label: "A"}), ""); regexp.MustCompile(`<input[^>]* disabled[ >/]`).MatchString(out) {
+		t.Errorf("an ordinary field is disabled:\n%s", out)
+	}
+}
+
+func TestTextareaMaxLength(t *testing.T) {
+	out := html(t, Textarea(TextareaProps{Name: "bio", Label: "About you", MaxLength: 200}), "")
+	if !strings.Contains(out, `maxlength="200"`) {
+		t.Errorf("no maxlength:\n%s", out)
+	}
+	if out := html(t, Textarea(TextareaProps{Name: "bio", Label: "About you"}), ""); strings.Contains(out, "maxlength") {
+		t.Errorf("a textarea without a limit has one:\n%s", out)
+	}
+}
+
+// The spinner of a loading button sits over its label, which stays in place,
+// so the button does not change width when its request starts.
+func TestLoadingButtonKeepsItsLabelInPlace(t *testing.T) {
+	out := html(t, Button(ButtonProps{Loading: true}), "Save")
+	if !strings.Contains(out, "keel-loading") || !regexp.MustCompile(`<span class="keel-label">\s*Save\s*</span>`).MatchString(out) {
+		t.Errorf("loading button:\n%s", out)
+	}
+	if out := html(t, Button(ButtonProps{}), "Save"); strings.Contains(out, "keel-label") || strings.Contains(out, "keel-loading") {
+		t.Errorf("an ordinary button is marked as loading:\n%s", out)
+	}
+}
+
+// Controls are at least 44px high (48px for text fields), so a finger hits
+// them.
+func TestControlsAreLargeEnoughToTap(t *testing.T) {
+	pager := html(t, Pagination(NewPager(2, 10, 50), func(n int) string { return "/p" }), "")
+	for name, c := range map[string]struct{ out, want string }{
+		"button":      {html(t, Button(ButtonProps{}), "Save"), "min-h-11"},
+		"link button": {html(t, LinkButton("/a", ButtonSecondary, false), "Go"), "min-h-11"},
+		"field":       {html(t, Field(FieldProps{Name: "a", Label: "A"}), ""), "min-h-12"},
+		"select":      {html(t, Select(SelectProps{Name: "a", Label: "A"}), ""), "min-h-12"},
+		"icon menu":   {html(t, Menu(MenuProps{ID: "m", Label: "More", Trigger: text("i")}), ""), "min-h-11 min-w-11"},
+		"menu item":   {html(t, MenuLink("/a"), "Account"), "min-h-11"},
+		"pagination":  {pager, "min-h-11 min-w-11"},
+		"tabs":        {html(t, NavTabs("Team", []NavItem{{Label: "A", Href: "/a"}}), ""), "py-3"},
+	} {
+		if !strings.Contains(c.out, c.want) {
+			t.Errorf("%s lacks %s:\n%s", name, c.want, c.out)
+		}
+	}
+}

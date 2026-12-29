@@ -26,7 +26,7 @@ templ Select(p SelectProps) {
 	<div class="flex flex-col gap-1.5">
 		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
 		<div class="relative">
-			<select class={ inputClass + " cursor-pointer appearance-none pr-10" } { p.attrs()... }>
+			<select class={ inputClass + fieldHeight + " cursor-pointer appearance-none pr-10" } { p.attrs()... }>
 				if p.Placeholder != "" {
 					<option value="" disabled selected?={ p.Value == "" }>{ p.Placeholder }</option>
 				}

@@ -46,5 +46,6 @@ func init() {
 		"ui.error.503.body":    "El servicio no está disponible por el momento. Inténtalo de nuevo en breve.",
 		"ui.error.other.title": "La solicitud falló",
 		"ui.error.other.body":  "Algo detuvo esta solicitud. Vuelve atrás e inténtalo de nuevo.",
+		"ui.error.network":     "No se pudo conectar con el servidor. Revisa tu conexión y vuelve a intentarlo.",
 	})
 }

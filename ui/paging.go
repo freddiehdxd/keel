@@ -217,7 +217,7 @@ func URLWith(r *http.Request, key, value string) string {
 }
 
 const (
-	pageLinkClass = "inline-flex min-w-9 items-center justify-center gap-1 rounded-control px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink " +
+	pageLinkClass = "inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-control px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink " +
 		"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus " +
 		"aria-[current=page]:bg-surface-sunken aria-[current=page]:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
 )

@@ -43,7 +43,7 @@ type TabsProps struct {
 }
 
 const (
-	tabClass = "-mb-px border-b-2 border-transparent px-1 pb-3 text-sm font-medium whitespace-nowrap text-ink-muted transition-colors hover:text-ink " +
+	tabClass = "-mb-px border-b-2 border-transparent px-1 py-3 text-sm font-medium whitespace-nowrap text-ink-muted transition-colors hover:text-ink " +
 		"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus " +
 		"aria-selected:border-accent aria-selected:text-ink aria-[current=page]:border-accent aria-[current=page]:text-ink"
 	tabListClass = "flex gap-6 overflow-x-auto border-b border-line"

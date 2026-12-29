@@ -14,6 +14,27 @@ their own **Breaking** heading in the release that makes them.
   schedules wait 26 hours before checking backup age and testing restores.
 - Linux CI installs and requires FFmpeg and the PostgreSQL backup tools.
 
+### Changed (`ui`: fixes from a UX audit of the kitchen sink)
+
+- A request that gets no answer (a lost connection, a timeout) now shows an
+  error toast; before, it failed without a word. The text is the new message
+  `ui.error.network`, which a site with its own language must translate.
+- `ui.ConfirmDanger` and `ui.HXConfirmDanger` ask a destructive question on a
+  red button that names the action ("Remove") in place of "Continue".
+  `ui.Confirm` and a bare `hx-confirm` are unchanged.
+- `FieldProps`, `TextareaProps` and `SelectProps` gained `Disabled`, and a
+  disabled control has its own look. `TextareaProps` gained `MaxLength`.
+- **Visible change:** buttons, link buttons, icon buttons, menu items,
+  pagination links, tabs and a toast's dismiss button are at least 44px
+  high (buttons were 40px); text fields and selects are 48px.
+- **Visible change:** `ui.TextLink` is underlined at rest, not only on hover.
+- A loading `ui.Button` keeps its width: the spinner lies over the label,
+  which is now inside `<span class="keel-label">`.
+- `ui/kitchensink`: a row of section links on a narrow window; a swatch for
+  every colour token, checked by a test; a "Shape, depth and motion"
+  section; examples of a disabled field and of a request that gets no
+  answer.
+
 ### Fixed
 
 - The starter can seed a fresh development database before the CSS build.

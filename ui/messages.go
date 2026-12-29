@@ -42,5 +42,6 @@ func init() {
 		"ui.error.503.body":    "The service is temporarily unavailable. Try again shortly.",
 		"ui.error.other.title": "The request failed",
 		"ui.error.other.body":  "Something stopped this request. Go back and try again.",
+		"ui.error.network":     "Could not reach the server. Check your connection and try again.",
 	})
 }

@@ -9,18 +9,19 @@ templ toast(kind web.MessageKind, text string) {
 			@Icon(toastIconName(toastKind(kind)))
 		</span>
 		<p data-keel-toast-text class="min-w-0 flex-1 break-words">{ text }</p>
-		<button type="button" data-keel-dismiss aria-label={ T(ctx, "ui.dismiss") } class="-m-1 cursor-pointer rounded-sm p-1 text-ink-faint transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+		<button type="button" data-keel-dismiss aria-label={ T(ctx, "ui.dismiss") } class="-my-3 -mr-3 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-faint transition-colors hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
 			@Icon(IconClose)
 		</button>
 	</keel-toast>
 }
 
-// toaster is the region where toasts appear. It holds one empty toast per
-// kind inside a template, which the script copies when a toast arrives from
+// toaster is the region where toasts appear. It carries the words for a
+// request that never reached the server, which the script cannot write
+// itself. It holds one empty toast per kind inside a template, which the script copies when a toast arrives from
 // an htmx response, and the one-time messages for this page load, which are
 // plain HTML and so show without scripts too.
 templ toaster(messages []web.Message) {
-	<keel-toaster class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 sm:items-end" role="region" aria-live="polite" aria-label={ T(ctx, "ui.notifications") }>
+	<keel-toaster class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 sm:items-end" role="region" aria-live="polite" aria-label={ T(ctx, "ui.notifications") } data-keel-unreachable={ T(ctx, "ui.error.network") }>
 		for _, kind := range toastKinds {
 			<template data-kind={ string(kind) }>
 				@toast(kind, "")
@@ -34,7 +35,10 @@ templ toaster(messages []web.Message) {
 
 // confirmDialog is the one dialog that asks "are you sure?" for the whole
 // page. The script shows it before an htmx request marked hx-confirm and
-// before a form marked with Confirm is sent.
+// before a form marked with Confirm is sent. Cancel comes first, so it has
+// the focus when the dialog opens. Of the two accept buttons the script
+// shows one: the red one for a question asked with ConfirmDanger or
+// HXConfirmDanger, with the label that names the action.
 templ confirmDialog() {
 	<keel-confirm>
 		<dialog class="keel-dialog m-auto w-[calc(100%-2rem)] max-w-sm rounded-card border border-line bg-surface-raised p-6 text-ink shadow-pop" role="alertdialog" aria-labelledby="keel-confirm-text">
@@ -42,6 +46,7 @@ templ confirmDialog() {
 			<div class="mt-6 flex justify-end gap-3">
 				<button type="button" data-keel-cancel class={ buttonClass(ButtonSecondary, false) }>{ T(ctx, "ui.confirm.cancel") }</button>
 				<button type="button" data-keel-accept class={ buttonClass(ButtonPrimary, false) }>{ T(ctx, "ui.confirm.accept") }</button>
+				<button type="button" data-keel-accept data-keel-danger hidden class={ buttonClass(ButtonDanger, false) }>{ T(ctx, "ui.confirm.accept") }</button>
 			</div>
 		</dialog>
 	</keel-confirm>

@@ -41,8 +41,13 @@ type TextareaProps struct {
 	Error string
 	// Rows is the visible height in lines. Zero means 4.
 	Rows int
+	// MaxLength is the most characters the browser lets in. Zero means no
+	// limit. The server must still check the length itself.
+	MaxLength int
 	// Required marks the field as required.
 	Required bool
+	// Disabled shows the field but does not let it be changed.
+	Disabled bool
 	// Attrs are extra attributes for the textarea.
 	Attrs templ.Attributes
 }
@@ -57,8 +62,14 @@ func (p TextareaProps) attrs() templ.Attributes {
 		rows = 4
 	}
 	a := templ.Attributes{"id": p.id(), "name": p.Name, "rows": strconv.Itoa(rows)}
+	if p.MaxLength > 0 {
+		a["maxlength"] = strconv.Itoa(p.MaxLength)
+	}
 	if p.Required {
 		a["required"] = true
+	}
+	if p.Disabled {
+		a["disabled"] = true
 	}
 	describe(a, p.id(), p.Hint, p.Error)
 	for k, v := range p.Attrs {
@@ -122,6 +133,8 @@ type SelectProps struct {
 	Error string
 	// Required marks the field as required.
 	Required bool
+	// Disabled shows the list but does not let the choice be changed.
+	Disabled bool
 	// Attrs are extra attributes for the select.
 	Attrs templ.Attributes
 }
@@ -134,6 +147,9 @@ func (p SelectProps) attrs() templ.Attributes {
 	a := templ.Attributes{"id": p.id(), "name": p.Name}
 	if p.Required {
 		a["required"] = true
+	}
+	if p.Disabled {
+		a["disabled"] = true
 	}
 	describe(a, p.id(), p.Hint, p.Error)
 	for k, v := range p.Attrs {

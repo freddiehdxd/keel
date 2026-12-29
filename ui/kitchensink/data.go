@@ -94,7 +94,8 @@ type swatch struct {
 	Class string
 }
 
-// swatches are the colour tokens, as the utility classes that use them.
+// swatches are the colour tokens, as the utility classes that use them. A
+// test checks that every colour token in keel.css is here.
 var swatches = []swatch{
 	{"surface", "bg-surface"},
 	{"surface-raised", "bg-surface-raised"},
@@ -107,15 +108,31 @@ var swatches = []swatch{
 	{"ink-faint", "bg-ink-faint"},
 	{"accent", "bg-accent"},
 	{"accent-hover", "bg-accent-hover"},
+	{"accent-ink", "bg-accent-ink"},
 	{"link", "bg-link"},
+	{"focus", "bg-focus"},
 	{"danger", "bg-danger"},
+	{"danger-hover", "bg-danger-hover"},
+	{"danger-ink", "bg-danger-ink"},
 	{"danger-surface", "bg-danger-surface"},
+	{"danger-line", "bg-danger-line"},
 	{"success", "bg-success"},
 	{"success-surface", "bg-success-surface"},
+	{"success-line", "bg-success-line"},
 	{"warning", "bg-warning"},
 	{"warning-surface", "bg-warning-surface"},
+	{"warning-line", "bg-warning-line"},
 	{"notice-surface", "bg-notice-surface"},
+	{"notice-line", "bg-notice-line"},
+	{"overlay", "bg-overlay"},
 }
+
+// radii and shadows are the shape and depth tokens, as the utility classes
+// that use them.
+var (
+	radii   = []swatch{{"radius-control", "rounded-control"}, {"radius-card", "rounded-card"}}
+	shadows = []swatch{{"shadow-control", "shadow-control"}, {"shadow-card", "shadow-card"}, {"shadow-pop", "shadow-pop"}}
+)
 
 // formView is the state of the sample form.
 type formView struct {
@@ -169,6 +186,7 @@ type section struct {
 // sections lists the parts of the page in order.
 var sections = []section{
 	{"colours", "Colours"},
+	{"shape", "Shape, depth and motion"},
 	{"buttons", "Buttons"},
 	{"forms", "Form controls"},
 	{"feedback", "Feedback"},

@@ -422,7 +422,7 @@ func Select(p SelectProps) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var23 = []any{inputClass + " cursor-pointer appearance-none pr-10"}
+			var templ_7745c5c3_Var23 = []any{inputClass + fieldHeight + " cursor-pointer appearance-none pr-10"}
 			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var23...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
