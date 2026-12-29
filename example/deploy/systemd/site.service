@@ -1,0 +1,51 @@
+# /etc/systemd/system/{{SITE}}.service
+
+[Unit]
+Description={{SITE}} ({{DOMAIN}})
+Requires={{SITE}}.socket
+After={{SITE}}.socket network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User={{SITE}}
+Group={{SITE}}
+# The site's settings: one NAME=value per line, readable by root and the
+# site's user only (chmod 640, chown root:{{SITE}}). See .env.example for
+# every setting.
+EnvironmentFile=/etc/{{SITE}}/env
+Environment=KEEL_ENV=production
+ExecStart=/srv/{{SITE}}/current/server
+WorkingDirectory=/srv/{{SITE}}
+
+Restart=always
+RestartSec=2
+# Stopping: open requests get SHUTDOWN_TIMEOUT (15s) and running jobs 20s
+# more; allow for both before systemd gives up and kills the process.
+TimeoutStopSec=45
+KillSignal=SIGTERM
+
+# The service needs to read its binary, talk to Postgres, Redis and the
+# internet, run ffmpeg and pg_dump, and write temp files. Nothing else.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

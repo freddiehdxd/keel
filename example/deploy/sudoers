@@ -1,0 +1,20 @@
+# /etc/sudoers.d/{{SITE}}-deploy
+# Check it before installing: visudo -cf {{SITE}}-deploy.sudoers
+#
+# What the deploy login may do as root for {{SITE}}: run the site's binary
+# as the site's own user with the site's settings (to back up and to
+# migrate), and restart the service. Everything else a deploy does, it does
+# as the deploy login itself, which owns /srv/{{SITE}}/releases.
+#
+# The deploy login can therefore run any program it uploads as the user
+# "{{SITE}}". That is what deploying means; give this login only to people
+# and machines you would let change the site's code.
+#
+# Replace "deploy" with the login named in DEPLOY_HOST.
+
+Cmnd_Alias {{SITE}}_DEPLOY = \
+    /usr/bin/systemd-run --quiet --wait --collect --pipe -p User\={{SITE}} -p Group\={{SITE}} -p EnvironmentFile\=/etc/{{SITE}}/env -p Environment\=KEEL_ENV\=production /srv/{{SITE}}/releases/*/server backup, \
+    /usr/bin/systemd-run --quiet --wait --collect --pipe -p User\={{SITE}} -p Group\={{SITE}} -p EnvironmentFile\=/etc/{{SITE}}/env -p Environment\=KEEL_ENV\=production /srv/{{SITE}}/releases/*/server migrate, \
+    /usr/bin/systemctl restart {{SITE}}.service
+
+deploy ALL=(root) NOPASSWD: {{SITE}}_DEPLOY

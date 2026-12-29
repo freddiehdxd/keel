@@ -8,3 +8,7 @@ bin/
 
 # Built by the dev runner from assets/css/site.css
 assets/static/css/site.css
+
+# Files written by "go run ./cmd/dev deploy-files" and the deploy settings
+deploy/out/
+deploy/deploy.env

@@ -1,0 +1,186 @@
+package devkit
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var testDeploy = deployConfig{Host: "deploy@server.example.com", SSHPort: 22, Site: "mysite", Domain: "example.com", Port: 8101, Arch: "amd64"}
+
+// recorded runs a deploy with stand-ins for ssh and scp and returns every
+// command, in order. failOn makes the first command that contains it fail.
+func recorded(t *testing.T, skipBackup bool, previous string, failOn ...string) ([]string, error) {
+	t.Helper()
+	var commands []string
+	run := func(_ context.Context, name string, args ...string) error {
+		line := name + " " + strings.Join(args, " ")
+		commands = append(commands, line)
+		for _, f := range failOn {
+			if strings.Contains(line, f) {
+				return errors.New("exit status 1")
+			}
+		}
+		return nil
+	}
+	output := func(context.Context, string, ...string) (string, error) { return previous + "\n", nil }
+	err := deploy(context.Background(), testDeploy, "bin/site-linux-amd64", "20270102-030405", skipBackup, run, output, func(string, ...any) {})
+	return commands, err
+}
+
+// index returns the position of the first command containing part, or -1.
+func index(commands []string, part string) int {
+	for i, c := range commands {
+		if strings.Contains(c, part) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestADeployBacksUpBeforeItMigrates(t *testing.T) {
+	commands, err := recorded(t, false, "/srv/mysite/releases/20261231-000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"mkdir -p /srv/mysite/releases/20270102-030405", "scp ", "chmod 0755", "/server backup", "/server migrate", "ln -sfn /srv/mysite/releases/20270102-030405", "systemctl restart mysite.service", "/readyz", "xargs -r rm -rf"}
+	last := -1
+	for _, step := range order {
+		at := index(commands, step)
+		if at <= last {
+			t.Fatalf("%q is at %d, not after the step before it (%d):\n%s", step, at, last, strings.Join(commands, "\n"))
+		}
+		last = at
+	}
+	// The new binary runs as the site's own user with the site's settings.
+	backup := commands[index(commands, "/server backup")]
+	for _, want := range []string{"-p User=mysite", "EnvironmentFile=/etc/mysite/env", "/srv/mysite/releases/20270102-030405/server backup"} {
+		if !strings.Contains(backup, want) {
+			t.Errorf("the backup command lacks %q: %s", want, backup)
+		}
+	}
+	// Root is used for exactly two things: running the binary as the
+	// site's user, and restarting the service.
+	for _, c := range commands {
+		if strings.Contains(c, "sudo ") && !strings.Contains(c, "sudo systemd-run ") && !strings.Contains(c, "sudo systemctl restart mysite.service") {
+			t.Errorf("an unexpected command runs as root: %s", c)
+		}
+	}
+	// The socket is never restarted: it is what holds the port.
+	if index(commands, ".socket") != -1 {
+		t.Error("a deploy touched the socket unit")
+	}
+}
+
+func TestAFailedBackupStopsTheDeployBeforeAnythingChanges(t *testing.T) {
+	commands, err := recorded(t, false, "/srv/mysite/releases/20261231-000000", "/server backup")
+	if err == nil || !strings.Contains(err.Error(), "backup failed") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, never := range []string{"/server migrate", "ln -sfn", "systemctl restart"} { // nothing after the backup
+		if index(commands, never) != -1 {
+			t.Errorf("after a failed backup the deploy still ran %q", never)
+		}
+	}
+}
+
+func TestSkippingTheBackupMustBeAskedFor(t *testing.T) {
+	commands, err := recorded(t, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index(commands, "/server backup") != -1 {
+		t.Error("the backup ran although it was skipped")
+	}
+	if index(commands, "/server migrate") == -1 {
+		t.Error("the migration did not run")
+	}
+}
+
+func TestAFailedMigrationLeavesTheOldReleaseRunning(t *testing.T) {
+	commands, err := recorded(t, false, "/srv/mysite/releases/20261231-000000", "/server migrate")
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if index(commands, "ln -sfn") != -1 || index(commands, "systemctl restart") != -1 {
+		t.Error("the release was switched after a failed migration")
+	}
+}
+
+func TestAReleaseThatDoesNotComeUpIsRolledBack(t *testing.T) {
+	commands, err := recorded(t, false, "/srv/mysite/releases/20261231-000000", "/readyz")
+	if err == nil || !strings.Contains(err.Error(), "previous release is running again") {
+		t.Fatalf("err = %v", err)
+	}
+	back := index(commands, "ln -sfn /srv/mysite/releases/20261231-000000")
+	if back == -1 || back < index(commands, "/readyz") {
+		t.Fatalf("the previous release was not made current again:\n%s", strings.Join(commands, "\n"))
+	}
+	restarts := 0
+	for _, c := range commands {
+		if strings.Contains(c, "systemctl restart") {
+			restarts++
+		}
+	}
+	if restarts != 2 {
+		t.Errorf("%d restarts; want one for the new release and one for going back", restarts)
+	}
+	// With nothing to go back to, or something that is not a release of
+	// this site, nothing is switched.
+	for _, previous := range []string{"", "/etc; rm -rf /", "/srv/othersite/releases/20261231-000000"} {
+		commands, err := recorded(t, false, previous, "/readyz")
+		if err == nil {
+			t.Fatal("no error")
+		}
+		if n := strings.Count(strings.Join(commands, "\n"), "ln -sfn"); n != 1 {
+			t.Errorf("previous = %q: %d switches; want only the first", previous, n)
+		}
+	}
+}
+
+func TestDeploySettingsAreChecked(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "deploy"), 0o755)
+	write := func(s string) { os.WriteFile(filepath.Join(dir, "deploy", "deploy.env"), []byte(s), 0o600) }
+	none := func(string) string { return "" }
+
+	write("DEPLOY_HOST=deploy@server.example.com\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=8101\n")
+	c, err := loadDeployConfig(dir, none)
+	if err != nil || c != testDeploy {
+		t.Fatalf("config = %+v, %v", c, err)
+	}
+	// The real environment wins over the file.
+	c, _ = loadDeployConfig(dir, func(k string) string {
+		if k == "DEPLOY_PORT" {
+			return "8102"
+		}
+		return ""
+	})
+	if c.Port != 8102 {
+		t.Errorf("port = %d", c.Port)
+	}
+	// Values that could carry a second command, or that are simply wrong.
+	for name, body := range map[string]string{
+		"site with a command": "DEPLOY_HOST=a@b.c\nDEPLOY_SITE=\"x; rm -rf /\"\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=8101\n",
+		"host with an option": "DEPLOY_HOST=\"-oProxyCommand=evil a@b\"\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=8101\n",
+		"domain with a path":  "DEPLOY_HOST=a@b.c\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com/x\nDEPLOY_PORT=8101\n",
+		"a low port":          "DEPLOY_HOST=a@b.c\nDEPLOY_SITE=mysite\nDEPLOY_DOMAIN=example.com\nDEPLOY_PORT=80\n",
+		"nothing":             "",
+	} {
+		write(body)
+		if _, err := loadDeployConfig(dir, none); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestDeployFilesAreFilledIn(t *testing.T) {
+	fill := deployTokens(testDeploy)
+	got := fill.Replace("server_name {{DOMAIN}}; proxy_pass http://127.0.0.1:{{PORT}}; # {{SITE}}")
+	if got != "server_name example.com; proxy_pass http://127.0.0.1:8101; # mysite" {
+		t.Errorf("filled = %q", got)
+	}
+}

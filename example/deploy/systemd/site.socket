@@ -1,0 +1,18 @@
+# /etc/systemd/system/{{SITE}}.socket
+#
+# systemd holds the site's port and hands it to the service. Because the
+# socket outlives a restart of the service, connections that arrive while a
+# new release starts wait here instead of being refused: a deploy drops no
+# requests. Never restart this unit during a deploy; restart the service.
+
+[Unit]
+Description={{SITE}}: listening socket
+
+[Socket]
+# This machine only. The site refuses a socket that is not on 127.0.0.1.
+ListenStream=127.0.0.1:{{PORT}}
+Backlog=1024
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

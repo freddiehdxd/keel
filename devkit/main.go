@@ -73,6 +73,9 @@ Commands:
   generate   Regenerate templ code and CSS
   doctor     Check that this machine is ready and say how to fix what is not
   vuln       Check the code and its dependencies for known vulnerabilities
+  deploy     Build for the server, upload, back up the database, migrate and restart  (--skip-backup)
+  deploy-files    Write this site's Nginx and systemd files into deploy/out/
+  cloudflare-ips  Refresh the list of Cloudflare's address ranges for Nginx
 `
 
 // Main runs the dev command named on the command line for a site and exits.
@@ -123,6 +126,12 @@ func mainSite(ctx context.Context, site Site, args []string) int {
 		err = r.cmdDoctor(ctx)
 	case "vuln":
 		err = r.cmdVuln(ctx)
+	case "deploy":
+		err = r.cmdDeploy(ctx, args[1:])
+	case "deploy-files":
+		err = r.cmdDeployFiles(ctx)
+	case "cloudflare-ips":
+		err = r.cmdCloudflareIPs(ctx)
 	default:
 		fmt.Fprintf(r.stderr, "keel: unknown command %q\n\n%s", args[0], siteUsage)
 		return 2
