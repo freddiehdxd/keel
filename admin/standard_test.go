@@ -312,6 +312,21 @@ func TestLogsAreListed(t *testing.T) {
 	}
 }
 
+func TestNilPaymentServiceOmitsReports(t *testing.T) {
+	w := newWorld(t, func(w *world, c *Config, a *Admin) {
+		if a != nil {
+			var pay *payments.Service
+			a.AddStandard(Standard{Payments: pay})
+		}
+	})
+	body := w.page(t, "/admin")
+	for _, label := range []string{"Revenue", "Subscriptions running", "/admin/payments", "/admin/subscriptions"} {
+		if strings.Contains(body, label) {
+			t.Errorf("dashboard with no payment service shows %q", label)
+		}
+	}
+}
+
 func TestPaymentsInThePanel(t *testing.T) {
 	var pay *payments.Service
 	w := newWorld(t, func(w *world, c *Config, a *Admin) {

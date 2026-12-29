@@ -6,7 +6,19 @@ their own **Breaking** heading in the release that makes them.
 
 ## v0.1.1 (unreleased)
 
+### Breaking
+
+- `admin.Standard.Payments` now accepts a report provider. Passing a
+  `*payments.Service` still works. Code that reads the field as a concrete
+  service should keep its own pointer. Admin-only sites no longer link
+  payment reports or the payment service.
+
 ### Added
+
+- Existing sites can run `go run ./cmd/dev features`, `add` and `remove`.
+  Both edits support `--dry-run` and check a temporary copy before applying
+  changes. Blank sites can change all five pieces. Demo sites can change
+  payments, cookies and the API.
 
 - `go run ./cmd/dev starter --blank --with admin,uploads <folder>` exports a
   blank starter: one page, no demo site, the core (accounts, email, jobs,

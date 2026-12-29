@@ -466,13 +466,45 @@ adds pieces, separated by commas:
 | `payments` | Plans, checkout and the billing page, through Stripe. |
 | `uploads` | File uploads from the browser to storage. |
 
-`--with all` takes every piece and no `--with` takes none. A piece that is
-left out is not in the exported site's code, and the packages only it uses
-are not in the binary: a site without `payments` does not contain Stripe's
-library. (The admin panel can show payments and uploads, so a binary with
-`admin` contains Keel's `payments` and `storage` packages either way, but
-never Stripe's.) The exported site's own [README](example/blank/README.md)
-is the guide.
+With `--with all` the site gets every piece. Without `--with` it gets none.
+Admin can run on its own without the payment service, payment reports,
+payment migrations or Stripe. It still uses the storage package.
+See the [blank site's guide](example/blank/README.md).
+
+### Changing features in an existing site
+
+Upgrade the site's Keel dependency first. From the site root, run
+
+```sh
+go run ./cmd/dev features
+go run ./cmd/dev remove payments --dry-run
+go run ./cmd/dev remove payments
+go run ./cmd/dev add admin,uploads
+```
+
+Keel checks the site's Go imports, so older exports need no feature manifest.
+Pass names separated by spaces or commas, or use `all`. The blank starter
+supports all five pieces. The demo supports changing payments, cookies
+and the API. Its dashboard and member files depend on admin and uploads.
+
+Commit your work first. A dry run lists proposed source changes. Applying
+also regenerates affected demo templates, runs `go mod tidy`, and vets and
+tests a temporary copy in production and development modes. Changes are
+installed only after the checks pass. Keel leaves live settings and existing
+database tables alone. Review `.env.example` and run `go run ./cmd/dev migrate`
+when adding a feature with migrations.
+
+Keel uses Git's three-way merge on edited blank starter files, even outside
+a Git repository. It stops on conflicting edits, edited files that would be
+deleted, or unrecognized demo code. For custom wiring, put marked versions
+of the affected files under `keel/features/`, for example
+`keel/features/internal/site/site.go.keel`. Use the markers below in Go,
+`.env.example` or `README.md`. Custom sites can also use block markers in
+`.templ`, CSS and JavaScript templates. Once the site supplies any `.keel`
+templates, only those files and their generated outputs are managed. Include
+all the wiring needed for the features you intend to change.
+
+### Maintaining the starter
 
 How it is made:
 

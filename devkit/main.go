@@ -64,6 +64,9 @@ type runner struct {
 const siteUsage = `Usage: go run ./cmd/dev <command>
 
 Commands:
+  features   List the optional features this site uses
+  add        Add features, for example add admin,uploads [--dry-run]
+  remove     Remove features, for example remove payments [--dry-run]
   run        Start the site with live reload
   build      Build one production binary into bin/  (--os, --arch to cross-compile)
   test       Run go vet and the tests (extra arguments go to "go test")
@@ -106,6 +109,8 @@ func mainSite(ctx context.Context, site Site, args []string) int {
 		return r.fail(errors.New("run this from the site's root folder (the one with go.mod)"))
 	}
 	switch args[0] {
+	case "features", "add", "remove":
+		err = r.cmdFeatures(ctx, args[0], args[1:])
 	case "run":
 		err = r.cmdRun(ctx)
 	case "build":
@@ -397,6 +402,9 @@ func mainLibrary(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "generate":
 		err = Generate(ctx, dir)
+		if err == nil {
+			err = updateBlankSnapshot(dir)
+		}
 	case "test":
 		err = r.libraryTest(ctx, args[1:])
 	case "vuln":

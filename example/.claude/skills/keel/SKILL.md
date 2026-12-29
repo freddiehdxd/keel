@@ -62,6 +62,8 @@ Run from the site's root folder (the one with `go.mod`), as
 |---------|--------------|
 | `run` | Start with live reload: editing a `.templ`, `.go` or `.css` file rebuilds and reloads the browser. |
 | `generate` | Regenerate templ code and CSS. |
+| `features` | List enabled and disabled starter features. |
+| `add`, `remove` | Change features on an existing site. Preview with `remove payments --dry-run`. |
 | `test` | `go vet` and the tests, twice: production build, then development build. Extra arguments go to `go test`. |
 | `build` | One production binary in `bin/`. `--os linux --arch amd64` cross-compiles. |
 | `migrate`, `seed` | Apply database migrations; load development data. |

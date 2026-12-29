@@ -31,9 +31,19 @@ The pieces are chosen when the site is exported from Keel:
 `go run ./cmd/dev starter --blank --with admin,uploads <folder>`. They are
 `admin`, `api`, `cookies`, `payments` and `uploads`, or `all`. A piece that
 was left out is not in the site's code, and what only it needs (Stripe's
-library, for one) is not in the binary. To add one later, export
-again with it into a new folder and bring over what differs; every place a
-piece touches is in `internal/site`, mostly `site.go`.
+library, for one) is not in the binary. To see or change the pieces later, run
+
+```sh
+go run ./cmd/dev features
+go run ./cmd/dev add admin,uploads --dry-run
+go run ./cmd/dev add admin,uploads
+go run ./cmd/dev remove payments
+```
+
+Commit your edits first. Use `--dry-run` with either command for a preview.
+Keel tests the changes in a copy and stops on conflicts. It keeps your
+live settings and database tables. Review `.env.example` and run
+`go run ./cmd/dev migrate` for new migrations.
 
 There is no demo site to take out first. The
 [Keel starter](https://github.com/freddiehdxd/keel-starter) has every piece

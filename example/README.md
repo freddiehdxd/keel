@@ -176,3 +176,13 @@ changes have their own heading. Run `go run ./cmd/dev migrate` (Keel's
 packages may bring new migrations; yours are numbered separately and are
 never touched) and the tests. Your pages, theme and migrations are yours:
 an upgrade never copies the starter over your site.
+
+## Changing features
+
+Run `go run ./cmd/dev features` to inspect the site. The demo supports
+adding and removing `payments`, `api` and `cookies`. The dashboard and member
+files need `admin` and `uploads`. Commit your work, preview changes with
+`go run ./cmd/dev remove payments --dry-run`, then omit `--dry-run` to
+apply them. Use `go run ./cmd/dev add payments` to restore the feature.
+Keel tests a temporary copy first and stops if it cannot safely match
+your edits. Review settings and migrations after adding a feature.

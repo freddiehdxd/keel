@@ -11,9 +11,9 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/freddiehdxd/keel/internal/reports"
 	"github.com/freddiehdxd/keel/jobs"
 	"github.com/freddiehdxd/keel/mail/outbox"
-	"github.com/freddiehdxd/keel/payments"
 	"github.com/freddiehdxd/keel/settings"
 	"github.com/freddiehdxd/keel/storage"
 	"github.com/freddiehdxd/keel/ui"
@@ -27,6 +27,12 @@ const (
 	GroupMoney   = "Money"
 	GroupSystem  = "System"
 )
+
+// PaymentReports is implemented by *payments.Service. A nil service
+// supplies no reports, even when passed through an interface.
+type PaymentReports interface {
+	PaymentReports() *reports.Set
+}
 
 // Standard names the parts of Keel a site uses, so the panel can add the
 // section for each. A part left nil gets no section. Users, security events
@@ -45,7 +51,7 @@ type Standard struct {
 	Editable []Setting
 	// Payments adds the payments and subscriptions sections, and revenue
 	// to the dashboard.
-	Payments *payments.Service
+	Payments PaymentReports
 	// Dashboard adds the site's own numbers and charts to the front page.
 	Dashboard func(ctx context.Context) ([]Stat, []ChartData, error)
 	// DashboardView opts into a custom overview with period comparisons.
@@ -83,15 +89,23 @@ type Setting struct {
 // Keel named in s. Call it before adding the site's own sections so the
 // dashboard comes first.
 func (a *Admin) AddStandard(s Standard) {
+	var panel *reports.Set
+	if s.Payments != nil {
+		panel = s.Payments.PaymentReports()
+	}
 	a.AddPage(Page{Title: "Dashboard", View: func(r *http.Request) (templ.Component, error) {
-		return a.dashboard(r, s)
+		return a.dashboard(r, s, panel)
 	}})
 	a.addUsers()
 	a.Add(a.securityEvents())
 	if s.Files != nil {
 		a.Add(a.uploads(s.Files))
 	}
-	a.addMoney(s.Payments)
+	if panel != nil {
+		for _, section := range panel.Sections {
+			a.Add(a.reportResource(section))
+		}
+	}
 	if s.Jobs != nil {
 		a.Add(a.jobs(s.Jobs))
 	}
@@ -146,7 +160,7 @@ func (a *Admin) daily(ctx context.Context, d *DashboardReport, sql string, args 
 	return values, rows.Err()
 }
 
-func (a *Admin) dashboard(r *http.Request, s Standard) (templ.Component, error) {
+func (a *Admin) dashboard(r *http.Request, s Standard, panel *reports.Set) (templ.Component, error) {
 	ctx := r.Context()
 	d := DashboardReport{Today: a.c.Now().UTC().Truncate(24 * time.Hour), Days: 30}
 	if s.DashboardView != nil {
@@ -180,9 +194,22 @@ func (a *Admin) dashboard(r *http.Request, s Standard) (templ.Component, error) 
 		start, start.AddDate(0, 0, -d.Days), d.Today.AddDate(0, 0, 1)).Scan(&d.ActiveTotal, &d.PreviousActive); err != nil {
 		return nil, err
 	}
-	if s.Payments != nil {
-		if err := a.moneyNumbers(ctx, &d); err != nil {
+	if panel != nil {
+		var count int
+		if err := a.c.Pool.QueryRow(ctx, panel.CountSQL).Scan(&count); err != nil {
 			return nil, err
+		}
+		d.Subscriptions = Stat{Label: panel.CountLabel, Value: strconv.Itoa(count), Href: a.href(panel.CountLink)}
+		if err := a.c.Pool.QueryRow(ctx, panel.CurrencySQL).Scan(&d.Currency); err != nil {
+			return nil, err
+		}
+		if d.Currency == "" {
+			d.Revenue = make([]int64, 2*d.Days)
+		} else {
+			d.Revenue, err = a.daily(ctx, &d, panel.SeriesSQL, d.Currency)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if s.Files != nil {
@@ -236,11 +263,11 @@ func (a *Admin) dashboard(r *http.Request, s Standard) (templ.Component, error) 
 	if s.DashboardView != nil {
 		return s.DashboardView(r, d), nil
 	}
-	return a.standardDashboard(d), nil
+	return a.standardDashboard(d, panel), nil
 }
 
 // standardDashboard is the standalone, script-free 30-day panel.
-func (a *Admin) standardDashboard(d DashboardReport) templ.Component {
+func (a *Admin) standardDashboard(d DashboardReport, panel *reports.Set) templ.Component {
 	chart := func(title string, values []int64, currency string) ChartData {
 		c := ChartData{Title: title, Note: "in the last 30 days"}
 		var total int64
@@ -251,8 +278,8 @@ func (a *Admin) standardDashboard(d DashboardReport) templ.Component {
 		}
 		c.Total = strconv.FormatInt(total, 10)
 		if currency != "" {
-			c.Format = func(v float64) string { return payments.FormatMoney(int64(v), currency) }
-			c.Total = payments.FormatMoney(total, currency)
+			c.Format = func(v float64) string { return panel.Format(int64(v), currency) }
+			c.Total = panel.Format(total, currency)
 		}
 		return c
 	}
@@ -262,13 +289,13 @@ func (a *Admin) standardDashboard(d DashboardReport) templ.Component {
 	active.Note += ", per day"
 	stats := []Stat{d.Accounts, {Label: signups.Title, Value: signups.Total, Note: "last 30 days"}, {Label: "Active accounts", Value: active.Total, Note: "logged in, last 30 days"}}
 	charts := []ChartData{signups, active}
-	if d.Subscriptions.Label != "" {
-		revenue := Stat{Label: "Revenue", Value: "0", Note: "last 30 days"}
+	if panel != nil {
+		revenue := Stat{Label: panel.SeriesLabel, Value: "0", Note: "last 30 days"}
 		if d.Currency != "" {
-			money := chart("Revenue", d.Revenue, d.Currency)
-			money.Note += ", after refunds"
+			money := chart(panel.SeriesLabel, d.Revenue, d.Currency)
+			money.Note += ", " + panel.SeriesNote
 			charts = append(charts, money)
-			revenue.Value, revenue.Note, revenue.Href = money.Total, "last 30 days, after refunds", a.href("payments")+"?status=paid"
+			revenue.Value, revenue.Note, revenue.Href = money.Total, "last 30 days, "+panel.SeriesNote, a.href(panel.SeriesLink)
 		}
 		stats = append(stats, d.Subscriptions, revenue)
 	}

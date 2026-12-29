@@ -1,0 +1,2228 @@
+-- .env.example --
+# Settings for local development.
+#
+# Copy this file to .env and fill it in. The dev runner reads .env and passes
+# the values to the programs it starts. .env is never committed, and the
+# server itself never reads it: in production, systemd supplies these values.
+
+# The mode: development, test or production. The dev runner sets this itself
+# (development for "run", test for "test"), so it is here only for reference.
+# When it is not set at all, the server assumes production.
+# KEEL_ENV=development
+
+# The port the site listens on, on 127.0.0.1 only. Give every site on one
+# machine its own port.
+PORT=8080
+
+# The site's public address: scheme and host only, no path. Links in emails
+# are built from it. It must be https:// except on 127.0.0.1 or localhost.
+# In production, requests for any other host are refused.
+SITE_URL=http://127.0.0.1:8080
+
+# Keep the whole site out of search engines: every page is marked noindex,
+# robots.txt disallows everything and the sitemap is empty. Set it to true on
+# a staging copy, which runs as production and would otherwise be indexed.
+# Development and test are never indexable, whatever this says.
+# SITE_NOINDEX=false
+
+# The site's Postgres database. Create the database first, for example:
+#   createdb -h 127.0.0.1 -U postgres keel_starter
+# If the password contains special characters, percent-encode them
+# (@ becomes %40, # becomes %23, / becomes %2F).
+#
+# Native Postgres (the default setup):
+DATABASE_URL=postgres://postgres:CHANGE_ME@127.0.0.1:5432/keel_starter?sslmode=disable
+# Docker Compose instead (see compose.yaml):
+# DATABASE_URL=postgres://keel:keel-local-only@127.0.0.1:54329/keel_dev?sslmode=disable
+
+# The largest number of database connections the site opens.
+DATABASE_MAX_CONNS=10
+
+# How long open requests may take to finish when the server is told to stop.
+SHUTDOWN_TIMEOUT=15s
+
+# Redis holds sessions and rate limits. Many sites can share one Redis
+# server, so every key this site writes starts with REDIS_KEY_PREFIX: give
+# each site its own (letters, digits, hyphens and underscores).
+# Native Redis (the default setup):
+REDIS_URL=redis://127.0.0.1:6379/0
+# Docker Compose instead (see compose.yaml):
+# REDIS_URL=redis://127.0.0.1:63799/0
+REDIS_KEY_PREFIX=keel-starter
+
+# Email. In development nothing is sent: messages are saved under .keel/mail
+# and shown at http://127.0.0.1:8080/dev/mail, so only MAIL_FROM is needed.
+MAIL_FROM="Keel Starter <no-reply@example.com>"
+# Everywhere else mail goes out by SMTP. The connection must be encrypted
+# (STARTTLS, or TLS from the start on port 465) unless the server is on this
+# machine, such as a local mail relay.
+# SMTP_HOST=smtp.example.com
+# SMTP_PORT=587
+# SMTP_USERNAME=
+# SMTP_PASSWORD=
+
+# Cloudflare Turnstile, the bot check on the sign-up, log-in and reset forms.
+# With nothing set here, development uses Cloudflare's published test keys,
+# which always pass and need an internet connection. To work offline, turn
+# the check off:
+# TURNSTILE_DISABLED=true
+# In production, set real keys from the Cloudflare dashboard, or set
+# TURNSTILE_DISABLED=true on purpose. Test keys are refused in production.
+# TURNSTILE_SITE_KEY=
+# TURNSTILE_SECRET_KEY=
+
+# "Continue with Google" is off unless these are set. Create an OAuth client
+# in the Google Cloud console with the redirect address
+# <SITE_URL>/auth/google/callback.
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+
+# keel:uploads begin
+# Where uploaded files are kept: "r2" (Cloudflare R2) or "disk" (a folder,
+# served by the site itself). In development the default is disk, so uploads
+# work with no account and no internet. A production build only accepts r2.
+# STORAGE_DRIVER=disk
+# The disk driver's folder, relative to where the server starts.
+# STORAGE_DIR=.keel/storage
+#
+# For r2: the account's S3 address from the R2 overview page (use the
+# jurisdiction form, such as https://<account>.eu.r2.cloudflarestorage.com,
+# for a bucket created in a jurisdiction), an access key made under "Manage
+# R2 API Tokens" with the permission "Object Read & Write" limited to this
+# site's buckets, and the private bucket's name. Use a separate bucket for
+# development. The bucket needs a CORS rule for this site's address; run
+# "go run ./cmd/dev check-storage" and it prints the rule to paste.
+# R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com
+# R2_ACCESS_KEY_ID=
+# R2_SECRET_ACCESS_KEY=
+# R2_BUCKET=
+# Optional: a second bucket for files anyone may see, served from its own
+# custom domain (never the r2.dev address in production). Set both or
+# neither. This example site does not need it.
+# R2_PUBLIC_BUCKET=
+# R2_PUBLIC_URL=https://files.example.com
+# keel:uploads end
+
+# Optional: clear pages from Cloudflare's cache from code. The token needs
+# only the "Cache Purge" permission for this zone.
+# CLOUDFLARE_ZONE_ID=
+# CLOUDFLARE_API_TOKEN=
+
+# Used only by the tests. It points at the Postgres server, not at your
+# development database: each test run creates its own throwaway database named
+# keel_test_<random> and drops it afterwards. The user must be allowed to
+# create databases (a superuser is, or: ALTER ROLE <user> CREATEDB;).
+KEEL_TEST_DATABASE_URL=postgres://postgres:CHANGE_ME@127.0.0.1:5432/postgres?sslmode=disable
+
+# Used only by the tests. Each test writes its keys under its own random
+# prefix (keeltest_<random>) and deletes only those keys afterwards. The
+# database is never flushed, so it is safe to use a Redis that holds other
+# data.
+KEEL_TEST_REDIS_URL=redis://127.0.0.1:6379/0
+
+# Used only by the storage tests, and optional: a real R2 dev bucket to run
+# them against. Without these the tests use a stand-in server and skip the
+# real-bucket run. The tests only touch keys under "keeltest/" and
+# "keel-check/" and remove what they create. Use a bucket made for this.
+# KEEL_TEST_R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com
+# KEEL_TEST_R2_ACCESS_KEY_ID=
+# KEEL_TEST_R2_SECRET_ACCESS_KEY=
+# KEEL_TEST_R2_BUCKET=
+
+# Two-step login. 32 random bytes in base64; make one with:
+#   openssl rand -base64 32
+# It encrypts the authenticator secrets in the database. A development build
+# uses a built-in key when this is empty, so nothing needs setting on your
+# own machine. Everywhere else it is required: the admin panel does not open
+# on a password alone. Once accounts use two-step login, keep this key:
+# without it their app codes cannot be checked and only recovery codes get
+# them in.
+# AUTH_SECRET_KEY=
+
+# Alerts. All optional; with none set, problems are only written to the log.
+# One email address that alerts are sent to (a panic, a job that was given
+# up, a missed backup).
+# ALERT_EMAIL=
+# An https address every alert is also posted to as signed JSON.
+# ALERT_WEBHOOK_URL=
+# Signs each post (HMAC-SHA256). Required with the URL; at least 16 characters.
+# ALERT_WEBHOOK_SECRET=
+
+# Database backups. Leave BACKUP_R2_BUCKET empty and backups are off.
+# A private R2 bucket for backups. Never the public bucket.
+# BACKUP_R2_BUCKET=
+# The R2 account and a key for that bucket. Each defaults to the site's own
+# R2_ENDPOINT, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. A separate key that
+# can reach only the backup bucket is safer.
+# BACKUP_R2_ENDPOINT=
+# BACKUP_R2_ACCESS_KEY_ID=
+# BACKUP_R2_SECRET_ACCESS_KEY=
+# How many days and weeks keep a backup (the newest of each). Every backup
+# from the last 48 hours is always kept.
+# BACKUP_KEEP_DAILY=14
+# BACKUP_KEEP_WEEKLY=8
+# Full paths of pg_dump and pg_restore, when they are not on PATH.
+#   Debian or Ubuntu: sudo apt install postgresql-client
+#   Windows: the PostgreSQL installer's "Command Line Tools"
+# PG_DUMP_PATH=
+# PG_RESTORE_PATH=
+# A connection for the weekly restore test whose user may create databases
+# (ALTER ROLE <user> CREATEDB). Defaults to DATABASE_URL.
+# BACKUP_RESTORE_DATABASE_URL=
+
+# Metrics. /metrics can always be read from this machine. Set a token (at
+# least 16 characters) to let another machine read it with the header
+# "Authorization: Bearer <token>". Without one, everyone else gets a 404.
+# METRICS_TOKEN=
+
+# keel:payments begin
+# Stripe. Leave all of these unset on a site that takes no payments. The
+# site sells nothing until Plans in internal/site/site.go returns a plan.
+#
+# Trying it on your own machine, in Stripe's test mode:
+#   1. In the Stripe dashboard, switch to test mode. Copy the secret key
+#      (it starts sk_test_) into STRIPE_SECRET_KEY.
+#   2. Create a product in Stripe with a recurring price for each price of
+#      a plan that renews. Put each id (they start price_) in that price's
+#      Refs in Plans. A price paid once for a period needs nothing in
+#      Stripe: its amount is sent with the checkout.
+#   3. In a second terminal, forward Stripe's webhooks to this machine:
+#        stripe listen --forward-to http://127.0.0.1:8080/webhooks/stripe
+#      It prints a signing secret (whsec_...). Put it in STRIPE_WEBHOOK_SECRET.
+#   4. Start the site, log in, open the page that shows your plans
+#      (paymentsweb.Pricing draws them) and pay with the test card
+#      4242 4242 4242 4242, any future date, any CVC.
+#   5. To manage or cancel from the billing page, switch on the customer
+#      portal once: Stripe dashboard, Settings, Billing, Customer portal.
+#
+# A live key (sk_live_...) is refused in development and test, so real
+# money cannot be taken from a developer's machine by mistake.
+# STRIPE_SECRET_KEY=
+# The signing secret (whsec_...) of the webhook endpoint that points at
+# https://<site>/webhooks/stripe. Required when STRIPE_SECRET_KEY is set. In
+# production, create the endpoint in the Stripe dashboard and send it:
+# checkout.session.completed, checkout.session.async_payment_succeeded,
+# checkout.session.async_payment_failed, customer.subscription.created,
+# customer.subscription.updated, customer.subscription.deleted,
+# invoice.paid, invoice.payment_failed, charge.refunded,
+# charge.dispute.funds_withdrawn.
+# STRIPE_WEBHOOK_SECRET=
+# keel:payments end
+-- README.md --
+# Keel blank starter
+
+An [MIT-licensed](LICENSE) site built on [Keel](https://github.com/freddiehdxd/keel) with Go,
+templ, Tailwind and htmx, with no Node anywhere. It has one page and only
+the pieces it was exported with: the rest is yours to write. Use it for a
+real site, or to move an existing site onto Keel and keep its design.
+
+What is in it:
+
+- **The core:** accounts (sign-up, log in, two-step login, Google), email
+  through the job queue, background jobs, languages, legal page templates,
+  alerts, metrics, backups and everything needed to deploy behind Nginx.
+<!-- keel:admin begin -->
+- **The admin panel**, with the settings an admin changes and maintenance
+  mode.
+<!-- keel:admin end -->
+<!-- keel:api begin -->
+- **The JSON API** and personal access tokens.
+<!-- keel:api end -->
+<!-- keel:cookies begin -->
+- **The cookie banner.**
+<!-- keel:cookies end -->
+<!-- keel:payments begin -->
+- **Payments** through Stripe: plans, checkout and the billing page.
+<!-- keel:payments end -->
+<!-- keel:uploads begin -->
+- **Uploads** from the browser straight to storage.
+<!-- keel:uploads end -->
+
+The pieces are chosen when the site is exported from Keel:
+`go run ./cmd/dev starter --blank --with admin,uploads <folder>`. They are
+`admin`, `api`, `cookies`, `payments` and `uploads`, or `all`. A piece that
+was left out is not in the site's code, and what only it needs (Stripe's
+library, for one) is not in the binary. To see or change the pieces later, run
+
+```sh
+go run ./cmd/dev features
+go run ./cmd/dev add admin,uploads --dry-run
+go run ./cmd/dev add admin,uploads
+go run ./cmd/dev remove payments
+```
+
+Commit your edits first. Use `--dry-run` with either command for a preview.
+Keel tests the changes in a copy and stops on conflicts. It keeps your
+live settings and database tables. Review `.env.example` and run
+`go run ./cmd/dev migrate` for new migrations.
+
+There is no demo site to take out first. The
+[Keel starter](https://github.com/freddiehdxd/keel-starter) has every piece
+and a demo site built on them: a pricing page, a member dashboard, file and
+video uploads. Read it for worked examples of everything below.
+
+## A new site in ten minutes
+
+You need Go, and a Postgres and a Redis to connect to (installed on your
+machine, or `docker compose up -d` with the `compose.yaml` here).
+
+1. **Rename the module.** Replace `github.com/freddiehdxd/keel-starter`
+   with your site's module path in `go.mod` and in every `.go` and `.templ`
+   file (your editor's "replace in files" does it in one step).
+
+2. **Download dependencies.** From the site's folder, run
+
+   ```powershell
+   go mod download
+   ```
+
+3. **Settings.** Copy `.env.example` to `.env`. Set `DATABASE_URL` and
+   `KEEL_TEST_DATABASE_URL`. For Docker Compose use the matching Redis
+   and Postgres URLs in that file. Choose a unique `REDIS_KEY_PREFIX`
+   for each site sharing a Redis server. Development captures email at
+   `/dev/mail` and uses Turnstile test keys. Set `TURNSTILE_DISABLED=true`
+   to work offline.
+
+4. **Check and start.**
+
+   ```powershell
+   go run ./cmd/dev doctor
+   ```
+
+   says what is missing and how to fix it. Then:
+
+   ```powershell
+   go run ./cmd/dev migrate
+   ```
+
+   ```powershell
+   go run ./cmd/dev seed
+   ```
+
+   ```powershell
+   go run ./cmd/dev run
+   ```
+
+   The site is at http://127.0.0.1:8080. `seed` makes an admin you can log
+   in as; its address and password are in `internal/site/handlers.go`
+   (`DevEmail`, `DevPassword`). Edit a `.templ` or `.go` file and the page
+   reloads.
+
+5. **Make it yours.** Set `Name` and the backup folder name `Slug` in
+   `internal/site/site.go`, and the names in `cmd/dev/main.go`, `.env` and
+   `deploy/deploy.env`. Colours, corners and fonts are tokens in
+   `assets/css/theme.css`.
+
+## Where things are
+
+| Path | What it is |
+|------|------------|
+| `cmd/server` | The site's one binary: `serve`, `migrate`, `check`, `backup`, `restore-check` and what the pieces add. Its commands are listed at the top of `main.go`. |
+| `cmd/dev` | The dev runner: `run`, `build`, `test`, `migrate`, `seed`, `doctor`, `vuln`, `deploy`, `deploy-files`, `cloudflare-ips`. |
+| `internal/site/site.go` | Settings, what the site is put together from, the routes, the navigation, the background jobs. Start reading here. |
+| `internal/site/handlers.go` | The handlers behind the pages, and the development seed. |
+| `internal/site/home.templ` | The layout every page sits in, and the home page. |
+| `internal/site/legal.templ` | The terms and the privacy policy: templates with placeholders, not legal advice. |
+| `internal/site/messages.go` | The site's own words, per language. |
+| `migrations/` | The site's own tables. Keel's packages bring their own. |
+| `assets/css/theme.css` | The site's look, as tokens. |
+| `deploy/` | Nginx, systemd and the deploy settings. `deploy/README.md` is the server guide. |
+| `.env.example` | Every setting, explained. |
+| `.claude/skills/keel/` | What an agent such as Claude is told about building on Keel. |
+
+## Adding a page
+
+1. Write the page as a templ component in `internal/site`, in a `.templ`
+   file of its own or beside `homePage`.
+2. Write its handler in `handlers.go`, like `home`: `a.view` gives the page
+   its title and description, `a.show` puts the component inside the site's
+   layout.
+3. Add the route in `Routes` in `site.go`, next to `r.Get("/", a.home)`. A
+   page that needs a login is wrapped in
+   `r.With(a.Auth.RequireLogin(authweb.LoginPath))`, and its handler reads
+   the account with `auth.CurrentUser(r.Context())`.
+4. Add it to the navigation in `frame` in `site.go` and, if search engines
+   should find it, to `sitemap` in `handlers.go`.
+
+Every component Keel brings is shown at `/kitchen-sink` while developing.
+
+## Bringing an existing design
+
+Tailwind classes work as they are: paste the markup into a `.templ` file
+and the dev runner builds the stylesheet from the classes it finds. Put the
+design's colours, radii and fonts into the tokens in `assets/css/theme.css`
+so that Keel's own screens (accounts, the admin panel, error pages) follow
+it, and its own CSS below them in the same file. Static files go in
+`assets/static` and are served under `/static/`.
+
+## What to add next
+
+- **The site's own tables:** add `migrations/0001_name.sql`, then
+  `0002_...`. A file that has been applied is never changed.
+- **Background work:** `registerJobs` in `site.go` names each job and when
+  it runs.
+- **Languages:** the lists in `i18n.New` in `site.go` and the words in
+  `messages.go`.
+- **The legal pages:** `internal/site/legal.templ`.
+<!-- keel:payments begin -->
+- **What you sell:** return your plans from `Plans` in `site.go`; the
+  comment there shows one. The billing page and the menus follow. To take
+  real payments, follow the Stripe steps in `.env.example`. The refund
+  policy is `internal/site/refunds.templ`.
+<!-- keel:payments end -->
+<!-- keel:uploads begin -->
+- **What members can upload:** register kinds in `newFiles` in `site.go`;
+  the comment there shows a profile picture.
+<!-- keel:uploads end -->
+<!-- keel:admin begin -->
+- **The admin panel:** `buildAdmin` in `site.go`. Add a section for
+  something the site looks after with `a.Admin.Add`.
+- **The first admin on a server:** sign up on the site, then run
+  `server make-admin you@example.com` there. The admin panel asks for
+  two-step login.
+<!-- keel:admin end -->
+<!-- keel:api begin -->
+- **The API:** the routes under `/api/v1` in `Routes`, and the scopes a
+  token can hold in `api.New`.
+<!-- keel:api end -->
+
+## Tests
+
+```powershell
+go run ./cmd/dev test
+```
+
+runs `go vet` and the tests twice: as a production build and as a
+development build. They use a real Postgres and Redis (the `KEEL_TEST_*`
+settings in `.env`) and never touch the development database.
+`internal/site/site_test.go` shows how a test builds the whole site.
+
+## Deploying
+
+`deploy/README.md` is the whole guide: one server, many sites, each with its
+own port, Nginx file and systemd units; TLS by Cloudflare origin certificate
+or Let's Encrypt; and
+
+```powershell
+go run ./cmd/dev deploy
+```
+
+which builds for Linux, uploads, takes a database backup, migrates, switches
+to the new release and restarts without dropping a request.
+
+## Upgrading Keel
+
+```powershell
+go get github.com/freddiehdxd/keel@latest
+```
+
+then read Keel's `CHANGELOG.md` for the versions in between: breaking
+changes have their own heading. Run `go run ./cmd/dev migrate` (Keel's
+packages may bring new migrations; yours are numbered separately and are
+never touched) and the tests. Your pages, theme and migrations are yours:
+an upgrade never copies a starter over your site.
+-- cmd/server/main.go --
+// Command server is the site. One binary holds the code, the templates, the
+// static files and the migrations.
+//
+//	server                      serve the site (the default)
+//	server migrate              apply database migrations, then exit
+//	server check                check the settings, the database and Redis, then exit
+//	server backup               make a database backup now (needs BACKUP_R2_BUCKET)
+//	server restore-check        restore the newest backup into a scratch database and check it
+//
+// Two more commands exist on a site that has the piece they belong to, and
+// are described where they are handled below: check-storage (file uploads)
+// and make-admin <email> (the admin panel).
+//
+// Settings come from environment variables only; see .env.example.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/db"
+	"github.com/freddiehdxd/keel/devmode"
+	"github.com/freddiehdxd/keel/kredis"
+	"github.com/freddiehdxd/keel/ops"
+	"github.com/freddiehdxd/keel/storage"
+	"github.com/freddiehdxd/keel/web"
+
+	"github.com/freddiehdxd/keel-starter/internal/site"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+// run is main with an exit code, so deferred cleanup runs before exit.
+func run(args []string) int {
+	command := "serve"
+	if len(args) > 0 {
+		command = args[0]
+	}
+
+	// Read every setting up front and report all problems together.
+	l := config.NewLoader()
+	cfg := site.LoadConfig(l)
+	if err := l.Err(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	// A binary built with dev-only code refuses to run outside development.
+	if err := devmode.Check(cfg.Env); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	log := web.NewLogger(cfg.Env, os.Stderr)
+
+	ctx := context.Background()
+	pool, err := db.Open(ctx, cfg.DB)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "database:", err)
+		return 1
+	}
+	defer pool.Close()
+
+	switch command {
+	case "migrate":
+		applied, err := db.Migrate(ctx, pool, site.Migrations()...)
+		for _, m := range applied {
+			log.Info("migration applied", "source", m.Source, "file", m.File())
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "migrate:", err)
+			return 1
+		}
+		if len(applied) == 0 {
+			log.Info("database is up to date")
+		}
+		return 0
+
+	case "check":
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		pending, err := db.Pending(checkCtx, pool, site.Migrations()...)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "check:", err)
+			return 1
+		}
+		redis, err := kredis.Open(checkCtx, cfg.Redis)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "redis:", err)
+			return 1
+		}
+		_ = redis.Close()
+		fmt.Printf("settings, database and Redis are fine; %d migration(s) waiting\n", len(pending))
+		return 0
+
+	// keel:uploads begin
+	case "check-storage":
+		// One small upload, download and delete against the configured
+		// storage, and the question a browser asks before it may upload.
+		driver, err := storage.Open(cfg.Storage)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "storage:", err)
+			return 1
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		origin := cfg.Site.URL.Scheme + "://" + cfg.Site.URL.Host
+		if err := storage.Check(checkCtx, driver, origin, nil, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Println("storage is fine")
+		return 0
+	// keel:uploads end
+
+	// keel:admin begin
+	case "make-admin":
+		// The first admin: the person signs up on the site, then this is
+		// run on the server by someone who has access to it. Nothing in a
+		// request can reach it.
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: server make-admin <email>")
+			return 2
+		}
+		app, err := site.New(ctx, cfg, pool, log)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer app.Close()
+		user, err := app.Auth.GrantAdmin(auth.AsOperator(ctx, "make-admin command"), args[1])
+		if errors.Is(err, auth.ErrUserNotFound) {
+			fmt.Fprintln(os.Stderr, "there is no account with that email address; sign up on the site first, then run this again")
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "make-admin:", err)
+			return 1
+		}
+		fmt.Printf("%s is now an admin. The admin panel asks for two-step login; set it up on the account page.\n", user.Email)
+		return 0
+	// keel:admin end
+
+	case "backup", "restore-check":
+		// The backup's own table is created first, so that a backup can be
+		// taken before the site's other migrations run: the deploy command
+		// relies on that.
+		if _, err := db.Migrate(ctx, pool, ops.Migrations); err != nil {
+			fmt.Fprintln(os.Stderr, "backup:", err)
+			return 1
+		}
+		app, err := site.New(ctx, cfg, pool, log)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer app.Close()
+		if app.Backups == nil {
+			fmt.Fprintln(os.Stderr, "backups are off: set BACKUP_R2_BUCKET (see .env.example)")
+			return 1
+		}
+		if command == "backup" {
+			b, err := app.Backups.Run(ctx)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "backup:", err)
+				return 1
+			}
+			fmt.Printf("backup stored: %s (%d bytes)\n", b.Key, b.Size)
+			return 0
+		}
+		report, err := app.Backups.RestoreCheck(ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "restore-check:", err)
+			return 1
+		}
+		fmt.Printf("the backup %s restores: %d migrations, %d tables, in %s\n", report.Backup.Key, report.Migrations, report.Tables, report.Took.Round(time.Second))
+		return 0
+
+	case "seed":
+		if seed == nil {
+			fmt.Fprintln(os.Stderr, "seed is only available in development builds")
+			return 2
+		}
+		// CreateVerifiedUser only needs the database. The first seed runs
+		// before the dev server has generated any page assets.
+		accounts := auth.New(pool, nil, nil, nil, log, auth.Options{})
+		if err := seed(ctx, pool, accounts); err != nil {
+			fmt.Fprintln(os.Stderr, "seed:", err)
+			return 1
+		}
+		log.Info("development data loaded", "login", site.DevEmail)
+		return 0
+
+	case "serve":
+		// Never serve against a database that is behind the code.
+		pending, err := db.Pending(ctx, pool, site.Migrations()...)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if len(pending) > 0 {
+			names := make([]string, len(pending))
+			for i, m := range pending {
+				names[i] = m.Source + "/" + m.File()
+			}
+			fmt.Fprintf(os.Stderr, "the database is behind the code: %d migration(s) waiting (%s). Run the migrate command first.\n",
+				len(pending), strings.Join(names, ", "))
+			return 1
+		}
+		// A database a newer release has migrated is fine to run on (that is
+		// what going back to an earlier release needs), but worth saying.
+		if ahead, err := db.Ahead(ctx, pool, site.Migrations()...); err == nil && len(ahead) > 0 {
+			log.Warn("the database has migrations this release does not know; it was migrated by a newer release", "migrations", strings.Join(ahead, ", "))
+		}
+		app, err := site.New(ctx, cfg, pool, log)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		// After the server stops accepting requests, let running jobs finish.
+		defer app.Close()
+		app.Start()
+		if err := web.Run(ctx, cfg.Web, app.Routes(), log); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(os.Stderr, "unknown command %q; the commands are listed at the top of cmd/server/main.go\n", command)
+	return 2
+}
+-- internal/site/cookies.templ --
+package site
+
+import "github.com/freddiehdxd/keel/legal"
+
+// cookieSettings is the strip at the foot of every page that reopens the
+// cookie banner, so a visitor can change their answer. It belongs to the
+// cookies piece.
+templ cookieSettings() {
+	<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
+		@legal.SettingsLink()
+	</div>
+}
+-- internal/site/cookies_templ.go --
+// Code generated by templ - DO NOT EDIT.
+
+// templ: version: v0.3.1118
+
+package site
+
+//lint:file-ignore SA4006 This context is only used if a nested component is present.
+
+import "github.com/a-h/templ"
+import templruntime "github.com/a-h/templ/runtime"
+
+import "github.com/freddiehdxd/keel/legal"
+
+// cookieSettings is the strip at the foot of every page that reopens the
+// cookie banner, so a visitor can change their answer. It belongs to the
+// cookies piece.
+func cookieSettings() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"border-t border-line bg-surface-raised px-4 py-3 text-center text-sm\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = legal.SettingsLink().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</div>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
+var _ = templruntime.GeneratedTemplate
+-- internal/site/handlers.go --
+package site
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/a-h/templ"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/freddiehdxd/keel/api"
+	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/devmode"
+	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/ui"
+)
+
+// render writes a templ component as an HTML response.
+func (a *App) render(w http.ResponseWriter, r *http.Request, c templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := c.Render(r.Context(), w); err != nil {
+		a.Log.Error("render failed", "path", r.URL.Path, "error", err.Error())
+	}
+}
+
+// show writes a page of the site inside its layout.
+func (a *App) show(w http.ResponseWriter, r *http.Request, p ui.Page, content templ.Component) {
+	a.render(w, r, a.frame(r, p, content))
+}
+
+// home serves the home page. Every page of the site follows this shape:
+// a.view gives the page its title and description, a.show puts a templ
+// component inside the site's layout.
+func (a *App) home(w http.ResponseWriter, r *http.Request) {
+	p := a.view(w, r, Name, "A new site built on Keel.")
+	// Structured data tells search engines what the site is and who runs it.
+	p.JSONLD = []any{
+		seo.WebSite(Name, a.SEO.Abs("/")),
+		seo.Organization(Name, a.SEO.Abs("/"), ""),
+	}
+	a.show(w, r, p, homePage(devmode.Enabled(a.Env)))
+}
+
+// sitemap lists the pages search engines should know about. A real site
+// adds its content here, read from the database.
+func (a *App) sitemap(context.Context) ([]seo.Entry, error) {
+	// Each page is listed once per language it is offered in.
+	return a.Langs.Sitemap([]seo.Entry{
+		{Path: "/"},
+		{Path: "/terms", LastMod: legalUpdated},
+		{Path: "/privacy", LastMod: legalUpdated},
+		{Path: "/refunds", LastMod: legalUpdated}, // keel:payments
+	}), nil
+}
+
+// The development account the seed creates. It exists only where the seed
+// command is run, which is never on a server.
+const (
+	DevEmail    = "dev@example.com"
+	DevPassword = "keel dev password"
+)
+
+// Seed loads development data: one admin account (DevEmail with
+// DevPassword). Add the site's own sample rows here. Running it again
+// changes nothing.
+func Seed(ctx context.Context, _ *pgxpool.Pool, accounts *auth.Service) error {
+	_, err := accounts.CreateVerifiedUser(ctx, DevEmail, DevPassword, auth.RoleAdmin)
+	return err
+}
+
+// legalPage serves one of the legal pages.
+func (a *App) legalPage(which string) http.HandlerFunc {
+	pages := map[string]struct {
+		title, description string
+		content            templ.Component
+	}{
+		"terms":   {"Terms of service", "The agreement between you and us when you use this site.", termsPage()},
+		"privacy": {"Privacy policy", "What this site knows about you, why, and what you can do about it.", privacyPage()},
+		"refunds": {"Refund policy", "When you can get your money back, and how to ask.", refundsPage()}, // keel:payments
+	}
+	page := pages[which]
+	return func(w http.ResponseWriter, r *http.Request) {
+		a.show(w, r, a.view(w, r, page.title+" · "+Name, page.description), page.content)
+	}
+}
+
+// keel:api begin
+
+// apiMe answers GET /api/v1/me: whose token this is.
+func (a *App) apiMe(w http.ResponseWriter, r *http.Request) {
+	u := auth.CurrentUser(r.Context())
+	api.JSON(w, http.StatusOK, map[string]any{"id": u.ID, "email": u.Email})
+}
+
+// keel:api end
+-- internal/site/messages.go --
+package site
+
+import "github.com/freddiehdxd/keel/ui"
+
+// The site's own words, in each language it is offered in. Keel's screens
+// (accounts, uploads, the cookie banner) bring their own. To add a language,
+// register its words here under the same keys and add it to i18n.New in
+// site.go. A page shows the English text wherever a translation is missing,
+// so a site can be translated a page at a time.
+func init() {
+	ui.Register("en", map[string]string{
+		"site.nav.home":       "Home",
+		"site.nav.login":      "Log in",
+		"site.nav.signup":     "Create account",
+		"site.nav.account":    "Your account",
+		"site.nav.billing":    "Billing",       // keel:payments
+		"site.nav.tokens":     "Access tokens", // keel:api
+		"site.nav.admin":      "Admin",         // keel:admin
+		"site.nav.logout":     "Log out",
+		"site.nav.terms":      "Terms",
+		"site.nav.privacy":    "Privacy",
+		"site.nav.refunds":    "Refunds", // keel:payments
+		"site.menu.label":     "Account menu",
+		"site.footer.site":    "Site",
+		"site.footer.account": "Account",
+		"site.footer.legal":   "Legal",
+		"site.footer.note":    "Built on Keel: Go, templ, Tailwind and htmx. No Node.",
+		"site.home.title":     "Your site starts here",
+		"site.home.lead":      "Accounts, email, background jobs and the rest are connected. The pages are yours to write.",
+	})
+}
+-- internal/site/refunds.templ --
+package site
+
+// The refund policy belongs to the payments piece: a site that sells
+// nothing has no such page. Like the other legal pages it is a template to
+// edit, not legal advice.
+
+// refundsPage is the refund policy.
+templ refundsPage() {
+	@legalFrame("Refund policy", "When you can get your money back, and how to ask.") {
+		<p>[How long after paying a refund can be asked for, and for which purchases.]</p>
+		<h2>How to ask</h2>
+		<p>[The email address or form to use, and what to include: the account's email address and the date of the payment.]</p>
+		<h2>What happens next</h2>
+		<p>[How quickly you answer, how the money is returned, and that access to the paid plan ends when a refund is made.]</p>
+	}
+}
+-- internal/site/refunds_templ.go --
+// Code generated by templ - DO NOT EDIT.
+
+// templ: version: v0.3.1118
+
+package site
+
+//lint:file-ignore SA4006 This context is only used if a nested component is present.
+
+import "github.com/a-h/templ"
+import templruntime "github.com/a-h/templ/runtime"
+
+// The refund policy belongs to the payments piece: a site that sells
+// nothing has no such page. Like the other legal pages it is a template to
+// edit, not legal advice.
+
+// refundsPage is the refund policy.
+func refundsPage() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Var2 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+			if !templ_7745c5c3_IsBuffer {
+				defer func() {
+					templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+					if templ_7745c5c3_Err == nil {
+						templ_7745c5c3_Err = templ_7745c5c3_BufErr
+					}
+				}()
+			}
+			ctx = templ.InitializeContext(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<p>[How long after paying a refund can be asked for, and for which purchases.]</p><h2>How to ask</h2><p>[The email address or form to use, and what to include: the account's email address and the date of the payment.]</p><h2>What happens next</h2><p>[How quickly you answer, how the money is returned, and that access to the paid plan ends when a refund is made.]</p>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			return nil
+		})
+		templ_7745c5c3_Err = legalFrame("Refund policy", "When you can get your money back, and how to ask.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
+var _ = templruntime.GeneratedTemplate
+-- internal/site/site.go --
+// Package site is this site's own code: its settings, routes, handlers and
+// pages. Anything that should be the same on every site belongs in Keel
+// instead.
+//
+// This is the blank starter: accounts, mail, background jobs, alerts,
+// metrics and backups are connected, with the pieces that were asked for
+// when it was exported, and there is one page.
+package site
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/freddiehdxd/keel/admin"
+	"github.com/freddiehdxd/keel/api"
+	"github.com/freddiehdxd/keel/apiweb"
+	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/authweb"
+	"github.com/freddiehdxd/keel/cloudflare"
+	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/db"
+	"github.com/freddiehdxd/keel/devmode"
+	"github.com/freddiehdxd/keel/i18n"
+	"github.com/freddiehdxd/keel/jobs"
+	"github.com/freddiehdxd/keel/kredis"
+	"github.com/freddiehdxd/keel/legal"
+	"github.com/freddiehdxd/keel/mail"
+	"github.com/freddiehdxd/keel/mail/outbox"
+	"github.com/freddiehdxd/keel/ops"
+	"github.com/freddiehdxd/keel/payments"
+	"github.com/freddiehdxd/keel/payments/stripe"
+	"github.com/freddiehdxd/keel/paymentsweb"
+	"github.com/freddiehdxd/keel/ratelimit"
+	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/settings"
+	"github.com/freddiehdxd/keel/storage"
+	"github.com/freddiehdxd/keel/storageweb"
+	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/ui/kitchensink"
+	"github.com/freddiehdxd/keel/web"
+
+	"github.com/freddiehdxd/keel-starter/assets"
+	"github.com/freddiehdxd/keel-starter/migrations"
+)
+
+// Name is the site's name, shown on the account screens and in emails.
+const Name = "Keel Starter"
+
+// Slug is the site's short name, used where a name must be plain: the
+// folder its backups are kept under.
+const Slug = "keel-starter"
+
+// Locale is the site's language and region, as link previews want it.
+const Locale = "en_GB"
+
+// Stylesheet is the asset name of the site's built CSS.
+const Stylesheet = "css/site.css"
+
+// Migrations lists every migration source this site uses, Keel's packages
+// first and the site's own last. Each source has its own numbering.
+func Migrations() []db.Source {
+	return []db.Source{
+		auth.Migrations,
+		storage.Migrations, // keel:uploads
+		jobs.Migrations,
+		outbox.Migrations,
+		settings.Migrations, // keel:admin
+		admin.Migrations,    // keel:admin
+		api.Migrations,      // keel:api
+		ops.Migrations,
+		payments.Migrations, // keel:payments
+		{Name: "site", FS: migrations.FS},
+	}
+}
+
+// Config is every setting the site reads. Each part is loaded by the package
+// that uses it.
+type Config struct {
+	Env       config.Env
+	DB        db.Config
+	Web       web.Config
+	Site      web.SiteConfig
+	Redis     kredis.Config
+	MailFrom  string
+	SMTP      *mail.Config // nil in development, where mail is captured
+	Turnstile cloudflare.TurnstileConfig
+	Google    *auth.GoogleConfig
+	SEO       seo.Config
+	Storage   storage.Config // keel:uploads
+	// AuthKey encrypts the two-step login secrets.
+	AuthKey auth.SecretKey
+	// Alerts says where problems are reported.
+	Alerts ops.AlertConfig
+	// Backups is nil when backups are off.
+	Backups *ops.BackupConfig
+	// MetricsToken lets another machine read /metrics.
+	MetricsToken config.Secret
+	// keel:payments begin
+	// Stripe is nil on a site that takes no card payments.
+	Stripe *stripe.Config
+	// keel:payments end
+	ReloadFile string
+}
+
+// devAuthKey stands in for AUTH_SECRET_KEY on a developer's machine, so
+// two-step login can be tried without setting anything. It is public, and
+// so it is only ever used by a development build.
+var devAuthKey = auth.SecretKey("keel-dev-only-key-not-a-secret!!")
+
+// LoadConfig reads the site's settings. The caller checks l.Err() once, so
+// every problem is reported together.
+func LoadConfig(l *config.Loader) Config {
+	cfg := Config{
+		Env:        l.Env(),
+		DB:         db.LoadConfig(l),
+		Web:        web.LoadConfig(l),
+		Site:       web.LoadSiteConfig(l),
+		Redis:      kredis.LoadConfig(l),
+		ReloadFile: l.String("KEEL_RELOAD_FILE", config.Optional()),
+	}
+	cfg.SEO = seo.LoadConfig(l, cfg.Env)
+	// keel:uploads begin
+	// The disk driver is for a developer's machine: a production build
+	// reports STORAGE_DRIVER=disk as a problem instead of starting with it.
+	cfg.Storage = storage.LoadConfig(l, devmode.Enabled(cfg.Env))
+	// keel:uploads end
+	cfg.AuthKey = auth.LoadSecretKey(l)
+	if len(cfg.AuthKey) == 0 {
+		if devmode.Enabled(cfg.Env) {
+			cfg.AuthKey = devAuthKey
+		} else {
+			l.Problem("AUTH_SECRET_KEY is not set: two-step login needs it (make one with: openssl rand -base64 32)")
+		}
+	}
+	cfg.Alerts = ops.LoadAlertConfig(l)
+	cfg.Backups = ops.LoadBackupConfig(l)
+	cfg.MetricsToken = ops.LoadMetricsToken(l)
+	cfg.Stripe = stripe.LoadConfig(l) // keel:payments
+	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
+	cfg.Google = auth.LoadGoogleConfig(l)
+	if devmode.Enabled(cfg.Env) {
+		// In development nothing is sent; only the sender's name is needed.
+		cfg.MailFrom = mail.LoadFrom(l)
+	} else {
+		smtp := mail.LoadConfig(l)
+		cfg.MailFrom, cfg.SMTP = smtp.From, &smtp
+	}
+	return cfg
+}
+
+// CheckAssets returns an error if a file the site cannot work without is
+// missing. The stylesheet is built by the dev runner and is not committed, so
+// a binary compiled with a plain "go build" on a fresh clone would not have
+// it; the server refuses to start in that case instead of serving an
+// unstyled site.
+func CheckAssets(a *web.Assets) error {
+	if !a.Has(Stylesheet) {
+		return errors.New("the stylesheet " + Stylesheet + " is missing: build with \"go run ./cmd/dev build\" (or start with \"go run ./cmd/dev run\"), which compiles the CSS first")
+	}
+	return nil
+}
+
+// App holds what the handlers need.
+type App struct {
+	// Pool is the database connection pool.
+	Pool *pgxpool.Pool
+	// Redis holds sessions and rate limits.
+	Redis *kredis.Client
+	// Assets resolves and serves static files.
+	Assets *web.Assets
+	// Site is the site's public address, from SITE_URL.
+	Site web.SiteConfig
+	// SEO holds what every page tells search engines and link previews:
+	// the site's name and address, and whether it may be indexed at all.
+	SEO seo.Site
+	// Env is the mode the site runs in.
+	Env config.Env
+	// Log is the site's logger.
+	Log *slog.Logger
+	// Auth runs the account flows.
+	Auth *auth.Service
+	// Limiter limits requests by client.
+	Limiter *ratelimit.Limiter
+	// Turnstile is the bot check on the forms that send email.
+	Turnstile *cloudflare.Turnstile
+	// Capture holds the mail a development build would have sent. Nil
+	// outside development.
+	Capture *mail.Capture
+	// Jobs is the background job queue.
+	Jobs *jobs.Queue
+	// Mail sends email through the job queue and keeps the mail log.
+	Mail *outbox.Outbox
+	// keel:uploads begin
+	// Files takes uploads and keeps the record of stored files.
+	Files *storage.Service
+	// keel:uploads end
+	// keel:admin begin
+	// Settings holds what an admin changes while the site runs.
+	Settings *settings.Store
+	// keel:admin end
+	// Langs is the languages the site is offered in.
+	Langs *i18n.Bundle
+	// keel:cookies begin
+	// Consents is the cookie banner and what each visitor answered.
+	Consents *legal.Consents
+	// keel:cookies end
+	// keel:api begin
+	// Tokens are the personal access tokens of the JSON API.
+	Tokens *api.Service
+	// keel:api end
+	// keel:admin begin
+	// Admin is the admin panel.
+	Admin *admin.Admin
+	// keel:admin end
+	// Alerts reports problems to the site's owner.
+	Alerts *ops.Alerter
+	// Metrics counts requests and reads gauges for /metrics.
+	Metrics *ops.Metrics
+	// Backups makes and checks database backups; nil when they are off.
+	Backups *ops.Backups
+	// keel:payments begin
+	// Pay is what the site sells and what each account is entitled to.
+	Pay *payments.Service
+	// keel:payments end
+	// metricsToken lets another machine read /metrics.
+	metricsToken config.Secret
+	// ReloadFile is the file the dev runner touches to reload browsers. It is
+	// only used in development.
+	ReloadFile string
+
+	// stop ends the background workers; stopped is closed when they have
+	// finished.
+	stop    context.CancelFunc
+	stopped chan struct{}
+	once    sync.Once
+}
+
+// mailDir is where captured mail is kept in development, relative to the
+// site's folder.
+var mailDir = filepath.Join(".keel", "mail")
+
+// Parts is what Build puts a site together from: the connections and
+// outside services, already opened. New fills it in from the settings; a
+// test fills it in with stand-ins.
+type Parts struct {
+	// Pool is the database, with Migrations applied.
+	Pool *pgxpool.Pool
+	// Redis holds sessions and rate limits.
+	Redis *kredis.Client
+	// Assets are the site's static files.
+	Assets *web.Assets
+	// Site is the site's public address.
+	Site web.SiteConfig
+	// Env is the mode the site runs in.
+	Env config.Env
+	// Log is the site's logger.
+	Log *slog.Logger
+	// Sender delivers email: SMTP, the development capture, or a stand-in.
+	Sender mail.Sender
+	// keel:uploads begin
+	// Driver is where uploaded files are kept.
+	Driver storage.Driver
+	// keel:uploads end
+	// Turnstile is the bot check's settings.
+	Turnstile cloudflare.TurnstileConfig
+	// Google is the Google login's settings, or nil.
+	Google *auth.GoogleConfig
+	// Auth are the account settings.
+	Auth auth.Options
+	// NoIndex keeps the site out of search engines.
+	NoIndex bool
+	// Alerts says where problems are reported. Its Sender is filled in by
+	// Build with the direct sender, so an alert about the job queue does
+	// not depend on the job queue.
+	Alerts ops.AlertConfig
+	// Backups is nil when backups are off; DatabaseURL is what pg_dump is
+	// pointed at.
+	Backups     *ops.BackupConfig
+	DatabaseURL config.Secret
+	// MetricsToken lets another machine read /metrics.
+	MetricsToken config.Secret
+	// keel:payments begin
+	// Providers are the ways the site takes money: Stripe, when it is set
+	// up.
+	Providers []payments.Provider
+	// keel:payments end
+}
+
+// New opens everything the settings name and returns the App. Call Start to
+// begin background work, and Close when the server has stopped.
+func New(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) (*App, error) {
+	p := Parts{
+		Pool: pool, Site: cfg.Site, Env: cfg.Env, Log: log,
+		Turnstile: cfg.Turnstile, Google: cfg.Google, NoIndex: cfg.SEO.NoIndex,
+		Alerts: cfg.Alerts, Backups: cfg.Backups, DatabaseURL: cfg.DB.URL, MetricsToken: cfg.MetricsToken,
+		// Plain-HTTP cookies exist only in a development build on loopback.
+		Auth: auth.Options{Insecure: devmode.Enabled(cfg.Env), SecretKey: cfg.AuthKey},
+	}
+	var err error
+	if p.Redis, err = kredis.Open(ctx, cfg.Redis); err != nil {
+		return nil, err
+	}
+
+	// keel:payments begin
+	// Card payments through Stripe, when its key is set.
+	if cfg.Stripe != nil {
+		card, err := stripe.New(cfg.Stripe, cfg.Env, log)
+		if err != nil {
+			return nil, err
+		}
+		p.Providers = []payments.Provider{card}
+	}
+	// keel:payments end
+
+	// Mail: captured to disk in development, sent by SMTP everywhere else.
+	var capture *mail.Capture
+	if devmode.Enabled(cfg.Env) {
+		if capture, err = mail.NewCapture(mailDir, cfg.MailFrom); err != nil {
+			return nil, err
+		}
+		p.Sender = capture
+	} else if p.Sender, err = mail.NewSMTP(*cfg.SMTP); err != nil {
+		return nil, err
+	}
+
+	// keel:uploads begin
+	// Files: Cloudflare R2, or a folder in development.
+	if p.Driver, err = storage.Open(cfg.Storage); err != nil {
+		return nil, err
+	}
+	// keel:uploads end
+
+	// In development the site's files are read from disk on every request,
+	// so a rebuilt stylesheet shows without recompiling; otherwise they come
+	// from the binary.
+	if devmode.Enabled(cfg.Env) {
+		p.Assets, err = web.NewLiveAssets(append(KeelAssets(), fs.FS(os.DirFS("assets/static")))...)
+	} else {
+		p.Assets, err = web.NewAssets(append(KeelAssets(), assets.Static)...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckAssets(p.Assets); err != nil {
+		return nil, err
+	}
+
+	a, err := Build(p)
+	if err != nil {
+		return nil, err
+	}
+	a.Capture = capture
+	a.ReloadFile = cfg.ReloadFile
+	return a, nil
+}
+
+// KeelAssets lists the static files of every Keel package this site uses:
+// the components' script and styles, and what each piece brings.
+func KeelAssets() []fs.FS {
+	return []fs.FS{
+		ui.Assets,
+		storageweb.Assets, // keel:uploads
+		legal.Assets,      // keel:cookies
+		apiweb.Assets,     // keel:api
+	}
+}
+
+// The queues background jobs run on, and how many of each run at once.
+// Mail has workers of its own so that slow work on the default queue cannot
+// hold up a password reset email. Give long-running work a queue of its own
+// here in the same way.
+var pools = jobs.Pools{jobs.DefaultQueue: 2, outbox.JobQueue: 2}
+
+// Build puts the site together from its parts. Nothing runs in the
+// background until Start.
+func Build(p Parts) (*App, error) {
+	a := &App{
+		Pool: p.Pool, Redis: p.Redis, Assets: p.Assets, Site: p.Site, Env: p.Env, Log: p.Log,
+		SEO:          seo.Site{Name: Name, URL: p.Site.URL, Locale: Locale, NoIndex: p.NoIndex},
+		metricsToken: p.MetricsToken,
+	}
+	a.Limiter = ratelimit.New(a.Redis)
+	a.Turnstile = cloudflare.NewTurnstile(p.Turnstile, p.Site.URL.Hostname(), nil)
+	a.Settings = settings.New(a.Pool, settings.Options{}) // keel:admin
+
+	// The languages the site is offered in. The first has no prefix. To add
+	// Spanish under /es/, add "es" to each of the three lists and its words
+	// to messages.go; the language switcher then shows by itself. Paths that
+	// have no language versions are skipped.
+	a.Langs = i18n.New(i18n.Options{
+		Languages: []string{"en"},
+		Names:     map[string]string{"en": "English"},
+		Locales:   map[string]string{"en": Locale},
+		Skip: []string{
+			"/admin",                  // keel:admin
+			"/api/",                   // keel:api
+			storageweb.DefaultPath,    // keel:uploads
+			storage.DiskPath,          // keel:uploads
+			legal.DefaultPath,         // keel:cookies
+			paymentsweb.WebhookPrefix, // keel:payments
+		},
+		Secure: p.Site.Secure(),
+	})
+
+	// keel:cookies begin
+	// The cookie banner. This site sets no optional cookies of its own; the
+	// one category shows how a site that adds analytics would ask.
+	a.Consents = legal.New(legal.Options{
+		Categories: []legal.Category{legal.Analytics},
+		Secure:     p.Site.Secure(),
+		Assets:     a.Assets,
+		PolicyHref: "/privacy",
+		Endpoint:   legal.DefaultPath,
+	})
+
+	// keel:cookies end
+	// Problems are reported by email, and to a webhook when one is set.
+	// Alerts go through the direct sender, not the job queue, so that a
+	// broken queue can still say so.
+	var err error
+	p.Alerts.Sender, p.Alerts.SiteName = p.Sender, Name
+	p.Alerts.Route = routePattern
+	if a.Alerts, err = ops.NewAlerter(p.Alerts, a.Log); err != nil {
+		return nil, err
+	}
+	a.Metrics = ops.NewMetrics(ops.MetricsOptions{Route: routePattern})
+	ops.PoolGauges(a.Metrics, a.Pool)
+	if p.Backups != nil {
+		driver, err := p.Backups.Driver()
+		if err != nil {
+			return nil, err
+		}
+		if a.Backups, err = ops.NewBackups(a.Pool, driver, p.DatabaseURL, a.Log, p.Backups.Options(Slug)); err != nil {
+			return nil, err
+		}
+		ops.BackupGauges(a.Metrics, a.Backups)
+	}
+
+	// Background jobs. A job that is given up is logged by the queue and
+	// reported.
+	a.Jobs = jobs.New(a.Pool, a.Log, jobs.Options{OnGiveUp: func(j jobs.Job, reason error) {
+		a.Alerts.JobGivenUp(j.Kind, j.ID, j.Attempts, reason.Error())
+	}})
+	a.jobGauges()
+
+	// Mail goes through the job queue, so a request never waits for it and
+	// waiting mail survives a restart.
+	a.Mail = outbox.New(a.Pool, a.Jobs, p.Sender, a.Log, outbox.Options{})
+
+	a.Auth = auth.New(a.Pool, a.Redis, a.Limiter, authweb.NewNotifier(a.Mail, p.Site, Name, a.Log), a.Log, p.Auth)
+	a.Auth.EnableGoogle(p.Google, p.Site.Abs(authweb.GoogleCallbackPath))
+	// Deleting an account takes everything of that account's with it. Add an
+	// a.Auth.OnDelete here for each table of the site's own that holds
+	// something of an account's and does not go by "on delete cascade".
+
+	// keel:uploads begin
+	a.Files = a.newFiles(p.Driver)
+	// Deleting an account marks its files for deletion in the same
+	// transaction.
+	a.Auth.OnDelete(a.Files.DeleteOwner)
+
+	// keel:uploads end
+	// keel:payments begin
+	// What the site sells: nothing yet, see Plans. Once it sells something,
+	// the rest of the site asks one question of this:
+	// a.Pay.Entitled(ctx, userID, "pro").
+	a.Pay = payments.New(a.Pool, a.Log, payments.Options{Providers: p.Providers, Plans: Plans()})
+	// Deleting an account ends its subscriptions and removes its records;
+	// the payments themselves are kept, without the account, for the books.
+	a.Auth.OnDelete(a.Pay.DeleteOwner)
+
+	// keel:payments end
+	// keel:api begin
+	// Personal access tokens for the JSON API. A scope is something a token
+	// can be allowed to do; name the site's own here, for example
+	// {Name: "posts:write", Description: "Publish posts"}, and guard a route
+	// with api.RequireScope("posts:write").
+	a.Tokens = api.New(a.Pool, a.Log, api.Options{})
+
+	// keel:api end
+	a.registerJobs()
+	a.buildAdmin() // keel:admin
+	return a, nil
+}
+
+// keel:payments begin
+
+// Plans is the site's catalog: what it sells and for how much. It is empty,
+// so the site sells nothing and the billing page stays out of the menus.
+// Return the plans to start selling; the billing page follows. A plan that
+// renews needs the provider's id for each price, read from a setting:
+//
+//	return []payments.Plan{{
+//		ID:          "pro",
+//		Name:        "Pro",
+//		Description: "For people who use this every day.",
+//		Features:    []string{"Everything in the free plan"},
+//		Grants:      []string{"pro"},
+//		Prices: []payments.Price{
+//			{ID: "pro-monthly", Amount: 900, Currency: "usd", Every: payments.Month,
+//				Refs: map[string]string{stripe.Name: "price_..."}},
+//			{ID: "pro-30d", Amount: 1200, Currency: "usd", Period: 30 * 24 * time.Hour},
+//		},
+//	}}
+//
+// keel-starter, the starter with the demo site, has a pricing page built on
+// this.
+func Plans() []payments.Plan {
+	return nil
+}
+
+// billing is how the billing screens, the receipts and the renewal
+// reminders are set up; the routes and the daily reminder job share it.
+func (a *App) billing() paymentsweb.Config {
+	return paymentsweb.Config{
+		Payments: a.Pay, Limiter: a.Limiter, Log: a.Log, Page: a.page, Layout: a.frame,
+		Sender: a.Mail, SiteName: Name, Site: a.Site,
+		// Receipts and reminders go to the account's address as it is now.
+		Email: func(ctx context.Context, userID int64) (string, error) {
+			u, err := a.Auth.UserByID(ctx, userID)
+			if errors.Is(err, auth.ErrUserNotFound) {
+				return "", nil
+			}
+			if err != nil {
+				return "", err
+			}
+			return u.Email, nil
+		},
+	}
+}
+
+// keel:payments end
+
+// routePattern names a request's route for the metrics and the alerts: the
+// pattern it matched, such as "/files/{id}/download", never the address
+// the visitor typed.
+func routePattern(r *http.Request) string {
+	if rc := chi.RouteContext(r.Context()); rc != nil {
+		return rc.RoutePattern()
+	}
+	return ""
+}
+
+// jobGauges adds the job queue's numbers to /metrics.
+func (a *App) jobGauges() {
+	for _, queue := range []string{jobs.DefaultQueue, outbox.JobQueue} {
+		stat := func(pick func(jobs.QueueStats) float64) func(context.Context) (float64, error) {
+			return func(ctx context.Context) (float64, error) {
+				all, err := a.Jobs.Stats(ctx)
+				if err != nil {
+					return 0, err
+				}
+				for _, s := range all {
+					if s.Queue == queue {
+						return pick(s), nil
+					}
+				}
+				return 0, nil
+			}
+		}
+		labels := map[string]string{"queue": queue}
+		a.Metrics.Gauge("keel_jobs_waiting", "Jobs waiting to run.", labels, stat(func(s jobs.QueueStats) float64 { return float64(s.Waiting) }))
+		a.Metrics.Gauge("keel_jobs_failed", "Jobs given up and kept for review.", labels, stat(func(s jobs.QueueStats) float64 { return float64(s.Failed) }))
+		a.Metrics.Gauge("keel_jobs_oldest_waiting_seconds", "How long the oldest due job has waited.", labels, stat(func(s jobs.QueueStats) float64 { return s.OldestWaiting.Seconds() }))
+	}
+}
+
+// keel:admin begin
+
+// buildAdmin sets up the admin panel: Keel's standard sections. A section
+// for something the site looks after is added with a.Admin.Add and an
+// admin.Resource: a table description (admin.Table), its columns and the
+// actions an admin may take.
+func (a *App) buildAdmin() {
+	a.Admin = admin.New(admin.Config{
+		Auth: a.Auth, Pool: a.Pool, Page: a.page, Log: a.Log, SiteName: Name,
+		// A development build opens the panel on a password, so a new
+		// checkout can be looked at without a phone. Everywhere else the
+		// panel requires two-step login.
+		PasswordOnly: devmode.Enabled(a.Env),
+	})
+	a.Admin.AddStandard(admin.Standard{
+		Jobs: a.Jobs, Mail: a.Mail, Settings: a.Settings,
+		Files:    a.Files, // keel:uploads
+		Payments: a.Pay,   // keel:payments
+		Editable: []admin.Setting{
+			{Key: SettingSiteName, Label: "Site name", Default: Name, Hint: "Shown at the top of every page."},
+		},
+	})
+}
+
+// SettingSiteName is the name shown at the top of every page. An admin can
+// change it on the panel's settings page.
+const SettingSiteName = "site.name"
+
+// keel:admin end
+
+// registerJobs names the site's background work and when the repeating
+// parts of it run.
+func (a *App) registerJobs() {
+	q := a.Jobs
+	// keel:uploads begin
+	// Remove abandoned uploads and finish deletions storage could not take.
+	q.Register("storage.sweep", func(ctx context.Context, _ *jobs.Job) error {
+		return a.Files.Sweep(ctx)
+	}, jobs.Kind{Timeout: 10 * time.Minute, MaxAttempts: 1})
+	q.Schedule("storage-cleanup", jobs.Every(10*time.Minute), "storage.sweep", nil)
+
+	// keel:uploads end
+	// Remove used links, forgotten browsers and old security events.
+	q.Register("auth.cleanup", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Auth.Cleanup(ctx, 0)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("account-cleanup", jobs.Daily(3, 15), "auth.cleanup", nil)
+
+	// Remove old rows of the mail log.
+	q.Register("mail.cleanup", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Mail.Clean(ctx)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("mail-log-cleanup", jobs.Daily(3, 30), "mail.cleanup", nil)
+
+	// keel:api begin
+	// Remove access tokens that were revoked or ran out a month ago.
+	q.Register("api.cleanup", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Tokens.Cleanup(ctx)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("token-cleanup", jobs.Daily(3, 45), "api.cleanup", nil)
+
+	// keel:api end
+	// keel:payments begin
+	// Remind members whose thirty days are about to run out, once a day,
+	// and forget payment events the provider will not send again.
+	q.Register("payments.reminders", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := paymentsweb.SendReminders(ctx, a.billing())
+		return err
+	}, jobs.Kind{MaxAttempts: 1})
+	q.Schedule("renewal-reminders", jobs.Daily(9, 0), "payments.reminders", nil)
+	q.Register("payments.prune-events", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Pay.PruneEvents(ctx, 30*24*time.Hour)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("payment-event-cleanup", jobs.Daily(4, 0), "payments.prune-events", nil)
+
+	// keel:payments end
+	// Database backups, when they are switched on: one a night, a restore
+	// test once a week, and an hourly check that a recent backup exists.
+	if a.Backups != nil {
+		q.Register("ops.backup", func(ctx context.Context, _ *jobs.Job) error {
+			_, err := a.Backups.Run(ctx)
+			return err
+		}, jobs.Kind{Timeout: 2 * time.Hour, MaxAttempts: 2})
+		q.Schedule("backup", jobs.Daily(2, 30), "ops.backup", nil)
+
+		// The first nightly backup can start nearly 24 hours from now
+		// and run for two hours. Allow that window once, across restarts.
+		const maxAge = 26 * time.Hour
+		q.Register("ops.restore-check", func(ctx context.Context, _ *jobs.Job) error {
+			// With no usable backup the hourly check already alerts. A
+			// manual restore-check still reports ErrNoBackup.
+			if _, err := a.Backups.Latest(ctx); errors.Is(err, ops.ErrNoBackup) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			_, err := a.Backups.RestoreCheck(ctx)
+			return err
+		}, jobs.Kind{Timeout: 2 * time.Hour, MaxAttempts: 1})
+		q.Schedule("restore-check", jobs.EveryAfter(7*24*time.Hour, maxAge), "ops.restore-check", nil)
+
+		q.Register("ops.backup-age", func(ctx context.Context, _ *jobs.Job) error {
+			return ops.CheckBackupAge(ctx, a.Backups, a.Alerts, maxAge)
+		}, jobs.Kind{MaxAttempts: 1})
+		q.Schedule("backup-age", jobs.EveryAfter(time.Hour, maxAge), "ops.backup-age", nil)
+	}
+}
+
+// Start begins the background work: the job workers. Call it once, when
+// the site starts serving.
+func (a *App) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stop, a.stopped = cancel, make(chan struct{})
+	go func() {
+		defer close(a.stopped)
+		a.Jobs.Run(ctx, pools)
+	}()
+}
+
+// keel:uploads begin
+
+// newFiles returns the storage service with the kinds of upload this site
+// accepts: none yet. Everything about a kind is decided here; the browser
+// only names it. A profile picture, for example:
+//
+//	files.Register(storage.Kind{
+//		Name:    "avatar",
+//		MaxSize: 5 << 20,
+//		Types:   storage.Images,
+//		Variants: []storage.Variant{
+//			{Name: "small", Width: 64, Height: 64, Fit: storage.Cover},
+//		},
+//		DropOriginal: true,
+//	})
+//
+// A page then shows storageweb.Dropzone for that kind.
+func (a *App) newFiles(driver storage.Driver) *storage.Service {
+	return storage.New(a.Pool, driver, a.Log, storage.Options{})
+}
+
+// keel:uploads end
+
+// Close stops the job workers, giving running jobs their time to finish,
+// lets what else is running finish, and closes Redis.
+// Call it after the HTTP server has stopped. Mail that has not gone out yet
+// stays in the database and is sent after the next start.
+func (a *App) Close() {
+	a.once.Do(func() {
+		if a.stop != nil {
+			a.stop()
+			<-a.stopped
+		}
+		// keel:uploads begin
+		if a.Files != nil {
+			// Give file checks that are running ten seconds to finish, then
+			// end them. One that is cut short decides nothing: its upload can
+			// be completed again after the restart.
+			checks := make(chan struct{})
+			go func() {
+				a.Files.Wait()
+				close(checks)
+			}()
+			select {
+			case <-checks:
+			case <-time.After(10 * time.Second):
+				a.Files.Stop()
+				<-checks
+			}
+		}
+		// keel:uploads end
+		if a.Alerts != nil {
+			// Let alerts that are on their way go out.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = a.Alerts.Close(ctx)
+			cancel()
+		}
+		if a.Redis != nil {
+			_ = a.Redis.Close()
+		}
+	})
+}
+
+// Routes returns the site's HTTP handler.
+func (a *App) Routes() http.Handler {
+	// What a page may load and connect to. Add an outside origin the site
+	// really needs (an image host, an embedded player) to the
+	// matching list of sources here.
+	policy := web.SecurityOptions{Env: a.Env}
+	// keel:uploads begin
+	// Uploads go from the browser straight to the storage service, and
+	// stored files are shown from it, so the page's policy names it.
+	// LocalPreviews lets the dropzone show a file the visitor has just
+	// picked.
+	stored := a.Files.Policy()
+	policy.ConnectSources, policy.ImageSources, policy.MediaSources = stored.Connect, stored.Image, stored.Media
+	policy.LocalPreviews = true
+	// keel:uploads end
+	if a.Turnstile.Enabled() {
+		policy.FrameSources = []string{cloudflare.TurnstileOrigin}
+	}
+
+	errorPages := ui.ErrorPages(a.page)
+	// keel:api begin
+	// Refusals under /api/ are answered as JSON, the rest as pages.
+	errorPages = api.ErrorPages("/api/", errorPages)
+	// keel:api end
+
+	r := chi.NewRouter()
+	// Order matters. The error pages come first, so every refusal below is
+	// answered in the site's look. The request ID and the visitor's address
+	// come next so the log line has them. The security headers run before
+	// panic recovery, so the error page a panic produces carries the page's
+	// nonce. Then the cross-site check and the host check, before any
+	// handler, and the one-time messages.
+	r.Use(
+		// The language comes first: it reads a prefix such as /es/ off the
+		// address, so everything after it sees the plain path.
+		a.Langs.Localize,
+		web.Errors(errorPages),
+		web.RequestID,
+		web.ClientIP,
+		a.Metrics.Middleware,
+		web.LogRequests(a.Log),
+		web.SecureHeaders(policy),
+		// A panic is logged, answered with the error page, and reported.
+		web.RecoverWith(a.Log, a.Alerts.Panic),
+		web.CSRF,
+		web.RequireHost(a.Site, a.Env, "/healthz", "/readyz", "/metrics"),
+		web.Flash(a.Site.Secure()),
+		a.Consents.Middleware, // keel:cookies
+	)
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusNotFound) })
+	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusMethodNotAllowed) })
+
+	health := web.NewHealth(a.Log)
+	health.Add("database", func(ctx context.Context) error { return a.Pool.Ping(ctx) })
+	health.Add("redis", func(ctx context.Context) error { return a.Redis.Ping(ctx).Err() })
+	r.Get("/healthz", health.Live)
+	r.Get("/readyz", health.Ready)
+	r.Handle(web.StaticPrefix+"*", a.Assets.Handler())
+	r.Method(http.MethodGet, "/sitemap.xml", seo.SitemapHandler(a.SEO, a.Log, a.sitemap))
+	// What search engines are asked to stay out of.
+	private := []string{
+		"/admin", // keel:admin
+		"/api/",  // keel:api
+	}
+	r.Method(http.MethodGet, "/robots.txt", seo.RobotsHandler(a.SEO, private...))
+	// Numbers for a monitoring system. Readable from this machine, and from
+	// elsewhere only with METRICS_TOKEN. Nginx does not pass it on.
+	r.Method(http.MethodGet, "/metrics", a.Metrics.Handler(a.metricsToken))
+	// keel:cookies begin
+	// The cookie banner tells the server each answer here.
+	legal.Mount(r, a.Consents)
+	// keel:cookies end
+
+	// keel:api begin
+	// The JSON API: the same accounts as the pages,
+	// reached with a personal access token instead of a session.
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(a.Tokens.Limit(a.Limiter, 300)) // by address, before a token is known
+		r.Use(a.Tokens.Authenticate)
+		r.Use(a.Tokens.Limit(a.Limiter, 120)) // by token
+		// keel:admin begin
+		// Maintenance mode covers the API as well; nobody is let through.
+		r.Use(settings.Maintenance(a.Settings, settings.MaintenanceOptions{}))
+		// keel:admin end
+		r.NotFound(api.NotFound)
+		r.MethodNotAllowed(api.MethodNotAllowed)
+		r.Get("/me", a.apiMe)
+		// The site's own endpoints go here.
+	})
+	// keel:api end
+
+	// Everything below knows who is logged in. Static files and health
+	// checks above do not need to, and so never touch the session store.
+	r.Group(func(r chi.Router) {
+		r.Use(a.Auth.LoadUser)
+		// keel:admin begin
+		// Maintenance mode, switched on the admin's settings page: everyone
+		// but an admin gets the "back soon" page. Logging in and the panel
+		// itself stay up.
+		r.Use(settings.Maintenance(a.Settings, settings.MaintenanceOptions{
+			Allow: func(r *http.Request) bool {
+				u := auth.CurrentUser(r.Context())
+				return u != nil && u.Role == auth.RoleAdmin
+			},
+			Exempt: []string{
+				"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev",
+				// Payment webhooks stay up too: the provider must be heard.
+				"/webhooks", // keel:payments
+			},
+		}))
+		// keel:admin end
+
+		r.Get("/", a.home)
+		r.Get("/terms", a.legalPage("terms"))
+		r.Get("/privacy", a.legalPage("privacy"))
+		r.Get("/refunds", a.legalPage("refunds")) // keel:payments
+		// The site's own pages go here. One that needs a login:
+		//
+		//	r.With(a.Auth.RequireLogin(authweb.LoginPath)).Get("/library", a.library)
+
+		accounts := authweb.Config{
+			Auth:      a.Auth,
+			Turnstile: a.Turnstile,
+			Limiter:   a.Limiter,
+			SiteName:  Name,
+			Page:      a.page,
+			Log:       a.Log,
+			Layout:    a.frame,
+		}
+		authweb.Mount(r, accounts)
+
+		// keel:uploads begin
+		// Uploads: the endpoints the dropzone talks to.
+		storageweb.Mount(r, storageweb.Config{Files: a.Files, Limiter: a.Limiter, Log: a.Log})
+		// keel:uploads end
+		// keel:payments begin
+		// Billing: checkout, the billing page, the provider's portal and
+		// the provider's webhooks.
+		paymentsweb.Mount(r, a.billing())
+		// keel:payments end
+		// keel:api begin
+		// The page where a member makes and revokes access tokens.
+		apiweb.Mount(r, apiweb.Config{Tokens: a.Tokens, Auth: a.Auth, Limiter: a.Limiter, SiteName: Name, Page: a.page, Layout: a.frame, Log: a.Log})
+		// keel:api end
+		// keel:admin begin
+		// The admin panel. It protects itself: admins only, two-step login,
+		// a recent login, and an audit record of every change.
+		a.Admin.Mount(r)
+		// keel:admin end
+
+		// Development only. In a production build these calls do nothing:
+		// the code behind them is not compiled in.
+		kitchensink.Mount(r, a.Env, a.page)
+		devmode.MountMail(r, a.Env, a.Capture, a.Assets.Path(Stylesheet))
+		devmode.Mount(r, a.Env, a.ReloadFile)
+	})
+	return r
+}
+
+// page returns the layout settings shared by every page: the head tags for
+// the page at this address in the visitor's language, the stylesheet and
+// the assets. It is also what Keel's own screens (accounts, errors, the
+// admin panel, the kitchen sink) are given.
+func (a *App) page(r *http.Request, title string) ui.Page {
+	return ui.Page{
+		// The canonical address and the links to the page's other
+		// languages are built for the language the visitor is reading.
+		Meta:       a.Langs.Page(r.Context(), a.SEO, r.URL.Path, title, ""),
+		Lang:       ui.Lang(r.Context()),
+		Stylesheet: Stylesheet,
+		Favicon:    "logo.svg",
+		FontURL:    "/static/fonts/inter-latin-wght-normal.woff2",
+		Assets:     a.Assets,
+		Dev:        devmode.Enabled(a.Env),
+	}
+}
+
+// view is page for the site's own pages: it adds the page's description and
+// takes the one-time messages, which then show as toasts.
+func (a *App) view(w http.ResponseWriter, r *http.Request, title, description string) ui.Page {
+	p := a.page(r, title)
+	p.Description = description
+	p.Messages = web.TakeFlash(w, r)
+	return p
+}
+
+// frame puts content inside the site's layout: the navigation, with the
+// current page marked and the right links for this visitor, and the footer.
+// Every link goes through i18n.Path, so a visitor reading another language
+// stays in it.
+func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.Component {
+	ctx := r.Context()
+	link := func(key, path string) ui.NavItem {
+		return ui.NavItem{Label: ui.T(ctx, key), Href: i18n.Path(ctx, path), Current: path == r.URL.Path}
+	}
+	// The site's own pages go in links.
+	links := []ui.NavItem{link("site.nav.home", "/")}
+
+	// What a visitor can do with their account: the footer's column, and
+	// the menu at the top once they are logged in.
+	user := auth.CurrentUser(ctx)
+	account := []ui.NavItem{link("site.nav.login", "/login"), link("site.nav.signup", "/signup")}
+	if user != nil {
+		account = []ui.NavItem{link("site.nav.account", "/account")}
+		account = append(account, link("site.nav.tokens", apiweb.DefaultPath)) // keel:api
+		// keel:payments begin
+		// The billing page is offered once the site sells something.
+		if len(a.Pay.Plans()) > 0 {
+			account = append(account, link("site.nav.billing", "/billing"))
+		}
+		// keel:payments end
+		// keel:admin begin
+		if user.Role == auth.RoleAdmin {
+			account = append(account, ui.NavItem{Label: ui.T(ctx, "site.nav.admin"), Href: a.Admin.Path()})
+		}
+		// keel:admin end
+	}
+	legalLinks := []ui.NavItem{
+		link("site.nav.terms", "/terms"),
+		link("site.nav.privacy", "/privacy"),
+		link("site.nav.refunds", "/refunds"), // keel:payments
+	}
+	brand := Name
+	// keel:admin begin
+	// An admin can rename the site on the panel's settings page.
+	brand = a.Settings.String(ctx, SettingSiteName, Name)
+	// keel:admin end
+	shell := ui.ShellProps{
+		Navbar: ui.NavbarProps{Brand: brand, BrandHref: i18n.Path(ctx, "/"), Links: links, End: navEnd(user, account)},
+		Footer: ui.FooterProps{
+			Columns: []ui.FooterColumn{
+				{Title: ui.T(ctx, "site.footer.site"), Links: links},
+				{Title: ui.T(ctx, "site.footer.account"), Links: account},
+				{Title: ui.T(ctx, "site.footer.legal"), Links: legalLinks},
+			},
+			Note: ui.T(ctx, "site.footer.note"),
+		},
+	}
+	f := frameData{Shell: shell}
+	// keel:cookies begin
+	// The cookie banner comes first, so that a keyboard reaches it first;
+	// the link that reopens it sits under the footer.
+	f.Above = append(f.Above, a.Consents.Banner())
+	f.Below = append(f.Below, cookieSettings())
+	// keel:cookies end
+	// keel:admin begin
+	// The bar that shows while an admin uses the site as someone else.
+	f.Above = append(f.Above, admin.ActingBar(a.Admin.Acting(ctx)))
+	// keel:admin end
+	return layout(p, f, content)
+}
+
+// frameData is what the layout shows around a page.
+type frameData struct {
+	// Shell is the navigation and the footer.
+	Shell ui.ShellProps
+	// Above and Below are what sits over the navigation and under the
+	// footer.
+	Above, Below []templ.Component
+}
+-- internal/site/site_test.go --
+package site
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/cloudflare"
+	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/keeltest"
+	"github.com/freddiehdxd/keel/mail"
+	"github.com/freddiehdxd/keel/storage"
+	"github.com/freddiehdxd/keel/web"
+)
+
+// newApp builds the site on a real Postgres and Redis, with stand-ins for
+// everything outside: mail goes nowhere. The tests are skipped when
+// KEEL_TEST_DATABASE_URL and KEEL_TEST_REDIS_URL are not set.
+func newApp(t *testing.T) (*App, http.Handler) {
+	t.Helper()
+	pool := keeltest.NewDB(t, Migrations()...)
+	assets, err := web.NewAssets(append(KeelAssets(), fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siteURL, err := url.Parse("http://127.0.0.1:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// keel:uploads begin
+	// Files go to a folder that is removed with the test.
+	disk, err := storage.NewDisk(t.TempDir(), storage.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// keel:uploads end
+	// Background jobs are not started: a test runs them with app.Jobs.Drain.
+	app, err := Build(Parts{
+		Pool:      pool,
+		Redis:     keeltest.NewRedis(t),
+		Assets:    assets,
+		Site:      web.SiteConfig{URL: siteURL},
+		Env:       config.Test,
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Sender:    discardMail{},
+		Driver:    disk, // keel:uploads
+		Turnstile: cloudflare.TurnstileConfig{Disabled: true},
+		Auth: auth.Options{
+			Password:  auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
+			SecretKey: auth.SecretKey(bytes.Repeat([]byte{9}, 32)),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Files.Wait) // keel:uploads
+	return app, app.Routes()
+}
+
+// discardMail is a mail sender that sends nothing.
+type discardMail struct{}
+
+func (discardMail) Send(context.Context, mail.Message) error { return nil }
+
+// get makes a request the way a browser's address bar would, with the
+// cookie header given, or none.
+func get(h http.Handler, path, cookie string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", path, nil)
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// login creates an account with the role and returns the cookie header
+// that logs it in.
+func login(t *testing.T, app *App, email string, role auth.Role) string {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := app.Auth.CreateVerifiedUser(ctx, email, "a long enough password", role); err != nil {
+		t.Fatal(err)
+	}
+	res, err := app.Auth.Login(ctx, email, "a long enough password", auth.Meta{IP: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app.Auth.SessionCookieName() + "=" + res.SessionToken
+}
+
+func TestHomePageSitsInTheSiteFrame(t *testing.T) {
+	_, h := newApp(t)
+	rec := get(h, "/", "")
+	if rec.Code != 200 {
+		t.Fatalf("/ = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<title>" + Name + "</title>",
+		"Your site starts here",
+		`href="/login"`, `href="/signup"`,
+		`href="/terms"`, `href="/privacy"`,
+		`aria-current="page"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the home page lacks %q", want)
+		}
+	}
+	// keel:payments begin
+	// Nothing is on sale, so nothing points at the billing page.
+	if strings.Contains(body, `href="/billing"`) {
+		t.Error("the home page links to billing although the site sells nothing")
+	}
+	// keel:payments end
+	if rec.Header().Get("Content-Security-Policy") == "" {
+		t.Error("the home page has no content security policy")
+	}
+}
+
+func TestTheStandardScreensAreConnected(t *testing.T) {
+	app, h := newApp(t)
+	public := []string{
+		"/login", "/signup", "/terms", "/privacy", "/healthz", "/readyz", "/robots.txt", "/sitemap.xml",
+		"/refunds", // keel:payments
+	}
+	for _, path := range public {
+		if rec := get(h, path, ""); rec.Code != 200 {
+			t.Errorf("%s = %d", path, rec.Code)
+		}
+	}
+	// The account pages need a login, and work with one.
+	private := []string{
+		"/account",
+		"/account/tokens", // keel:api
+		"/billing",        // keel:payments
+	}
+	for _, path := range private {
+		if rec := get(h, path, ""); rec.Code != 303 || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
+			t.Errorf("%s without a login = %d to %q", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	member := login(t, app, "member@example.com", auth.RoleUser)
+	for _, path := range private {
+		if rec := get(h, path, member); rec.Code != 200 {
+			t.Errorf("%s for a member = %d", path, rec.Code)
+		}
+	}
+	if body := get(h, "/", member).Body.String(); !strings.Contains(body, "member@example.com") || !strings.Contains(body, `href="/account"`) {
+		t.Error("the navigation does not show the member's menu")
+	}
+}
+
+// keel:api begin
+
+func TestTheAPIWantsAToken(t *testing.T) {
+	_, h := newApp(t)
+	rec := get(h, "/api/v1/me", "")
+	if rec.Code != 401 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Errorf("/api/v1/me without a token = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+// keel:api end
+
+// keel:admin begin
+
+func TestTheAdminPanelIsForAdmins(t *testing.T) {
+	app, h := newApp(t)
+	if rec := get(h, "/admin", ""); rec.Code == 200 {
+		t.Fatal("the admin panel opened without a login")
+	}
+	member := login(t, app, "member@example.com", auth.RoleUser)
+	if rec := get(h, "/admin", member); rec.Code == 200 {
+		t.Fatal("the admin panel opened for a member")
+	}
+	if strings.Contains(get(h, "/", member).Body.String(), `href="/admin"`) {
+		t.Error("a member is shown the link to the admin panel")
+	}
+	admin := login(t, app, "admin@example.com", auth.RoleAdmin)
+	if !strings.Contains(get(h, "/", admin).Body.String(), `href="/admin"`) {
+		t.Error("an admin is not shown the link to the admin panel")
+	}
+}
+
+// keel:admin end
+
+// keel:cookies begin
+
+func TestTheCookieBannerIsOnTheSitesPages(t *testing.T) {
+	_, h := newApp(t)
+	for _, path := range []string{"/", "/terms", "/privacy"} {
+		if body := get(h, path, "").Body.String(); !strings.Contains(body, "keel-consent") {
+			t.Errorf("%s has no cookie banner", path)
+		}
+	}
+}
+
+// keel:cookies end
+
+// The blank starter has one page of its own. None of the demo site's pages
+// may find their way back into it.
+func TestThereAreNoDemoPages(t *testing.T) {
+	app, h := newApp(t)
+	member := login(t, app, "member@example.com", auth.RoleUser)
+	for _, path := range []string{"/about", "/pricing", "/members", "/projects", "/activity", "/files", "/videos", "/fragments/greeting"} {
+		if rec := get(h, path, member); rec.Code != 404 {
+			t.Errorf("%s = %d, want 404", path, rec.Code)
+		}
+	}
+	// keel:payments begin
+	if len(Plans()) != 0 {
+		t.Error("the blank starter sells something")
+	}
+	// keel:payments end
+	// The home page, the terms and the privacy policy.
+	pages := 3
+	pages++ // keel:payments
+	sitemap := get(h, "/sitemap.xml", "").Body.String()
+	if n := strings.Count(sitemap, "<loc>"); n != pages {
+		t.Errorf("the sitemap lists %d pages, want %d:\n%s", n, pages, sitemap)
+	}
+}
+
+func TestNoDevelopmentPagesOutsideDevelopment(t *testing.T) {
+	_, h := newApp(t)
+	for _, path := range []string{"/kitchen-sink", "/dev/mail"} {
+		if rec := get(h, path, ""); rec.Code != 404 {
+			t.Errorf("%s = %d outside development", path, rec.Code)
+		}
+	}
+	if strings.Contains(get(h, "/", "").Body.String(), "/kitchen-sink") {
+		t.Error("the home page links to the kitchen sink outside development")
+	}
+}
+
+func TestSeedIsIdempotent(t *testing.T) {
+	app, _ := newApp(t)
+	ctx := context.Background()
+	for range 2 {
+		if err := Seed(ctx, app.Pool, app.Auth); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The seed's account can log in and is an admin.
+	res, err := app.Auth.Login(ctx, DevEmail, DevPassword, auth.Meta{IP: "127.0.0.1"})
+	if err != nil || res.User.Role != auth.RoleAdmin {
+		t.Fatalf("the seeded account: %+v, %v", res.User, err)
+	}
+}
+
+func TestMigrationSourcesAreNamedOnce(t *testing.T) {
+	seen := map[string]bool{}
+	for _, src := range Migrations() {
+		if seen[src.Name] {
+			t.Errorf("the migration source %q is listed twice", src.Name)
+		}
+		seen[src.Name] = true
+	}
+	if !seen["site"] {
+		t.Error("the site's own migrations are not listed")
+	}
+}

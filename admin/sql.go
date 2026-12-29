@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/freddiehdxd/keel/internal/reports"
 )
 
 // Table describes a database query for a Resource, so a site can add a
@@ -50,7 +52,7 @@ type Table struct {
 // TimeExpr wraps a timestamp expression so that its text is what a CellTime
 // column reads: RFC 3339 in UTC.
 func TimeExpr(expr string) string {
-	return `to_char((` + expr + `) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+	return reports.TimeExpr(expr)
 }
 
 // keys returns the table's column keys in a fixed order.

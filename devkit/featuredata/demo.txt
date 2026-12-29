@@ -1,0 +1,1771 @@
+-- .env.example --
+# "Authorization: Bearer <token>". Without one, everyone else gets a 404.
+# METRICS_TOKEN=
+[[%if .payments%]]
+# Stripe. Leave all of these unset on a site that takes no payments: the
+# pricing page then shows the prices as not on sale.
+#
+# Trying it on your own machine, in Stripe's test mode:
+#   1. In the Stripe dashboard, switch to test mode. Copy the secret key
+#      (it starts sk_test_) into STRIPE_SECRET_KEY.
+#   2. Create a product "Pro" with two recurring prices, 9.00 USD a month
+#      and 90.00 USD a year. Copy their ids (they start price_) into the two
+#      STRIPE_PRICE_ settings below. The thirty-day price needs nothing in
+#      Stripe: its amount is sent with the checkout.
+#   3. In a second terminal, forward Stripe's webhooks to this machine:
+#        stripe listen --forward-to http://127.0.0.1:8080/webhooks/stripe
+#      It prints a signing secret (whsec_...). Put it in STRIPE_WEBHOOK_SECRET.
+#   4. Start the site, log in, open /pricing and pay with the test card
+#      4242 4242 4242 4242, any future date, any CVC.
+#   5. To manage or cancel from the billing page, switch on the customer
+#      portal once: Stripe dashboard, Settings, Billing, Customer portal.
+#
+# A live key (sk_live_...) is refused in development and test, so real
+# money cannot be taken from a developer's machine by mistake.
+# STRIPE_SECRET_KEY=
+# The signing secret (whsec_...) of the webhook endpoint that points at
+# https://<site>/webhooks/stripe. Required when STRIPE_SECRET_KEY is set. In
+# production, create the endpoint in the Stripe dashboard and send it:
+# checkout.session.completed, checkout.session.async_payment_succeeded,
+# checkout.session.async_payment_failed, customer.subscription.created,
+# customer.subscription.updated, customer.subscription.deleted,
+# invoice.paid, invoice.payment_failed, charge.refunded,
+# charge.dispute.funds_withdrawn.
+# STRIPE_WEBHOOK_SECRET=
+# Stripe's ids for this site's two recurring prices.
+# STRIPE_PRICE_PRO_MONTHLY=
+# STRIPE_PRICE_PRO_YEARLY=
+[[%end%]]
+-- assets/css/dashboard.css dashboard --
+.dash-files { padding: 0 1.4rem .75rem; }
+.dash-files .card-title { padding-inline: 0; }
+[[%if .payments%]].plan-strip { justify-content: start; gap: .65rem; }
+.plan-strip a { margin-left: auto; }
+[[%end%]].form-area { max-width: 36rem; margin-inline: auto; }
+.project-form,.project-form label { display: grid; gap: .5rem; font-weight: 540; }
+
+-- assets/css/dashboard.css dashboard --
+  .admin-shell header:has(.admin-crumb) { padding-inline: .75rem; gap: .4rem; }
+  .admin-shell main .dashboard h1 { font-size: 1.6rem; }
+[[%if .payments%]]  .admin-overview .metric:first-child .reading { font-size: 1rem; }
+[[%end%]]  .admin-overview .reading { min-height: 2.9rem; align-content: center; line-height: 1.15; }
+
+}
+[[%if .payments%]].admin-overview .metrics { container-type: inline-size; }
+[[%else%]].admin-overview .metrics { container-type: inline-size; grid-template-columns: repeat(3,minmax(0,1fr)); }
+@media(max-width:620px) { .admin-overview .metrics { grid-template-columns: minmax(0,1fr); } }
+[[%end%]].admin-overview .metric { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0,1fr); }
+.admin-overview .reading { overflow-wrap: anywhere; }
+
+-- assets/css/theme.css dashboard --
+.demo summary { cursor: pointer; width: fit-content; padding-block: .5rem; }
+.demo > div { padding: 1rem 0; }
+[[%if .payments%]].plans > div:first-child { text-align: center; justify-content: center; }
+.plans h1 { font-size: 2.6rem; }
+.plan-options > div > ul > li:last-child { border-color: var(--keel-accent); background: linear-gradient(var(--wash),var(--panel) 36%); }
+.plan-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.5rem; }
+.plan-options > div { display: contents; }
+.plan-options > div > nav { grid-area: 1 / 1 / 2 / -1; justify-self: center; }
+.free-plan { display: flex; flex-direction: column; gap: 1.5rem; padding: 2rem; }
+.plan-options > div > ul, .free-plan { width: 100%; max-width: none; }
+[[%end%]].about-cover { height: 12rem; }
+.about-cover::before { left: 0; mask: none; }
+[[%if .payments%]].plan-options h3 { font-weight: 650; color: var(--keel-link); font-size: 1.35rem; }
+.plans > p { text-align: center; }
+[[%end%]][data-drop] { border-color: var(--keel-accent); background: color-mix(in srgb,var(--wash) 45%,var(--panel)); }
+.library [id$="-list"] ul:has(video) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,24rem),1fr)); }
+
+-- assets/css/theme.css dashboard --
+.file-rows li > div { min-width: min(100%,9rem); }
+.desk-main :is(h1,h2) + p { font-size: .92rem; line-height: 1.6; }
+[[%if .payments%]]/* The token form, billing history and other empty lists. */
+[[%else%]]/* The token form and other empty lists. */
+[[%end%]].desk-main > div > section.border-t:has(h2),
+.desk-main .border-dashed:not([data-drop]) {
+
+-- assets/css/theme.css dashboard --
+  width: 3rem; height: 3rem; border-radius: 1rem; font-size: 1.3rem;
+}
+[[%if .payments%]].desk-main section[aria-labelledby=pay-plan-title] .border-dashed {
+  background: linear-gradient(120deg, var(--panel) 20%,var(--wash));
+}
+.desk-main > div:has(#pay-plan-title) { gap: 1.65rem; }
+[[%end%]].desk-main section.border-t > form:has(fieldset) { max-width: none; }
+.library #avatar-now { scroll-margin-top: 2rem; }
+
+-- assets/css/theme.css dashboard --
+}
+@media (max-width: 740px) {
+[[%if .payments%]]  .features, .settings-grid, .plan-options { grid-template-columns: minmax(0,1fr); gap: 1rem; }
+[[%else%]]  .features, .settings-grid { grid-template-columns: minmax(0,1fr); gap: 1rem; }
+[[%end%]]  .settings-grid [data-account=twofactor]:has(> div > a), .settings-grid [data-account=delete] form { display: flex; flex-direction: column; gap: 1rem; align-items: stretch; }
+  .settings-grid [data-account=twofactor]:has(> div > a) p { padding: 0; }
+
+-- assets/css/theme.css dashboard --
+  .identity strong { font-size: 1rem; }
+  .profile > div { max-width: 60%; }
+[[%if .payments%]]  .plan-options > div > nav { grid-column: 1; }
+[[%end%]]  .profile::before { left: 50%; mask-image: linear-gradient(to right,transparent 4%,black 92%); }
+  .hero { padding: 2rem 1.5rem clamp(13rem,52vw,19rem); }
+
+-- assets/css/theme.css dashboard --
+  .crumb strong { display: none; }
+  .crumb a { display: block; width: 2rem; height: 2rem; background: var(--site-logo) center/contain no-repeat; }
+[[%if .payments%]]  .free-plan { padding: 1.5rem; }
+[[%end%]]  .public-site header nav > a { font-size: 0; gap: 0; }
+  :is(.public-site header, .toolbar) keel-menu button:has(span[lang]) { padding-inline: .25rem; }
+
+-- assets/static/dashboard.js dashboard --
+  const admin = root.dataset.admin === 'true';
+  const units = cards.map(card => card.dataset.unit);
+[[%if .payments%]]  const money = cards.map(card => {
+    const currency = card.dataset.unit;
+    if (!/^[A-Z]{3}$/.test(currency)) return null;
+    const decimals = Number(card.dataset.decimals);
+    const formatter = new Intl.NumberFormat('en-US', {
+      style: 'currency', currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals
+    });
+    return n => formatter.format(n / 10 ** decimals);
+  });
+[[%end%]]  const date = i => new Date(Date.parse(root.dataset.today) - (days - 1 - i) * 86400000);
+  const short = new Intl.DateTimeFormat(document.documentElement.lang, {
+
+-- assets/static/dashboard.js dashboard --
+  let selected = 0;
+  const format = n => {
+[[%if .payments%]]    if (money[selected]) return money[selected](n);
+[[%end%]]    if (units[selected] !== 'bytes') return n.toLocaleString();
+    const u = Math.max(0, Math.min(4, Math.floor(Math.log2(n || 1)/10)));
+
+-- assets/static/dashboard.js dashboard --
+    const top = 14, base = h - 30, right = w - 20;
+    const visible = compare.checked ? values : current;
+[[%if .payments%]]    const peak = Math.max(4 * 10 ** Number(cards[selected].dataset.decimals), ...visible);
+[[%else%]]    const peak = Math.max(4, ...visible);
+[[%end%]]    empty.hidden = visible.some(Boolean);
+[[%if .payments%]]    empty.textContent = empty.hidden ? '' : (money[selected] ? 'No revenue for these dates' : 'No activity for these dates');
+[[%else%]]    empty.textContent = empty.hidden ? '' : 'No activity for these dates';
+[[%end%]]    cursor.hidden = !empty.hidden;
+    const unit = units[selected] === 'bytes' ? 2 ** Math.floor(Math.log2(peak / 4)) : 10 ** Math.floor(Math.log10(peak / 4));
+
+-- assets/static/dashboard.js dashboard --
+      root.querySelector('h2').textContent = names[i];
+      const note = root.querySelector('.report-note');
+[[%if .payments%]]      if (note) note.textContent = [note.dataset.revenue, 'New accounts', 'Unique sign-ins per day', 'Ready files'][i];
+[[%else%]]      if (note) note.textContent = ['New accounts', 'Unique sign-ins per day', 'Ready files'][i];
+[[%end%]]      draw();
+    });
+  });
+  root.querySelector('#export').addEventListener('click', () => {
+    const headers = admin
+[[%if .payments%]]      ? ['Revenue (' + units[0] + ')', 'Sign-ups', 'Daily active accounts', 'Uploads']
+[[%else%]]      ? ['Sign-ups', 'Daily active accounts', 'Uploads']
+[[%end%]]      : ['Total activity', 'New projects', 'Uploads', 'Bytes uploaded'];
+    const rows = [['Date (UTC)', ...headers].join(',')];
+    for (let i=0; i<days; i++) {
+[[%if .payments%]]      rows.push([date(i).toISOString().slice(0,10), ...series.map((s,j) => {
+        const value = s[days+i], digits = Number(cards[j].dataset.decimals);
+        return money[j] ? (value / 10 ** digits).toFixed(digits) : value;
+      })].join(','));
+[[%else%]]      rows.push([date(i).toISOString().slice(0,10), ...series.map(s => s[days+i])].join(','));
+[[%end%]]    }
+    const url = URL.createObjectURL(new Blob([rows.join('\r\n')], {type:'text/csv'}));
+
+-- cmd/server/e2e_test.go --
+			"METRICS_TOKEN", "BACKUP_R2_BUCKET", "BACKUP_R2_ENDPOINT", "BACKUP_R2_ACCESS_KEY_ID", "BACKUP_R2_SECRET_ACCESS_KEY",
+			"BACKUP_KEEP_DAILY", "BACKUP_KEEP_WEEKLY", "BACKUP_RESTORE_DATABASE_URL", "PG_DUMP_PATH", "PG_RESTORE_PATH",
+[[%if .payments%]]			"FFMPEG_PATH", "FFPROBE_PATH", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET":
+[[%else%]]			"FFMPEG_PATH", "FFPROBE_PATH":
+[[%end%]]			continue
+		}
+
+-- internal/site/billing_test.go --
+[[%if .payments%]]package site_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/payments"
+	"github.com/freddiehdxd/keel/payments/stripe"
+	"github.com/freddiehdxd/keel/payments/stripe/stripefake"
+
+	"github.com/freddiehdxd/keel-starter/internal/site"
+)
+
+// withStripe returns a site that sells through a stand-in for Stripe.
+func withStripe(t *testing.T) (*site.App, http.Handler, *stripefake.Server) {
+	t.Helper()
+	const key = "sk_test_example"
+	fake := stripefake.New(key)
+	t.Cleanup(fake.Close)
+	fake.AddPrice("price_monthly", 900, "usd", "month")
+	fake.AddPrice("price_yearly", 9000, "usd", "year")
+	card, err := stripe.New(&stripe.Config{SecretKey: key, WebhookSecret: config.Secret(fake.WebhookSecret), URL: fake.URL},
+		config.Test, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, h := newAppWith(t, func(p *site.Parts) {
+		p.Providers = []payments.Provider{card}
+		p.StripePrices = map[string]string{site.PriceProMonthly: "price_monthly", site.PriceProYearly: "price_yearly"}
+	})
+	return app, h, fake
+}
+
+func TestPricingPage(t *testing.T) {
+	// A site with no way to take money still shows its prices.
+	_, plain := newApp(t)
+	rec := do(plain, "GET", "/pricing", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Pro") || !strings.Contains(rec.Body.String(), "$9.00") {
+		t.Fatalf("the pricing page without a provider: status %d", rec.Code)
+	}
+
+	_, h, _ := withStripe(t)
+	body := do(h, "GET", "/pricing", nil).Body.String()
+	for _, want := range []string{"Pricing", "Pro", "$9.00", "Longer videos", "refund policy"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the pricing page lacks %q", want)
+		}
+	}
+	if body := do(h, "GET", "/pricing?every=year", nil).Body.String(); !strings.Contains(body, "$90.00") {
+		t.Error("the yearly price is not shown when asked for")
+	}
+}
+
+func TestBuyingASubscriptionEndToEnd(t *testing.T) {
+	app, h, fake := withStripe(t)
+	cookie, id := login(t, app, "buyer@example.com")
+	ctx := context.Background()
+	// Stripe reaches the site's webhook over HTTP.
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	if pro, _ := app.Pay.Entitled(ctx, id, site.PlanPro); pro {
+		t.Fatal("entitled before paying")
+	}
+	rec := form(h, "/billing/checkout", cookie, "price="+site.PriceProMonthly+"&provider=stripe")
+	_, target, ok := strings.Cut(rec.Header().Get("Refresh"), "; url=")
+	if !ok || !strings.HasPrefix(target, fake.URL) {
+		t.Fatalf("checkout: status %d, Refresh %q\n%s", rec.Code, rec.Header().Get("Refresh"), rec.Body.String())
+	}
+	// Nothing is granted for starting a checkout.
+	if pro, _ := app.Pay.Entitled(ctx, id, site.PlanPro); pro {
+		t.Fatal("entitled before the provider said so")
+	}
+	// The buyer pays on Stripe's page; Stripe tells the site.
+	if err := fake.Deliver(srv.URL+"/webhooks/stripe", fake.Pay(fake.SessionID(target))...); err != nil {
+		t.Fatal(err)
+	}
+	if pro, _ := app.Pay.Entitled(ctx, id, site.PlanPro); !pro {
+		t.Fatal("not entitled after the payment")
+	}
+
+	// The site shows it: the members page, the billing page, the admin.
+	if body := send(h, "GET", "/members", cookie, "", nil).Body.String(); !strings.Contains(body, ">Pro<") && !strings.Contains(body, "Pro\n") {
+		t.Error("the members page does not show the plan")
+	}
+	body := send(h, "GET", "/billing", cookie, "", nil).Body.String()
+	for _, want := range []string{"Pro", "$9.00"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the billing page lacks %q", want)
+		}
+	}
+	// A receipt goes out through the job queue, to the account's address.
+	runJobs(t, app)
+	entries, _, _ := app.Mail.Log(ctx, "sent", "receipt", 10, 0)
+	if len(entries) != 1 || entries[0].To != "buyer@example.com" {
+		t.Errorf("receipt: %+v", entries)
+	}
+	boss := adminLogin(t, app, "boss@example.com")
+	if body := send(h, "GET", "/admin/payments", boss, "", nil).Body.String(); !strings.Contains(body, "buyer@example.com") || !strings.Contains(body, "900") {
+		t.Error("the admin's payments section does not list the payment")
+	}
+	if body := send(h, "GET", "/admin", boss, "", nil).Body.String(); !strings.Contains(body, "$9.00") {
+		t.Error("the dashboard does not show the revenue")
+	}
+
+	// A webhook with a bad signature changes nothing.
+	req := httptest.NewRequest("POST", "/webhooks/stripe", strings.NewReader(`{"id":"evt_forged","type":"customer.subscription.deleted"}`))
+	req.Header.Set("Stripe-Signature", "t=1,v1=00")
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	if out.Code != http.StatusBadRequest {
+		t.Errorf("a forged webhook: status %d", out.Code)
+	}
+	if pro, _ := app.Pay.Entitled(ctx, id, site.PlanPro); !pro {
+		t.Error("a forged webhook took the plan away")
+	}
+
+	// Deleting the account ends the subscription at Stripe.
+	sub := fake.Subscription(fake.SessionID(target))
+	token := strings.TrimPrefix(cookie, app.Auth.SessionCookieName()+"=")
+	if err := app.Auth.DeleteAccount(ctx, token, authMeta); err != nil {
+		t.Fatal(err)
+	}
+	if status := fake.SubscriptionStatus(sub); status != "canceled" {
+		t.Errorf("after the account was deleted the subscription is %q at Stripe", status)
+	}
+}
+
+func TestThirtyDaysOfAccessAndTheReminder(t *testing.T) {
+	app, h, fake := withStripe(t)
+	cookie, id := login(t, app, "month@example.com")
+	ctx := context.Background()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	rec := form(h, "/billing/checkout", cookie, "price="+site.PricePro30Days+"&provider=stripe")
+	_, target, ok := strings.Cut(rec.Header().Get("Refresh"), "; url=")
+	if !ok {
+		t.Fatalf("checkout: status %d\n%s", rec.Code, rec.Body.String())
+	}
+	if err := fake.Deliver(srv.URL+"/webhooks/stripe", fake.Pay(fake.SessionID(target))...); err != nil {
+		t.Fatal(err)
+	}
+	if pro, _ := app.Pay.Entitled(ctx, id, site.PlanPro); !pro {
+		t.Fatal("not entitled after paying for thirty days")
+	}
+	// The access has an end; bring it near and run the daily reminder job.
+	if _, err := app.Pool.Exec(ctx, `update keel.entitlements set expires_at = now() + interval '5 days' where user_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Jobs.Enqueue(ctx, "payments.reminders", nil); err != nil {
+		t.Fatal(err)
+	}
+	runJobs(t, app)
+	runJobs(t, app) // the reminder's own mail job
+	entries, _, _ := app.Mail.Log(ctx, "sent", "ends in a few days", 10, 0)
+	if len(entries) != 1 || entries[0].To != "month@example.com" {
+		all, _, _ := app.Mail.Log(ctx, "", "", 10, 0)
+		t.Fatalf("the reminder: %+v (all mail: %+v)", entries, all)
+	}
+}
+[[%end%]]
+-- internal/site/dashboard.go dashboard --
+	"github.com/freddiehdxd/keel/devmode"
+	"github.com/freddiehdxd/keel/i18n"
+[[%if .payments%]]	"github.com/freddiehdxd/keel/payments"
+[[%end%]]	"github.com/freddiehdxd/keel/web"
+)
+
+-- internal/site/dashboard.go dashboard --
+	Label, Value, Trend string
+	Icon, Unit          string
+[[%if .payments%]]	Decimals            int
+[[%end%]]	Down                bool
+	Days                []int64
+
+-- internal/site/dashboard.go dashboard --
+	Projects      []project
+	Activity      []change
+[[%if .payments%]]	Metrics       [4]metric
+[[%else%]]	Metrics       []metric
+[[%end%]]	Sample, Admin bool
+	Script, Today string
+
+-- internal/site/dashboard.go dashboard --
+			values[j] = day[i]
+		}
+[[%if .payments%]]		d.Metrics[i] = reportMetric(ctx, label, []string{"pulse", "layers", "folder", "download"}[i], values)
+[[%else%]]		d.Metrics = append(d.Metrics, reportMetric(ctx, label, []string{"pulse", "layers", "folder", "download"}[i], values))
+[[%end%]]	}
+	uploaded := &d.Metrics[3]
+
+-- internal/site/dashboard.go dashboard --
+}
+
+[[%if .payments%]]// A read-only preview, stable across range changes. No seeded rows or
+// simulated billing information enter a member's workspace.
+[[%else%]]// A read-only preview, stable across range changes.
+[[%end%]]func (d *dashboardData) preview(series [][4]int64, now time.Time) {
+	ago := func(mins int) time.Time { return now.Add(-time.Duration(mins) * time.Minute) }
+
+-- internal/site/dashboard.go dashboard --
+	ctx := r.Context()
+	mode := r.URL.Query().Get("data")
+[[%if .payments%]]	// Only the local seed account starts with example trends, and only
+	// before the first payment. Operational counts always come from Keel.
+	preview := mode == "sample" || (mode == "" && devmode.Enabled(a.Env) && auth.CurrentUser(ctx).Email == DevEmail && report.Currency == "")
+[[%else%]]	preview := mode == "sample" || (mode == "" && devmode.Enabled(a.Env) && auth.CurrentUser(ctx).Email == DevEmail)
+[[%end%]]	d := dashboardData{Admin: true, Sample: preview, Today: report.Today.Format(time.DateOnly), Range: report.Days, Script: a.Assets.Path("dashboard.js")}
+	if preview {
+		previewAdmin(&report)
+	}
+[[%if .payments%]]	currency := report.Currency
+	if currency == "" {
+		currency = "usd"
+	} // Starter's plans are priced in USD.
+	d.Metrics[0] = reportMetric(ctx, "Revenue", "card", report.Revenue)
+	revenue := &d.Metrics[0]
+	revenue.Unit = strings.ToUpper(currency)
+	revenue.Decimals = payments.Decimals(currency)
+	revenue.Value = payments.FormatMoney(sumDays(report.Revenue[d.Range:]), currency)
+	d.Metrics[1] = reportMetric(ctx, "Sign-ups", "user", report.Signups)
+	d.Metrics[2] = reportMetric(ctx, "Active accounts", "pulse", report.Active)
+	d.Metrics[2].totals(ctx, report.ActiveTotal, report.PreviousActive)
+	d.Metrics[3] = reportMetric(ctx, "Uploads", "folder", report.Uploads)
+[[%else%]]	d.Metrics = []metric{reportMetric(ctx, "Sign-ups", "user", report.Signups),
+		reportMetric(ctx, "Active accounts", "pulse", report.Active),
+		reportMetric(ctx, "Uploads", "folder", report.Uploads)}
+	d.Metrics[1].totals(ctx, report.ActiveTotal, report.PreviousActive)
+[[%end%]]	return adminOverview(d, report)
+}
+
+-- internal/site/dashboard.go dashboard --
+// the live counters or insert sample accounts, files or transactions.
+func previewAdmin(d *admin.DashboardReport) {
+[[%if .payments%]]	d.Currency = "usd"
+[[%end%]]	pattern := []int64{22, 28, 25, 33, 40, 35, 38, 31, 36, 39, 43, 40, 48, 51, 45, 40, 44, 53, 57, 52, 46, 58, 56, 65, 61, 54, 59, 63, 60, 72}
+[[%if .payments%]]	for i := range d.Revenue {
+		n := 180 - len(d.Revenue) + i
+[[%else%]]	for i := range d.Signups {
+		n := 180 - len(d.Signups) + i
+[[%end%]]		scale := int64(55 + 9*(n/30))
+[[%if .payments%]]		d.Revenue[i] = (pattern[n%30]*scale/100 + int64(n*11%6)) * 900
+[[%end%]]		d.Signups[i] = pattern[n*7%30]*scale/250 + int64(n%4)
+		d.Active[i] = int64(110+n) + pattern[n%30]*2 + int64(n*17%31)
+
+-- internal/site/dashboard.templ dashboard --
+}
+
+[[%if .payments%]]templ membersPage(user *auth.User, pro bool, recent []fileRow, d dashboardData) {
+[[%else%]]templ membersPage(user *auth.User, recent []fileRow, d dashboardData) {
+[[%end%]]	<div class="dashboard">
+		<div class="dash-head">
+
+-- internal/site/dashboard.templ dashboard --
+			</section>
+		}
+[[%if .payments%]]		<div class="dash-card card-title plan-strip">
+			@glyph("card")
+			<h2>Your plan</h2>
+			if pro {
+				@ui.Badge(ui.BadgeSuccess) {
+					Pro
+				}
+			} else {
+				@ui.Badge(ui.BadgeNeutral) {
+					Free
+				}
+			}
+			<a class="dash-btn" href={ templ.URL(i18n.Path(ctx, "/billing")) }>Manage billing</a>
+		</div>
+[[%end%]]	</div>
+}
+
+-- internal/site/dashboard.templ dashboard --
+		<div class="metrics">
+			for i, m := range d.Metrics {
+[[%if .payments%]]				<button type="button" class="metric" data-days={ templ.JSONString(m.Days) } data-unit={ m.Unit } data-decimals={ fmt.Sprint(m.Decimals) } aria-pressed={ fmt.Sprint(i == 0) }>
+[[%else%]]				<button type="button" class="metric" data-days={ templ.JSONString(m.Days) } data-unit={ m.Unit } aria-pressed={ fmt.Sprint(i == 0) }>
+[[%end%]]					<span class="metric-label">
+						@glyph(m.Icon)
+
+-- internal/site/dashboard.templ dashboard --
+				<h2 id="chart-title">{ d.Metrics[0].Label }</h2>
+				if d.Admin {
+[[%if .payments%]]					<span class="report-note" data-revenue={ "After refunds · " + d.Metrics[0].Unit }>After refunds · { d.Metrics[0].Unit }</span>
+[[%else%]]					<span class="report-note">New accounts</span>
+[[%end%]]				}
+				<div class="chart-tools">
+
+-- internal/site/dashboard.templ dashboard --
+		<div class="admin-panels">
+			<section class="dash-card">
+[[%if .payments%]]				@adminPanelTitle("Accounts & billing")
+[[%else%]]				@adminPanelTitle("Accounts & security")
+[[%end%]]				@adminCounter(report.Accounts, "user")
+[[%if .payments%]]				@adminCounter(report.Subscriptions, "repeat")
+				@adminCounter(admin.Stat{Label: "Payments", Href: "/admin/payments"}, "card")
+[[%end%]]				@adminCounter(admin.Stat{Label: "Security events", Href: "/admin/security-events"}, "shield")
+			</section>
+
+-- internal/site/dashboard_test.go dashboard --
+	}
+	live := page("/admin?days=7")
+[[%if .payments%]]	for _, want := range []string{`data-admin="true"`, `data-sample="false"`, "Last 7 days", "$0.00", "Sign-ups", "Active accounts", "Uploads", "Accounts &amp; billing", "Operations", `href="/admin/uploads?review=waiting"`, `href="/admin/jobs?status=failed"`, `href="/admin/email?status=failed"`, `href="/admin?days=90&amp;data=live"`, `data-days="[0,0,0,0,0,1,0,0,0,0,0,1,1,1]"`} {
+[[%else%]]	for _, want := range []string{`data-admin="true"`, `data-sample="false"`, "Last 7 days", "Sign-ups", "Active accounts", "Uploads", "Accounts &amp; security", "Operations", `href="/admin/uploads?review=waiting"`, `href="/admin/jobs?status=failed"`, `href="/admin/email?status=failed"`, `href="/admin?days=90&amp;data=live"`, `data-days="[0,0,0,0,0,1,0,0,0,0,0,1,1,1]"`} {
+[[%end%]]		if !strings.Contains(live, want) {
+			t.Errorf("live report missing %q", want)
+
+-- internal/site/dashboard_test.go dashboard --
+		}
+	}
+[[%if .payments%]]	if body := page("/admin?days=123"); !strings.Contains(body, "Last 30 days") || !strings.Contains(body, "$0.00") {
+[[%else%]]	if body := page("/admin?days=123"); !strings.Contains(body, "Last 30 days") || !strings.Contains(body, "Sign-ups") {
+[[%end%]]		t.Error("unexpected range or preview persisted")
+	}
+
+-- internal/site/handlers.go --
+	"github.com/jackc/pgx/v5/pgxpool"
+
+[[%if .api%]]	"github.com/freddiehdxd/keel/api"
+[[%end%]]	"github.com/freddiehdxd/keel/auth"
+[[%if .payments%]]	"github.com/freddiehdxd/keel/paymentsweb"
+[[%end%]]	"github.com/freddiehdxd/keel/seo"
+	"github.com/freddiehdxd/keel/storage"
+
+-- internal/site/handlers.go dashboard --
+		{Path: "/"},
+		{Path: "/about", LastMod: aboutPublished},
+[[%if .payments%]]		{Path: "/pricing"},
+[[%end%]]		{Path: "/terms", LastMod: legalUpdated},
+		{Path: "/privacy", LastMod: legalUpdated},
+[[%if .payments%]]		{Path: "/refunds", LastMod: legalUpdated},
+[[%end%]]	}), nil
+}
+
+[[%if .payments%]]// members serves a page only logged-in visitors can see. It also shows the
+// one question the rest of a site asks about payments: is this account
+// entitled to "pro"?
+[[%end%]]func (a *App) members(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r.Context())
+[[%if .payments%]]	pro, err := a.Pay.Entitled(r.Context(), user.ID, PlanPro)
+	if err != nil {
+		a.Log.Error("reading an entitlement failed", "error", err.Error())
+		web.Error(w, r, http.StatusInternalServerError)
+		return
+	}
+[[%end%]]	p := a.view(w, r, "Overview · "+Name, "")
+	p.NoIndex = true
+
+-- internal/site/handlers.go dashboard --
+		return
+	}
+[[%if .payments%]]	a.show(w, r, p, membersPage(user, pro, recent, d))
+}
+
+// pricing serves the pricing page: the plans, and for each price a button
+// for every way the site can take the money.
+func (a *App) pricing(w http.ResponseWriter, r *http.Request) {
+	p := a.view(w, r, "Pricing · "+Name, "What it costs, and what you get.")
+	// The page shows what the visitor already holds, so no cache may keep it.
+	w.Header().Set("Cache-Control", "no-store")
+	a.show(w, r, p, pricingPage(paymentsweb.PricingFor(r, a.Pay, "")))
+[[%else%]]	a.show(w, r, p, membersPage(user, recent, d))
+[[%end%]]}
+
+
+-- internal/site/handlers.go --
+}
+
+[[%if .payments%]]// legalPage serves one of the three legal pages.
+[[%else%]]// legalPage serves one of the legal pages.
+[[%end%]]func (a *App) legalPage(which string) http.HandlerFunc {
+	pages := map[string]struct {
+
+-- internal/site/handlers.go --
+		"terms":   {"Terms of service", "The agreement between you and us when you use this site.", termsPage()},
+		"privacy": {"Privacy policy", "What this site knows about you, why, and what you can do about it.", privacyPage()},
+[[%if .payments%]]		"refunds": {"Refund policy", "When you can get your money back, and how to ask.", refundsPage()},
+[[%end%]]	}
+	page := pages[which]
+
+-- internal/site/handlers.go --
+		a.show(w, r, a.view(w, r, page.title+" · "+Name, page.description), page.content)
+	}
+}
+[[%if .api%]]
+// apiMe answers GET /api/v1/me: whose token this is.
+func (a *App) apiMe(w http.ResponseWriter, r *http.Request) {
+	u := auth.CurrentUser(r.Context())
+	api.JSON(w, http.StatusOK, map[string]any{"id": u.ID, "email": u.Email})
+}
+
+// apiFile is one file in the API's list.
+type apiFile struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Type      string    `json:"type"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// apiFiles answers GET /api/v1/files: the files of the token's account,
+// the same ones its files page lists.
+func (a *App) apiFiles(w http.ResponseWriter, r *http.Request) {
+	list, err := a.Files.FilesOf(r.Context(), auth.CurrentUser(r.Context()).ID, KindFile, 100, 0)
+	if err != nil {
+		a.Log.Error("listing files for the API failed", "error", err.Error())
+		api.Error(w, r, http.StatusInternalServerError, "internal", "Something went wrong on our side.")
+		return
+	}
+	out := make([]apiFile, len(list))
+	for i, f := range list {
+		out[i] = apiFile{ID: f.ID, Name: f.Name, Type: f.ContentType, Size: f.Size, CreatedAt: f.CreatedAt}
+	}
+	api.JSON(w, http.StatusOK, api.NewPage(out, ""))
+}
+[[%end%]]
+-- internal/site/home.templ dashboard --
+import (
+	"github.com/freddiehdxd/keel/admin"
+[[%if .api%]]	"github.com/freddiehdxd/keel/apiweb"
+[[%end%]]	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/i18n"
+[[%if .cookies%]]	"github.com/freddiehdxd/keel/legal"
+[[%end%]][[%if .payments%]]	"github.com/freddiehdxd/keel/paymentsweb"
+[[%end%]]	"github.com/freddiehdxd/keel/storageweb"
+	"github.com/freddiehdxd/keel/ui"
+)
+
+// layout is the whole document: Keel's base page with the site's frame
+[[%if .cookies%]]// around the content. The cookie banner comes first so a keyboard reaches
+// it first; the bar that shows while an admin uses the site as someone else
+[[%else%]]// around the content. The bar that shows while an admin uses the site as someone else
+[[%end%]]// is above everything else on the page.
+templ layout(p ui.Page, f frameData, content templ.Component) {
+	@ui.Base(p) {
+[[%if .cookies%]]		@f.Banner
+[[%end%]]		@admin.ActingBar(f.Acting)
+		if f.Workspace != nil {
+
+-- internal/site/home.templ dashboard --
+					@content
+				}
+[[%if .cookies%]]				<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
+					@legal.SettingsLink()
+				</div>
+[[%end%]]			</div>
+		}
+
+-- internal/site/home.templ dashboard --
+				{ ui.T(ctx, "site.nav.account") }
+			}
+[[%if .payments%]]			@ui.MenuLink(i18n.Path(ctx, "/billing")) {
+				{ ui.T(ctx, "site.nav.billing") }
+			}
+[[%end%]][[%if .api%]]			@ui.MenuLink(i18n.Path(ctx, apiweb.DefaultPath)) {
+				{ ui.T(ctx, "site.nav.tokens") }
+			}
+[[%end%]]			if user.Role == auth.RoleAdmin {
+				@ui.MenuLink("/admin") {
+
+-- internal/site/home.templ dashboard --
+						{ ui.T(ctx, "site.home.free") } @glyph("arrow")
+					}
+[[%if .payments%]]				}
+				@ui.LinkButton(i18n.Path(ctx, "/pricing"), ui.ButtonSecondary, false) {
+					{ ui.T(ctx, "site.nav.pricing") }
+[[%end%]]				}
+			</div>
+
+-- internal/site/home.templ dashboard --
+			<p>Keep images and documents in Files. Add a clip to Videos and Keel will create a poster and prepare it for playback. You can close the page while it processes.</p>
+			<h2 class="text-xl font-semibold text-ink">Control your account</h2>
+[[%if .api%]]			<p>Review signed-in devices, end sessions and set up two-step login in your account settings. For tools that use the API, you can create a separate access token and revoke it at any time.</p>
+[[%else%]]			<p>Review signed-in devices, end sessions and set up two-step login in your account settings.</p>
+[[%end%]]		</div>
+		<div>
+
+-- internal/site/home.templ dashboard --
+		</div>
+	</article>
+[[%if .payments%]]}
+
+// pricingPage is the site's pricing page. The cards come from Keel and
+// follow the catalog in site.go; the words around them are the site's.
+templ pricingPage(p paymentsweb.PricingProps) {
+	<div class="plans mx-auto flex max-w-4xl flex-col gap-8">
+		@ui.PageHeader("Pricing", "Start with a free workspace. Upgrade for longer videos.")
+		<div class="plan-options">
+			<section class="free-plan rounded-card border border-line bg-surface-raised shadow-card">
+				<div class="flex flex-col gap-2">
+					<h3>Free</h3>
+					<p class="text-sm text-ink-muted">For personal projects.</p>
+				</div>
+				<p class="text-4xl font-semibold tracking-tight">$0</p>
+				if p.LoggedIn {
+					@ui.LinkButton(i18n.Path(ctx, "/members"), ui.ButtonSecondary, true) {
+						{ ui.T(ctx, "site.nav.open") }
+					}
+				} else {
+					@ui.LinkButton(i18n.Path(ctx, "/signup"), ui.ButtonPrimary, true) {
+						{ ui.T(ctx, "site.home.free") }
+					}
+				}
+				<ul class="flex flex-col gap-2 text-sm">
+					for _, item := range []string{"Project dashboard","Private file storage","Videos up to 30 minutes","Browser playback"[[%if .api%]],"Personal API tokens"[[%end%]]} {
+						<li class="flex items-center gap-2"><span class="text-success">@ui.Icon(ui.IconCheck)</span> { item }</li>
+					}
+				</ul>
+			</section>
+			@paymentsweb.Pricing(p)
+		</div>
+		<p class="text-sm text-ink-muted">
+			Stripe handles payments. See the
+			<a href={ templ.URL(i18n.Path(ctx, "/refunds")) } class="font-medium text-link underline-offset-4 hover:underline">refund policy</a>.
+		</p>
+	</div>
+[[%end%]]}
+
+
+-- internal/site/integration_test.go --
+	form(h, "/admin/settings", boss, "site.name=Harbor+Lights")
+
+[[%if .api%]]	// Using the site as a member: the bar shows, and no access token can
+	// be made on the member's behalf.
+[[%end%]]	rec = form(h, "/admin/users/"+itoa(memberID)+"/actions/act-as", boss, "input-act-as=Ticket+7")
+	cookies := boss
+
+-- internal/site/integration_test.go --
+	if body := send(h, "GET", "/", cookies, "", nil).Body.String(); !strings.Contains(body, "You are using the site as") || !strings.Contains(body, "Ticket 7") {
+		t.Error("the acting bar is not shown on the site's pages")
+[[%if .api%]]	}
+	if rec := send(h, "GET", "/account/tokens", cookies, "", nil); rec.Code != http.StatusForbidden {
+		t.Errorf("the token page while acting: status %d", rec.Code)
+[[%end%]]	}
+	if rec := send(h, "GET", "/admin", cookies, "", nil); rec.Code != http.StatusNotFound {
+
+-- internal/site/integration_test.go --
+		t.Error("the log-in page under /es/ is not in Spanish")
+	}
+[[%if .api%]]	// The admin panel and the API have no language versions.
+	if rec := do(h, "GET", "/es/api/v1/me", nil); rec.Code == 200 {
+		t.Error("the API answers under a language prefix")
+	}
+[[%end%]]	// The sitemap lists both languages.
+	if body := do(h, "GET", "/sitemap.xml", nil).Body.String(); !strings.Contains(body, "/es/about") || !strings.Contains(body, "/about") {
+
+-- internal/site/integration_test.go --
+}
+
+[[%if .cookies%]]func TestLegalPagesAndTheCookieBanner(t *testing.T) {
+	app, h := newApp(t)
+[[%else%]]func TestLegalPages(t *testing.T) {
+	_, h := newApp(t)
+[[%end%]][[%if .payments%]]	for path, want := range map[string]string{"/terms": "Terms of service", "/privacy": "Privacy policy", "/refunds": "Refund policy"} {
+[[%else%]]	for path, want := range map[string]string{"/terms": "Terms of service", "/privacy": "Privacy policy"} {
+[[%end%]]		rec := do(h, "GET", path, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) || !strings.Contains(rec.Body.String(), "Last updated") {
+			t.Errorf("%s: status %d", path, rec.Code)
+		}
+[[%if .cookies%]]	}
+	body := do(h, "GET", "/", nil).Body.String()
+	for _, want := range []string{"<keel-consent", app.Assets.Path("js/consent.js"), `href="/privacy"`, `href="/terms"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the home page lacks %q", want)
+		}
+	}
+	if rec := do(h, "GET", app.Assets.Path("js/consent.js"), nil); rec.Code != 200 {
+		t.Errorf("the banner's script: status %d", rec.Code)
+[[%end%]][[%if .api%]]	}
+}
+
+func TestTheJSONAPI(t *testing.T) {
+	app, h := newApp(t)
+	cookie, id := login(t, app, "dev@example.com")
+	ctx := context.Background()
+	read, _, err := app.Tokens.Create(ctx, id, "reader", []string{site.ScopeFilesRead}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bearer := func(token string) map[string]string { return map[string]string{"Authorization": "Bearer " + token} }
+
+	rec := do(h, "GET", "/api/v1/me", bearer(read.Reveal()))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"email":"dev@example.com"`) || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("/api/v1/me: status %d %s", rec.Code, rec.Body.String())
+	}
+	// No token, a wrong token and a browser session all get the same 401,
+	// as JSON.
+	for name, headers := range map[string]map[string]string{"none": nil, "wrong": bearer("kpat_nope"), "cookie": {"Cookie": cookie}} {
+		rec := do(h, "GET", "/api/v1/me", headers)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"error"`) {
+			t.Errorf("%s: status %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	// The same files the files page lists.
+	upload(t, h, cookie, site.KindFile, "notes.png", testPNG(8, 8))
+	rec = do(h, "GET", "/api/v1/files", bearer(read.Reveal()))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"notes.png"`) {
+		t.Errorf("/api/v1/files: status %d %s", rec.Code, rec.Body.String())
+	}
+	// A token without the scope cannot start an upload.
+	req := httptest.NewRequest("POST", "/api/v1/uploads", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+read.Reveal())
+	req.Header.Set("Content-Type", "application/json")
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	if out.Code != http.StatusForbidden {
+		t.Errorf("an upload with a read-only token: status %d %s", out.Code, out.Body.String())
+	}
+	// An address that does not exist is answered as JSON too.
+	if rec := do(h, "GET", "/api/v1/nothing", bearer(read.Reveal())); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Errorf("an unknown API address: status %d %s", rec.Code, rec.Body.String())
+	}
+	// The page where tokens are managed.
+	if rec := send(h, "GET", "/account/tokens", cookie, "", nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "reader") {
+		t.Errorf("the token page: status %d", rec.Code)
+[[%end%]]	}
+}
+
+-- internal/site/integration_test.go --
+// authMeta is what tests say about the request behind an account action.
+var authMeta = auth.Meta{IP: "127.0.0.1"}
+[[%if .api%]]
+func TestMaintenanceModeCoversTheAPI(t *testing.T) {
+	app, h := newApp(t)
+	_, id := login(t, app, "dev@example.com")
+	ctx := context.Background()
+	token, _, err := app.Tokens.Create(ctx, id, "reader", []string{site.ScopeFilesRead}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Authorization": "Bearer " + token.Reveal()}
+	if rec := do(h, "GET", "/api/v1/me", headers); rec.Code != 200 {
+		t.Fatalf("before maintenance: status %d", rec.Code)
+	}
+	if err := app.Settings.SetBool(ctx, "maintenance", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, "GET", "/api/v1/me", headers)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"error"`) || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("the API during maintenance: status %d %s", rec.Code, rec.Body.String())
+	}
+}
+[[%end%]]
+-- internal/site/legal.templ --
+		<h2>What you upload</h2>
+		<p>[That members keep the rights to what they upload, what permission they give you so the site can store and show it, and that you may remove what breaks these terms.]</p>
+[[%if .payments%]]		<h2>Paid plans</h2>
+		<p>[What is sold, how it renews, how to cancel, and where the refund policy is.]</p>
+[[%end%]]		<h2>If something goes wrong</h2>
+		<p>[What you are and are not responsible for, which country's law applies, and how the terms can change.]</p>
+
+-- internal/site/legal.templ --
+			Your email address and a hash of your password, which cannot be turned back into the password. The files you upload.
+			A record of logins and of changes to your account (when, from which internet address and which browser), kept for a year.
+[[%if .payments%]]			A record of the emails we sent you (to whom and the subject line, never the text), kept for thirty days. If you buy something, what you bought and when; card details go to our payment provider and never reach our servers.
+[[%else%]]			A record of the emails we sent you (to whom and the subject line, never the text), kept for thirty days.
+[[%end%]]		</p>
+		<h2>Cookies</h2>
+		<p>
+[[%if .cookies%]]			One cookie keeps you logged in and one remembers the browser you log in from. One remembers your choice of language if you make one, and one remembers what you answered when asked about optional cookies.
+			[List any optional cookies your site sets, such as analytics, and who receives the data. This starter sets none.]
+[[%else%]]			One cookie keeps you logged in and one remembers the browser you log in from. One remembers your choice of language if you make one.
+[[%end%]]		</p>
+		<h2>Who else sees your data</h2>
+[[%if .payments%]]		<p>[The companies that process data for you: hosting, file storage, email delivery, payments. Name each and say where they are.]</p>
+[[%else%]]		<p>[The companies that process data for you: hosting, file storage, email delivery. Name each and say where they are.]</p>
+[[%end%]]		<h2>Your choices</h2>
+		<p>You can change your email address and password, see and end your sessions, and delete your account with everything in it from your account page. [How to ask for a copy of your data, and how to complain to the authority in your country.]</p>
+	}
+}
+[[%if .payments%]]
+// refundsPage is the refund policy.
+templ refundsPage() {
+	@legalFrame("Refund policy", "When you can get your money back, and how to ask.") {
+		<p>[How long after paying a refund can be asked for, and for which purchases.]</p>
+		<h2>How to ask</h2>
+		<p>[The email address or form to use, and what to include: the account's email address and the date of the payment.]</p>
+		<h2>What happens next</h2>
+		<p>[How quickly you answer, how the money is returned, and that access to the paid plan ends when a refund is made.]</p>
+	}
+}
+[[%end%]]
+-- internal/site/messages.go dashboard --
+		"site.home.activity":  "Compare daily activity, check upload trends and export your numbers.",
+		"site.nav.about":      "About",
+[[%if .payments%]]		"site.nav.pricing":    "Pricing",
+[[%end%]]		"site.nav.files":      "Files",
+		"site.nav.videos":     "Videos",
+		"site.nav.login":      "Log in",
+		"site.nav.signup":     "Create account",
+		"site.nav.account":    "Your account",
+[[%if .payments%]]		"site.nav.billing":    "Billing",
+[[%end%]][[%if .api%]]		"site.nav.tokens":     "Access tokens",
+[[%end%]]		"site.nav.admin":      "Admin",
+		"site.nav.logout":     "Log out",
+		"site.nav.terms":      "Terms",
+		"site.nav.privacy":    "Privacy",
+[[%if .payments%]]		"site.nav.refunds":    "Refunds",
+[[%end%]]		"site.menu.label":     "Account menu",
+		"site.footer.site":    "Site",
+
+-- internal/site/messages.go dashboard --
+		"site.home.activity":  "Compara la actividad diaria, revisa las subidas y exporta tus datos.",
+		"site.nav.about":      "Acerca de",
+[[%if .payments%]]		"site.nav.pricing":    "Precios",
+[[%end%]]		"site.nav.files":      "Archivos",
+		"site.nav.videos":     "Videos",
+		"site.nav.login":      "Iniciar sesión",
+		"site.nav.signup":     "Crear cuenta",
+		"site.nav.account":    "Tu cuenta",
+[[%if .payments%]]		"site.nav.billing":    "Facturación",
+[[%end%]][[%if .api%]]		"site.nav.tokens":     "Tokens de acceso",
+[[%end%]]		"site.nav.admin":      "Administración",
+		"site.nav.logout":     "Cerrar sesión",
+		"site.nav.terms":      "Términos",
+		"site.nav.privacy":    "Privacidad",
+[[%if .payments%]]		"site.nav.refunds":    "Reembolsos",
+[[%end%]]		"site.menu.label":     "Menú de la cuenta",
+		"site.footer.site":    "Sitio",
+
+-- internal/site/site.go --
+
+	"github.com/freddiehdxd/keel/admin"
+[[%if .api%]]	"github.com/freddiehdxd/keel/api"
+	"github.com/freddiehdxd/keel/apiweb"
+[[%end%]]	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/authweb"
+
+-- internal/site/site.go --
+	"github.com/freddiehdxd/keel/jobs"
+	"github.com/freddiehdxd/keel/kredis"
+[[%if .cookies%]]	"github.com/freddiehdxd/keel/legal"
+[[%end%]]	"github.com/freddiehdxd/keel/mail"
+	"github.com/freddiehdxd/keel/mail/outbox"
+	"github.com/freddiehdxd/keel/media"
+	"github.com/freddiehdxd/keel/ops"
+[[%if .payments%]]	"github.com/freddiehdxd/keel/payments"
+	"github.com/freddiehdxd/keel/payments/stripe"
+	"github.com/freddiehdxd/keel/paymentsweb"
+[[%end%]]	"github.com/freddiehdxd/keel/ratelimit"
+	"github.com/freddiehdxd/keel/seo"
+
+-- internal/site/site.go --
+		settings.Migrations,
+		admin.Migrations,
+[[%if .api%]]		api.Migrations,
+[[%end%]]		ops.Migrations,
+[[%if .payments%]]		payments.Migrations,
+[[%end%]]		{Name: "site", FS: migrations.FS},
+	}
+
+-- internal/site/site.go --
+	// MetricsToken lets another machine read /metrics.
+	MetricsToken config.Secret
+[[%if .payments%]]	// Stripe is nil on a site that takes no card payments.
+	Stripe *stripe.Config
+	// StripePrices are Stripe's ids for the recurring prices, by the
+	// site's own price id.
+	StripePrices map[string]string
+[[%end%]]	ReloadFile   string
+}
+
+-- internal/site/site.go --
+	cfg.Backups = ops.LoadBackupConfig(l)
+	cfg.MetricsToken = ops.LoadMetricsToken(l)
+[[%if .payments%]]	cfg.Stripe = stripe.LoadConfig(l)
+	// A recurring price needs Stripe's id for it (price_...). Without one
+	// the price is simply shown as not on sale.
+	cfg.StripePrices = map[string]string{
+		PriceProMonthly: l.String("STRIPE_PRICE_PRO_MONTHLY", config.Optional()),
+		PriceProYearly:  l.String("STRIPE_PRICE_PRO_YEARLY", config.Optional()),
+	}
+[[%end%]]	cfg.Turnstile = cloudflare.LoadTurnstileConfig(l, cfg.Env)
+	cfg.Google = auth.LoadGoogleConfig(l)
+
+-- internal/site/site.go dashboard --
+	// Media says where ffmpeg is, for the video job.
+	Media media.Options
+[[%if .payments%]]	// VideoMax is the free video limit. Zero means 30 minutes. Pro doubles it.
+[[%else%]]	// VideoMax is the video limit. Zero means 30 minutes.
+[[%end%]]	VideoMax time.Duration
+	// Settings holds what an admin changes while the site runs.
+	Settings *settings.Store
+	// Langs is the languages the site is offered in.
+	Langs *i18n.Bundle
+[[%if .cookies%]]	// Consents is the cookie banner and what each visitor answered.
+	Consents *legal.Consents
+[[%end%]][[%if .api%]]	// Tokens are the personal access tokens of the JSON API.
+	Tokens *api.Service
+[[%end%]]	// Admin is the admin panel.
+	Admin *admin.Admin
+
+-- internal/site/site.go --
+	// Backups makes and checks database backups; nil when they are off.
+	Backups *ops.Backups
+[[%if .payments%]]	// Pay is what the site sells and what each account is entitled to.
+	Pay *payments.Service
+[[%end%]]	// metricsToken lets another machine read /metrics.
+	metricsToken config.Secret
+
+-- internal/site/site.go --
+	// MetricsToken lets another machine read /metrics.
+	MetricsToken config.Secret
+[[%if .payments%]]	// Providers are the ways the site takes money: Stripe, when it is set
+	// up. StripePrices are Stripe's ids for the recurring prices.
+	Providers    []payments.Provider
+	StripePrices map[string]string
+[[%end%]]}
+
+
+-- internal/site/site.go --
+	if p.Redis, err = kredis.Open(ctx, cfg.Redis); err != nil {
+		return nil, err
+[[%if .payments%]]	}
+
+	// Card payments through Stripe, when its key is set.
+	if cfg.Stripe != nil {
+		card, err := stripe.New(cfg.Stripe, cfg.Env, log)
+		if err != nil {
+			return nil, err
+		}
+		p.Providers, p.StripePrices = []payments.Provider{card}, cfg.StripePrices
+[[%end%]]	}
+
+
+-- internal/site/site.go --
+// and the token page's copy button.
+func KeelAssets() []fs.FS {
+	return []fs.FS{ui.Assets, storageweb.Assets[[%if .cookies%]], legal.Assets[[%end%]][[%if .api%]], apiweb.Assets[[%end%]]}
+}
+
+
+-- internal/site/site.go --
+		Names:     map[string]string{"en": "English", "es": "Español"},
+		Locales:   map[string]string{"en": Locale, "es": "es_MX"},
+		Skip:      []string{"/admin", [[%if .api%]]"/api/", [[%end%]]storageweb.DefaultPath, storage.DiskPath[[%if .cookies%]], legal.DefaultPath[[%end%]][[%if .payments%]], paymentsweb.WebhookPrefix[[%end%]]},
+		Secure:    p.Site.Secure(),
+[[%if .cookies%]]	})
+
+	// The cookie banner. This site sets no optional cookies of its own; the
+	// one category shows how a site that adds analytics would ask.
+	a.Consents = legal.New(legal.Options{
+		Categories: []legal.Category{legal.Analytics},
+		Secure:     p.Site.Secure(),
+		Assets:     a.Assets,
+		PolicyHref: "/privacy",
+		Endpoint:   legal.DefaultPath,
+[[%end%]]	})
+
+
+-- internal/site/site.go dashboard --
+	a.Auth.OnDelete(deleteVideosOf)
+
+[[%if .payments%]]	// What the site sells. The rest of the site asks one question of it:
+	// a.Pay.Entitled(ctx, userID, "pro").
+	a.Pay = payments.New(a.Pool, a.Log, payments.Options{Providers: p.Providers, Plans: Plans(p.StripePrices)})
+	// Deleting an account ends its subscriptions and removes its records;
+	// the payments themselves are kept, without the account, for the books.
+	a.Auth.OnDelete(a.Pay.DeleteOwner)
+
+[[%end%]][[%if .api%]]	// Personal access tokens for the JSON API.
+	a.Tokens = api.New(a.Pool, a.Log, api.Options{Scopes: []api.Scope{
+		{Name: ScopeFilesRead, Description: "See your files"},
+		{Name: ScopeFilesWrite, Description: "Add files"},
+	}})
+
+[[%end%]]	a.registerJobs()
+	a.buildAdmin()
+	return a, nil
+[[%if .payments%]]}
+
+// The site's own ids for what it sells.
+const (
+	// PlanPro is the one paid plan; it grants "pro".
+	PlanPro = "pro"
+	// PriceProMonthly and PriceProYearly are subscriptions.
+	PriceProMonthly = "pro-monthly"
+	PriceProYearly  = "pro-yearly"
+	// PricePro30Days is thirty days of access, paid once. It does not renew
+	// by itself; the member is reminded before it runs out.
+	PricePro30Days = "pro-30d"
+)
+
+// Plans is the site's catalog: what it sells and for how much. stripePrices
+// holds Stripe's ids for the recurring prices. Change this function to
+// change what the site sells; the pricing and billing pages follow.
+func Plans(stripePrices map[string]string) []payments.Plan {
+	return []payments.Plan{{
+		ID:          PlanPro,
+		Name:        "Pro",
+		Description: "For people who use this every day.",
+		Features:    []string{"Everything in the free plan", "Longer videos (60 minutes instead of 30)", "Help by email within a day"},
+		Grants:      []string{PlanPro},
+		Prices: []payments.Price{
+			{ID: PriceProMonthly, Amount: 900, Currency: "usd", Every: payments.Month, Refs: map[string]string{stripe.Name: stripePrices[PriceProMonthly]}},
+			{ID: PriceProYearly, Amount: 9000, Currency: "usd", Every: payments.Year, Refs: map[string]string{stripe.Name: stripePrices[PriceProYearly]}},
+			{ID: PricePro30Days, Amount: 1200, Currency: "usd", Period: 30 * 24 * time.Hour},
+		},
+	}}
+}
+
+// billing is how the billing screens, the receipts and the renewal
+// reminders are set up; the routes and the daily reminder job share it.
+func (a *App) billing() paymentsweb.Config {
+	return paymentsweb.Config{
+		Payments: a.Pay, Limiter: a.Limiter, Log: a.Log, Page: a.page, Layout: a.frame,
+		Sender: a.Mail, SiteName: Name, Site: a.Site,
+		// Receipts and reminders go to the account's address as it is now.
+		Email: func(ctx context.Context, userID int64) (string, error) {
+			u, err := a.Auth.UserByID(ctx, userID)
+			if errors.Is(err, auth.ErrUserNotFound) {
+				return "", nil
+			}
+			if err != nil {
+				return "", err
+			}
+			return u.Email, nil
+		},
+	}
+[[%end%]]}
+[[%if .api%]]
+// The things an access token can be allowed to do.
+const (
+	ScopeFilesRead  = "files:read"
+	ScopeFilesWrite = "files:write"
+)
+[[%end%]]
+// routePattern names a request's route for the metrics and the alerts: the
+
+-- internal/site/site.go dashboard --
+	a.Admin.AddStandard(admin.Standard{
+		DashboardView: a.adminDashboard,
+[[%if .payments%]]		Jobs:          a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings, Payments: a.Pay,
+[[%else%]]		Jobs:          a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings,
+[[%end%]]		Editable: []admin.Setting{
+			{Key: SettingSiteName, Label: "Site name", Default: Name, Hint: "Shown at the top of every page."},
+
+-- internal/site/site.go --
+	// Make a poster and a web-ready copy of an uploaded video.
+	q.Register(jobVideo, a.processVideo, jobs.Kind{Queue: queueMedia, Timeout: 30 * time.Minute, MaxAttempts: 3})
+[[%if .api%]]
+	// Remove access tokens that were revoked or ran out a month ago.
+	q.Register("api.cleanup", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Tokens.Cleanup(ctx)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("token-cleanup", jobs.Daily(3, 45), "api.cleanup", nil)
+[[%end%]][[%if .payments%]]
+	// Remind members whose thirty days are about to run out, once a day,
+	// and forget payment events the provider will not send again.
+	q.Register("payments.reminders", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := paymentsweb.SendReminders(ctx, a.billing())
+		return err
+	}, jobs.Kind{MaxAttempts: 1})
+	q.Schedule("renewal-reminders", jobs.Daily(9, 0), "payments.reminders", nil)
+	q.Register("payments.prune-events", func(ctx context.Context, _ *jobs.Job) error {
+		_, err := a.Pay.PruneEvents(ctx, 30*24*time.Hour)
+		return err
+	}, jobs.Kind{MaxAttempts: 2})
+	q.Schedule("payment-event-cleanup", jobs.Daily(4, 0), "payments.prune-events", nil)
+[[%end%]]
+	// Database backups, when they are switched on: one a night, a restore
+
+-- internal/site/site.go --
+		// address, so everything after it sees the plain path.
+		a.Langs.Localize,
+[[%if .api%]]		// Refusals under /api/ are answered as JSON, the rest as pages.
+		web.Errors(api.ErrorPages("/api/", ui.ErrorPages(a.page))),
+[[%else%]]		web.Errors(ui.ErrorPages(a.page)),
+[[%end%]]		web.RequestID,
+		web.ClientIP,
+
+-- internal/site/site.go --
+		web.RequireHost(a.Site, a.Env, "/healthz", "/readyz", "/metrics"),
+		web.Flash(a.Site.Secure()),
+[[%if .cookies%]]		a.Consents.Middleware,
+[[%end%]]	)
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) { web.Error(w, r, http.StatusNotFound) })
+
+-- internal/site/site.go --
+				return u != nil && u.Role == auth.RoleAdmin
+			},
+[[%if .payments%]]			// Payment webhooks stay up too: the provider must be heard.
+			Exempt: []string{"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev", "/webhooks"},
+[[%else%]]			Exempt: []string{"/login", "/logout", "/account/confirm", "/account/two-factor", a.Admin.Path(), "/auth/google", "/dev"},
+[[%end%]]		}))
+
+		r.Get("/", a.home)
+		r.Get("/about", a.about)
+[[%if .payments%]]		r.Get("/pricing", a.pricing)
+[[%end%]]		r.Get("/terms", a.legalPage("terms"))
+		r.Get("/privacy", a.legalPage("privacy"))
+[[%if .payments%]]		r.Get("/refunds", a.legalPage("refunds"))
+[[%end%]]		r.Get("/fragments/greeting", a.greeting)
+		r.With(a.Auth.RequireLogin(authweb.LoginPath)).Get("/members", a.members)
+
+-- internal/site/site.go --
+		// files page.
+		storageweb.Mount(r, storageweb.Config{Files: a.Files, Limiter: a.Limiter, Log: a.Log})
+[[%if .payments%]]		// Billing: checkout, the billing page, the provider's portal and
+		// the provider's webhooks.
+		paymentsweb.Mount(r, a.billing())
+[[%end%]][[%if .api%]]		// The page where a member makes and revokes access tokens.
+		apiweb.Mount(r, apiweb.Config{Tokens: a.Tokens, Auth: a.Auth, Limiter: a.Limiter, SiteName: Name, Page: a.page, Layout: a.frame, Log: a.Log})
+[[%end%]]		// The admin panel. It protects itself: admins only, two-step login,
+		// a recent login, and an audit record of every change.
+
+-- internal/site/site.go dashboard --
+	}
+	links := []ui.NavItem{
+[[%if .payments%]]		link("site.nav.home", "/"), link("site.nav.about", "/about"), link("site.nav.pricing", "/pricing"),
+[[%else%]]		link("site.nav.home", "/"), link("site.nav.about", "/about"),
+[[%end%]]	}
+	user := auth.CurrentUser(ctx)
+	account := []ui.NavItem{link("site.nav.login", "/login"), link("site.nav.signup", "/signup")}
+	if user != nil {
+		account = []ui.NavItem{link("site.nav.account", "/account")[[%if .payments%]], link("site.nav.billing", "/billing")[[%end%]][[%if .api%]], link("site.nav.tokens", apiweb.DefaultPath)[[%end%]]}
+	}
+[[%if .payments%]]	legalLinks := []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy"), link("site.nav.refunds", "/refunds")}
+[[%else%]]	legalLinks := []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy")}
+[[%end%]]	shell := ui.ShellProps{
+		Navbar: ui.NavbarProps{Brand: a.Settings.String(ctx, SettingSiteName, Name), BrandHref: i18n.Path(ctx, "/"), Links: links, End: navEnd(user)},
+
+-- internal/site/site.go dashboard --
+	return layout(p, frameData{
+		Workspace: a.workspace(ctx, r.URL.Path, user), Shell: shell, Legal: legalLinks,
+[[%if .cookies%]]		Banner: a.Consents.Banner(), Acting: a.Admin.Acting(ctx),
+[[%else%]]		Acting: a.Admin.Acting(ctx),
+[[%end%]]	}, content)
+}
+
+-- internal/site/site.go --
+	// Shell is the navigation and the footer.
+	Shell ui.ShellProps
+[[%if .cookies%]]	// Banner is the cookie banner.
+	Banner templ.Component
+[[%end%]]	// Acting is set while an admin uses the site as this account.
+	Acting admin.ActingInfo
+
+-- internal/site/videos.go dashboard --
+// Limits on what the video job will process. They are this site's choice.
+const (
+[[%if .payments%]]	// Pro doubles the free plan's duration. Both share the same size cap.
+[[%end%]]	defaultVideoMax = 30 * time.Minute
+	maxVideoSide    = 4096
+	// maxCopyBytes stops a copy that grows beyond what an upload may be.
+	maxCopyBytes = 2 << 30
+)
+[[%if .payments%]]
+// videoMax checks the owner's current access once per processing attempt.
+func (a *App) videoMax(ctx context.Context, owner int64) (time.Duration, error) {
+	pro, err := a.Pay.Entitled(ctx, owner, PlanPro)
+	if err != nil {
+		return 0, err
+	}
+	limit := a.VideoMax
+	if limit <= 0 {
+		limit = defaultVideoMax
+	}
+	if pro {
+		limit *= 2
+	}
+	return limit, nil
+}
+[[%end%]]
+// videoJob is the payload of the video job.
+
+-- internal/site/videos.go dashboard --
+	}
+
+[[%if .payments%]]	limit, err := a.videoMax(ctx, f.Owner)
+	if err != nil {
+		return err
+[[%else%]]	limit := a.VideoMax
+	if limit <= 0 {
+		limit = defaultVideoMax
+[[%end%]]	}
+	tooLong := func() error {
+
+-- internal/site/videos_test.go dashboard --
+}
+
+[[%if .payments%]]func TestVideoDurationFollowsOwnersCurrentPlan(t *testing.T) {
+[[%else%]]func TestVideoDurationLimit(t *testing.T) {
+[[%end%]]	data := sampleVideo(t) // two seconds
+	app, h := newApp(t)
+	app.VideoMax = 1500 * time.Millisecond
+	free, _ := login(t, app, "free@example.com")
+[[%if .payments%]]	pro, owner := login(t, app, "pro@example.com")
+	if err := app.Pay.Grant(t.Context(), owner, site.PlanPro, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+[[%end%]]	freeID := upload(t, h, free, site.KindVideo, "free.mp4", data)
+[[%if .payments%]]	proID := upload(t, h, pro, site.KindVideo, "pro.mp4", data)
+[[%end%]]	runJobs(t, app)
+	if status, problem := videoStatus(t, app, freeID); status != "failed" || !strings.Contains(problem, "at most") {
+		t.Fatalf("free: %s (%s)", status, problem)
+[[%if .payments%]]	}
+	if status, problem := videoStatus(t, app, proID); status != "ready" {
+		t.Fatalf("Pro: %s (%s)", status, problem)
+	}
+	// The Pro limit is still enforced. Scale it down to avoid manufacturing
+	// an hour of footage in a test.
+	app.VideoMax = 750 * time.Millisecond
+	longID := upload(t, h, pro, site.KindVideo, "long.mp4", data)
+	runJobs(t, app)
+	if status, problem := videoStatus(t, app, longID); status != "failed" || !strings.Contains(problem, "1.5s") {
+		t.Fatalf("over Pro limit: %s (%s)", status, problem)
+[[%end%]]	}
+}
+
+-- internal/site/workspace.go dashboard --
+
+	"github.com/a-h/templ"
+[[%if .api%]]	"github.com/freddiehdxd/keel/apiweb"
+[[%end%]]	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/i18n"
+
+-- internal/site/workspace.go dashboard --
+		w.Role = ui.T(ctx, "site.nav.admin")
+	}
+[[%if .api%]]	if strings.HasPrefix(path, "/account/") && path != apiweb.DefaultPath {
+[[%else%]]	if strings.HasPrefix(path, "/account/") {
+[[%end%]]		path = "/account"
+	}
+
+-- internal/site/workspace.go dashboard --
+	}
+	w.Tools = []workspaceLink{link("overview", "/members", "grid"), link("projects", "/projects", "layers"), link("activity", "/activity", "pulse"), link("files", "/files", "folder"), link("videos", "/videos", "video")}
+	w.Settings = []workspaceLink{link("account", "/account", "user")[[%if .payments%]], link("billing", "/billing", "card")[[%end%]][[%if .api%]], link("tokens", apiweb.DefaultPath, "code")[[%end%]]}
+	for _, l := range w.Tools {
+		if l.Current {
+
+-- internal/site/workspace.go dashboard --
+	case "videos":
+		return glyph("video")
+[[%if .payments%]]	case "payments":
+		return glyph("card")
+	case "subscriptions":
+		return glyph("repeat")
+[[%end%]]	case "jobs":
+		return glyph("code")
+
+-- internal/site/workspace.templ dashboard --
+import (
+	"github.com/freddiehdxd/keel/i18n"
+[[%if .cookies%]]	"github.com/freddiehdxd/keel/legal"
+[[%end%]]	"github.com/freddiehdxd/keel/ui"
+)
+
+-- internal/site/workspace.templ dashboard --
+					<a href={ templ.URL(item.Href) }>{ item.Label }</a>
+				}
+[[%if .cookies%]]				@legal.SettingsLink()
+[[%end%]]			</footer>
+		</div>
+
+-- internal/site/workspace_test.go dashboard --
+	const font = `<link rel="preload" href="/static/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin="anonymous"`
+	for _, path := range []string{
+		"/", "/about"[[%if .payments%]], "/pricing"[[%end%]], "/privacy", "/terms"[[%if .payments%]], "/refunds"[[%end%]],
+		"/members", "/projects", "/activity", "/files", "/videos", "/account"[[%if .payments%]], "/billing"[[%end%]][[%if .api%]], "/account/tokens"[[%end%]],
+		"/admin", "/admin/users", "/admin/security-events", "/admin/uploads", "/admin/videos",
+[[%if .payments%]]		"/admin/payments", "/admin/subscriptions", "/admin/jobs", "/admin/email", "/admin/audit", "/admin/settings",
+[[%else%]]		"/admin/jobs", "/admin/email", "/admin/audit", "/admin/settings",
+[[%end%]]	} {
+		rec := send(h, "GET", path, cookie, "", nil)
+
+-- internal/site/workspace_test.go dashboard --
+	for route, equivalent := range map[string]string{
+		"/admin": "/members", "/admin/users": "/account", "/admin/uploads": "/files",
+[[%if .payments%]]		"/admin/videos": "/videos", "/admin/payments": "/billing",
+[[%else%]]		"/admin/videos": "/videos",
+[[%end%]]	} {
+		if admin[route] == "" || admin[route] != members[equivalent] {
+
+-- internal/site/workspace_test.go dashboard --
+	}
+	seen := map[string]string{}
+[[%if .payments%]]	for _, route := range []string{"/admin", "/admin/users", "/admin/uploads", "/admin/videos", "/admin/payments", "/admin/subscriptions", "/admin/security-events", "/admin/audit", "/admin/jobs", "/admin/email", "/admin/settings"} {
+[[%else%]]	for _, route := range []string{"/admin", "/admin/users", "/admin/uploads", "/admin/videos", "/admin/security-events", "/admin/audit", "/admin/jobs", "/admin/email", "/admin/settings"} {
+[[%end%]]		path := admin[route]
+		if path == "" {
+
+-- README.md dashboard --
+`go run ./cmd/dev starter --blank --with admin,uploads <folder>`.
+
+[[%if .payments%]]It comes with accounts (sign-up, log in, two-step login, Google), a pricing
+page with Stripe checkout and a billing page, file and video uploads that go
+[[%else%]]It comes with accounts (sign-up, log in, two-step login, Google),
+file and video uploads that go
+[[%end%]]straight to storage, background jobs, an admin panel[[%if .api%]], a JSON API with access
+tokens[[%end%]], English and Spanish, [[%if .cookies%]]a cookie banner, [[%end%]]legal page templates, backups,
+alerts and metrics, and everything needed to deploy it behind Nginx.
+
+
+-- README.md dashboard --
+The sample data switch previews the charts and lists without writing records.
+Development starts in preview for empty workspaces and for the development
+[[%if .payments%]]account until its first project. Production starts with live data. Billing and
+recent file downloads always use the current account.
+[[%else%]]account until its first project. Production starts with live data.
+Recent file downloads always use the current account.
+[[%end%]]
+Customize the overview in `internal/site/dashboard.templ`, its queries in
+
+-- README.md dashboard --
+## Admin dashboard
+
+[[%if .payments%]]The protected `/admin` page compares revenue after refunds, sign-ups,
+distinct active accounts and uploads across 7, 30 or 90 UTC days. Revenue
+uses the currency with the most paid orders. The CSV reports daily values,
+[[%else%]]The protected `/admin` page compares sign-ups,
+distinct active accounts and uploads across 7, 30 or 90 UTC days. The CSV reports daily values,
+[[%end%]]so a person active on multiple days appears on each day but counts once in
+the period total.
+
+[[%if .payments%]]The development admin starts with sample trends until the first payment.
+[[%else%]]The development admin starts with sample trends by default.
+[[%end%]]Switch off **Sample data** to see live trends. Account and queue counts
+always show live data. Production opens with live trends.
+
+-- README.md dashboard --
+## What to change first
+
+[[%if .payments%]]- **What you sell:** `Plans` in `site.go`. The pricing and billing pages
+  follow it. To take real payments, follow the Stripe steps in
+  `.env.example`.
+[[%end%]]- **What members can upload** is defined by the kinds in `newFiles` in
+[[%if .payments%]]  `site.go`. The video job in `videos.go` checks the owner's plan when
+  processing starts. Free accounts can upload videos up to 30 minutes
+  long and Pro accounts up to 60 minutes. Both have a 2 GiB size limit.
+[[%else%]]  `site.go`. The video job in `videos.go` checks the video duration.
+  Members can upload videos up to 30 minutes long and 2 GiB in size.
+[[%end%]]- **The admin panel:** `buildAdmin` in `site.go`. The "Videos" section at
+  its end is the example of a site's own section: a table description and
+
+-- internal/site/handlers.go classic --
+		{Path: "/"},
+		{Path: "/about", LastMod: aboutPublished},
+[[%if .payments%]]		{Path: "/pricing"},
+[[%end%]]		{Path: "/terms", LastMod: legalUpdated},
+		{Path: "/privacy", LastMod: legalUpdated},
+[[%if .payments%]]		{Path: "/refunds", LastMod: legalUpdated},
+[[%end%]]	}), nil
+}
+
+[[%if .payments%]]// members serves a page only logged-in visitors can see. It also shows the
+// one question the rest of a site asks about payments: is this account
+// entitled to "pro"?
+[[%end%]]func (a *App) members(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r.Context())
+[[%if .payments%]]	pro, err := a.Pay.Entitled(r.Context(), user.ID, PlanPro)
+	if err != nil {
+		a.Log.Error("reading an entitlement failed", "error", err.Error())
+		web.Error(w, r, http.StatusInternalServerError)
+		return
+	}
+[[%end%]]	p := a.view(w, r, "Members area · "+Name, "")
+	p.NoIndex = true
+[[%if .payments%]]	a.show(w, r, p, membersPage(user, pro))
+}
+
+// pricing serves the pricing page: the plans, and for each price a button
+// for every way the site can take the money.
+func (a *App) pricing(w http.ResponseWriter, r *http.Request) {
+	p := a.view(w, r, "Pricing · "+Name, "What it costs, and what you get.")
+	// The page shows what the visitor already holds, so no cache may keep it.
+	w.Header().Set("Cache-Control", "no-store")
+	a.show(w, r, p, pricingPage(paymentsweb.PricingFor(r, a.Pay, "")))
+[[%else%]]	a.show(w, r, p, membersPage(user))
+[[%end%]]}
+
+
+-- internal/site/home.templ classic --
+import (
+	"github.com/freddiehdxd/keel/admin"
+[[%if .api%]]	"github.com/freddiehdxd/keel/apiweb"
+[[%end%]]	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/i18n"
+[[%if .cookies%]]	"github.com/freddiehdxd/keel/legal"
+[[%end%]][[%if .payments%]]	"github.com/freddiehdxd/keel/paymentsweb"
+[[%end%]]	"github.com/freddiehdxd/keel/storageweb"
+	"github.com/freddiehdxd/keel/ui"
+)
+
+// layout is the whole document: Keel's base page with the site's frame
+[[%if .cookies%]]// around the content. The cookie banner comes first so a keyboard reaches
+// it first; the bar that shows while an admin uses the site as someone else
+[[%else%]]// around the content. The bar that shows while an admin uses the site as someone else
+[[%end%]]// is above everything else on the page.
+templ layout(p ui.Page, f frameData, content templ.Component) {
+	@ui.Base(p) {
+[[%if .cookies%]]		@f.Banner
+[[%end%]]		@admin.ActingBar(f.Acting)
+		@ui.Shell(f.Shell) {
+			@i18n.Hint()
+			@content
+		}
+[[%if .cookies%]]		<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
+			@legal.SettingsLink()
+		</div>
+[[%end%]]	}
+}
+
+-- internal/site/home.templ classic --
+			@ui.MenuLink(i18n.Path(ctx, "/account")) {
+				{ ui.T(ctx, "site.nav.account") }
+[[%if .payments%]]			}
+			@ui.MenuLink(i18n.Path(ctx, "/billing")) {
+				{ ui.T(ctx, "site.nav.billing") }
+[[%end%]][[%if .api%]]			}
+			@ui.MenuLink(i18n.Path(ctx, apiweb.DefaultPath)) {
+				{ ui.T(ctx, "site.nav.tokens") }
+[[%end%]]			}
+			if user.Role == auth.RoleAdmin {
+
+-- internal/site/home.templ classic --
+}
+
+[[%if .payments%]]// pricingPage is the site's pricing page. The cards come from Keel and
+// follow the catalog in site.go; the words around them are the site's.
+templ pricingPage(p paymentsweb.PricingProps) {
+	<div class="mx-auto flex max-w-4xl flex-col gap-8">
+		@ui.PageHeader("Pricing", "Start free. Pay when you need more, by the month, by the year, or for thirty days at a time.")
+		@paymentsweb.Pricing(p)
+		<p class="text-sm text-ink-muted">
+			Payments are handled by Stripe; card details never reach this site. See the
+			<a href={ templ.URL(i18n.Path(ctx, "/refunds")) } class="font-medium text-link underline-offset-4 hover:underline">refund policy</a>.
+		</p>
+	</div>
+}
+
+[[%end%]]// membersPage is a page that needs a login.
+[[%if .payments%]]templ membersPage(user *auth.User, pro bool) {
+[[%else%]]templ membersPage(user *auth.User) {
+[[%end%]]	<div class="mx-auto flex max-w-2xl flex-col gap-6">
+		@ui.PageHeader("Members area", "")
+		<p class="text-lg text-ink-muted">
+			You are logged in as { user.Email }. Only logged-in visitors can open this page; anyone else is sent to log in and brought back here afterwards.
+[[%if .payments%]]		</p>
+		<p class="flex items-center gap-2 text-base text-ink-muted">
+			Your plan:
+			if pro {
+				@ui.Badge(ui.BadgeSuccess) {
+					Pro
+				}
+			} else {
+				@ui.Badge(ui.BadgeNeutral) {
+					Free
+				}
+			}
+[[%end%]]		</p>
+		<div class="flex flex-wrap gap-3">
+
+-- internal/site/messages.go classic --
+		"site.nav.home":       "Home",
+		"site.nav.about":      "About",
+[[%if .payments%]]		"site.nav.pricing":    "Pricing",
+[[%end%]]		"site.nav.files":      "Files",
+		"site.nav.videos":     "Videos",
+		"site.nav.login":      "Log in",
+		"site.nav.signup":     "Create account",
+		"site.nav.account":    "Your account",
+[[%if .payments%]]		"site.nav.billing":    "Billing",
+[[%end%]][[%if .api%]]		"site.nav.tokens":     "Access tokens",
+[[%end%]]		"site.nav.admin":      "Admin",
+		"site.nav.logout":     "Log out",
+		"site.nav.terms":      "Terms",
+		"site.nav.privacy":    "Privacy",
+[[%if .payments%]]		"site.nav.refunds":    "Refunds",
+[[%end%]]		"site.menu.label":     "Account menu",
+		"site.footer.site":    "Site",
+
+-- internal/site/messages.go classic --
+		"site.nav.home":       "Inicio",
+		"site.nav.about":      "Acerca de",
+[[%if .payments%]]		"site.nav.pricing":    "Precios",
+[[%end%]]		"site.nav.files":      "Archivos",
+		"site.nav.videos":     "Videos",
+		"site.nav.login":      "Iniciar sesión",
+		"site.nav.signup":     "Crear cuenta",
+		"site.nav.account":    "Tu cuenta",
+[[%if .payments%]]		"site.nav.billing":    "Facturación",
+[[%end%]][[%if .api%]]		"site.nav.tokens":     "Tokens de acceso",
+[[%end%]]		"site.nav.admin":      "Administración",
+		"site.nav.logout":     "Cerrar sesión",
+		"site.nav.terms":      "Términos",
+		"site.nav.privacy":    "Privacidad",
+[[%if .payments%]]		"site.nav.refunds":    "Reembolsos",
+[[%end%]]		"site.menu.label":     "Menú de la cuenta",
+		"site.footer.site":    "Sitio",
+
+-- internal/site/site.go classic --
+	// Langs is the languages the site is offered in.
+	Langs *i18n.Bundle
+[[%if .cookies%]]	// Consents is the cookie banner and what each visitor answered.
+	Consents *legal.Consents
+[[%end%]][[%if .api%]]	// Tokens are the personal access tokens of the JSON API.
+	Tokens *api.Service
+[[%end%]]	// Admin is the admin panel.
+	Admin *admin.Admin
+
+-- internal/site/site.go classic --
+	a.Auth.OnDelete(deleteVideosOf)
+
+[[%if .payments%]]	// What the site sells. The rest of the site asks one question of it:
+	// a.Pay.Entitled(ctx, userID, "pro").
+	a.Pay = payments.New(a.Pool, a.Log, payments.Options{Providers: p.Providers, Plans: Plans(p.StripePrices)})
+	// Deleting an account ends its subscriptions and removes its records;
+	// the payments themselves are kept, without the account, for the books.
+	a.Auth.OnDelete(a.Pay.DeleteOwner)
+
+[[%end%]][[%if .api%]]	// Personal access tokens for the JSON API.
+	a.Tokens = api.New(a.Pool, a.Log, api.Options{Scopes: []api.Scope{
+		{Name: ScopeFilesRead, Description: "See your files"},
+		{Name: ScopeFilesWrite, Description: "Add files"},
+	}})
+
+[[%end%]]	a.registerJobs()
+	a.buildAdmin()
+	return a, nil
+[[%if .payments%]]}
+
+// The site's own ids for what it sells.
+const (
+	// PlanPro is the one paid plan; it grants "pro".
+	PlanPro = "pro"
+	// PriceProMonthly and PriceProYearly are subscriptions.
+	PriceProMonthly = "pro-monthly"
+	PriceProYearly  = "pro-yearly"
+	// PricePro30Days is thirty days of access, paid once. It does not renew
+	// by itself; the member is reminded before it runs out.
+	PricePro30Days = "pro-30d"
+)
+
+// Plans is the site's catalog: what it sells and for how much. stripePrices
+// holds Stripe's ids for the recurring prices. Change this function to
+// change what the site sells; the pricing and billing pages follow.
+func Plans(stripePrices map[string]string) []payments.Plan {
+	return []payments.Plan{{
+		ID:          PlanPro,
+		Name:        "Pro",
+		Description: "For people who use this every day.",
+		Features:    []string{"Everything in the free plan", "Longer videos", "Help by email within a day"},
+		Grants:      []string{PlanPro},
+		Prices: []payments.Price{
+			{ID: PriceProMonthly, Amount: 900, Currency: "usd", Every: payments.Month, Refs: map[string]string{stripe.Name: stripePrices[PriceProMonthly]}},
+			{ID: PriceProYearly, Amount: 9000, Currency: "usd", Every: payments.Year, Refs: map[string]string{stripe.Name: stripePrices[PriceProYearly]}},
+			{ID: PricePro30Days, Amount: 1200, Currency: "usd", Period: 30 * 24 * time.Hour},
+		},
+	}}
+}
+
+// billing is how the billing screens, the receipts and the renewal
+// reminders are set up; the routes and the daily reminder job share it.
+func (a *App) billing() paymentsweb.Config {
+	return paymentsweb.Config{
+		Payments: a.Pay, Limiter: a.Limiter, Log: a.Log, Page: a.page, Layout: a.frame,
+		Sender: a.Mail, SiteName: Name, Site: a.Site,
+		// Receipts and reminders go to the account's address as it is now.
+		Email: func(ctx context.Context, userID int64) (string, error) {
+			u, err := a.Auth.UserByID(ctx, userID)
+			if errors.Is(err, auth.ErrUserNotFound) {
+				return "", nil
+			}
+			if err != nil {
+				return "", err
+			}
+			return u.Email, nil
+		},
+	}
+[[%end%]]}
+[[%if .api%]]
+// The things an access token can be allowed to do.
+const (
+	ScopeFilesRead  = "files:read"
+	ScopeFilesWrite = "files:write"
+)
+[[%end%]]
+// routePattern names a request's route for the metrics and the alerts: the
+
+-- internal/site/site.go classic --
+	})
+	a.Admin.AddStandard(admin.Standard{
+[[%if .payments%]]		Jobs: a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings, Payments: a.Pay,
+[[%else%]]		Jobs: a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings,
+[[%end%]]		Editable: []admin.Setting{
+			{Key: SettingSiteName, Label: "Site name", Default: Name, Hint: "Shown at the top of every page."},
+
+-- internal/site/site.go --
+	r.Handle(web.StaticPrefix+"*", a.Assets.Handler())
+	r.Method(http.MethodGet, "/sitemap.xml", seo.SitemapHandler(a.SEO, a.Log, a.sitemap))
+[[%if .api%]]	r.Method(http.MethodGet, "/robots.txt", seo.RobotsHandler(a.SEO, "/admin", "/api/"))
+[[%else%]]	r.Method(http.MethodGet, "/robots.txt", seo.RobotsHandler(a.SEO, "/admin"))
+[[%end%]]	// Numbers for a monitoring system. Readable from this machine, and from
+	// elsewhere only with METRICS_TOKEN. Nginx does not pass it on.
+	r.Method(http.MethodGet, "/metrics", a.Metrics.Handler(a.metricsToken))
+[[%if .cookies%]]	// The cookie banner tells the server each answer here.
+	legal.Mount(r, a.Consents)
+
+[[%end%]][[%if .api%]]	// The JSON API: the same accounts and the same storage as the pages,
+	// reached with a personal access token instead of a session.
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(a.Tokens.Limit(a.Limiter, 300)) // by address, before a token is known
+		r.Use(a.Tokens.Authenticate)
+		r.Use(a.Tokens.Limit(a.Limiter, 120)) // by token
+		// Maintenance mode covers the API as well; nobody is let through.
+		r.Use(settings.Maintenance(a.Settings, settings.MaintenanceOptions{}))
+		r.NotFound(api.NotFound)
+		r.MethodNotAllowed(api.MethodNotAllowed)
+		r.Get("/me", a.apiMe)
+		r.With(api.RequireScope(ScopeFilesRead)).Get("/files", a.apiFiles)
+		r.Group(func(r chi.Router) {
+			r.Use(api.RequireScope(ScopeFilesWrite))
+			// The upload endpoints, again, at /api/v1/uploads.
+			storageweb.Mount(r, storageweb.Config{Files: a.Files, Limiter: a.Limiter, Log: a.Log, NoDisk: true})
+		})
+	})
+
+[[%end%]]	// Everything below knows who is logged in. Static files and health
+	// checks above do not need to, and so never touch the session store.
+
+-- internal/site/site.go classic --
+	}
+	links := []ui.NavItem{
+[[%if .payments%]]		link("site.nav.home", "/"), link("site.nav.about", "/about"), link("site.nav.pricing", "/pricing"),
+[[%else%]]		link("site.nav.home", "/"), link("site.nav.about", "/about"),
+[[%end%]]		link("site.nav.files", "/files"), link("site.nav.videos", "/videos"),
+	}
+	user := auth.CurrentUser(ctx)
+	account := []ui.NavItem{link("site.nav.login", "/login"), link("site.nav.signup", "/signup")}
+	if user != nil {
+		account = []ui.NavItem{link("site.nav.account", "/account")[[%if .payments%]], link("site.nav.billing", "/billing")[[%end%]][[%if .api%]], link("site.nav.tokens", apiweb.DefaultPath)[[%end%]]}
+	}
+	shell := ui.ShellProps{
+		Navbar: ui.NavbarProps{Brand: a.Settings.String(ctx, SettingSiteName, Name), BrandHref: i18n.Path(ctx, "/"), Links: links, End: navEnd(user)},
+		Footer: ui.FooterProps{
+			Columns: []ui.FooterColumn{
+[[%if .payments%]]				{Title: ui.T(ctx, "site.footer.site"), Links: []ui.NavItem{link("site.nav.home", "/"), link("site.nav.about", "/about"), link("site.nav.pricing", "/pricing")}},
+[[%else%]]				{Title: ui.T(ctx, "site.footer.site"), Links: []ui.NavItem{link("site.nav.home", "/"), link("site.nav.about", "/about")}},
+[[%end%]]				{Title: ui.T(ctx, "site.footer.account"), Links: account},
+[[%if .payments%]]				{Title: ui.T(ctx, "site.footer.legal"), Links: []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy"), link("site.nav.refunds", "/refunds")}},
+[[%else%]]				{Title: ui.T(ctx, "site.footer.legal"), Links: []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy")}},
+[[%end%]]			},
+			Note: ui.T(ctx, "site.footer.note"),
+		},
+	}
+[[%if .cookies%]]	return layout(p, frameData{Shell: shell, Banner: a.Consents.Banner(), Acting: a.Admin.Acting(ctx)}, content)
+[[%else%]]	return layout(p, frameData{Shell: shell, Acting: a.Admin.Acting(ctx)}, content)
+[[%end%]]}
+
+
+-- README.md classic --
+site, then make it yours.
+
+[[%if .payments%]]It comes with accounts (sign-up, log in, two-step login, Google), a pricing
+page with Stripe checkout and a billing page, file and video uploads that go
+[[%else%]]It comes with accounts (sign-up, log in, two-step login, Google),
+file and video uploads that go
+[[%end%]]straight to storage, background jobs, an admin panel[[%if .api%]], a JSON API with access
+tokens[[%end%]], English and Spanish, [[%if .cookies%]]a cookie banner, [[%end%]]legal page templates, backups,
+alerts and metrics, and everything needed to deploy it behind Nginx.
+
+
+-- README.md classic --
+   `KEEL_TEST_DATABASE_URL`, used by the tests). Everything else has a
+   default that works on your own machine: files go to a folder, email is
+[[%if .payments%]]   shown at `/dev/mail`, the bot check is off, payments are off.
+[[%else%]]   shown at `/dev/mail`, the bot check is off.
+[[%end%]]
+4. **Check and start.**
+
+-- README.md classic --
+## What to change first
+
+[[%if .payments%]]- **What you sell:** `Plans` in `site.go`. The pricing and billing pages
+  follow it. To take real payments, follow the Stripe steps in
+  `.env.example`.
+[[%end%]]- **What members can upload:** the kinds in `newFiles` in `site.go`.
+- **The admin panel:** `buildAdmin` in `site.go`. The "Videos" section at
