@@ -4,9 +4,11 @@
 package deps
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -177,6 +179,50 @@ func TestDependenciesDocIsCurrent(t *testing.T) {
 	} {
 		if !strings.Contains(doc, value) {
 			t.Errorf("DEPENDENCIES.md does not mention %s (%s)", what, value)
+		}
+	}
+}
+
+// Tailwind only generates the classes it finds in the folders it is told to
+// scan. Every Keel package that carries markup must therefore be in devkit's
+// list, or its classes silently go missing from every site's stylesheet.
+func TestEveryKeelPackageWithMarkupIsScannedByTailwind(t *testing.T) {
+	root := repoRoot(t)
+	listed := map[string]bool{}
+	for _, dir := range devkit.KeelSourceDirs {
+		listed[dir] = true
+		if _, err := os.Stat(filepath.Join(root, dir)); err != nil {
+			t.Errorf("devkit.KeelSourceDirs lists %q, which does not exist", dir)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classAttr := regexp.MustCompile("class=[\"{`]")
+	for _, e := range entries {
+		// The example site is its own module with its own scan.
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == "example" || e.Name() == "docs" {
+			continue
+		}
+		hasMarkup := false
+		_ = filepath.WalkDir(filepath.Join(root, e.Name()), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || hasMarkup {
+				return err
+			}
+			name := d.Name()
+			switch {
+			case strings.HasSuffix(name, ".templ"):
+				hasMarkup = true
+			case strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") && !strings.HasSuffix(name, "_templ.go"):
+				if data, err := os.ReadFile(path); err == nil && classAttr.Match(data) {
+					hasMarkup = true
+				}
+			}
+			return nil
+		})
+		if hasMarkup && !listed[e.Name()] {
+			t.Errorf("package %q has markup with CSS classes but is not in devkit.KeelSourceDirs, so Tailwind will not see its classes", e.Name())
 		}
 	}
 }

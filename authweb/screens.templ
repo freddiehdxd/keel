@@ -59,7 +59,7 @@ templ signupScreen(v formView) {
 			@flash(v.Notice, v.Error)
 			@googleChoice(v.Google)
 			<form method="post" action={ templ.URL(pathSignup) } class="flex flex-col gap-5">
-				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: true})
+				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: v.Autofocus})
 				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true})
 				@ui.Turnstile(v.SiteKey)
 				@ui.Button(ui.ButtonProps{Full: true}) {
@@ -70,6 +70,7 @@ templ signupScreen(v formView) {
 	}
 	<p class="text-center text-sm text-ink-muted">
 		{ ui.T(ctx, "auth.signup.have") }
+		{ " " }
 		@ui.TextLink(pathLogin) {
 			{ ui.T(ctx, "auth.signup.login") }
 		}
@@ -122,7 +123,7 @@ templ loginScreen(v formView) {
 				if v.Next != "" {
 					<input type="hidden" name="next" value={ v.Next }/>
 				}
-				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Autocomplete: "username", Required: true, Autofocus: true})
+				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Autocomplete: "username", Required: true, Autofocus: v.Autofocus})
 				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Autocomplete: "current-password", Required: true})
 				@ui.Turnstile(v.SiteKey)
 				@ui.Button(ui.ButtonProps{Full: true}) {
@@ -139,6 +140,7 @@ templ loginScreen(v formView) {
 	<div class="flex flex-col gap-1 text-center text-sm text-ink-muted">
 		<p>
 			{ ui.T(ctx, "auth.login.no_account") }
+		{ " " }
 			@ui.TextLink(pathSignup) {
 				{ ui.T(ctx, "auth.login.signup") }
 			}
@@ -156,7 +158,7 @@ templ forgotScreen(v formView) {
 			</div>
 			@flash(v.Notice, v.Error)
 			<form method="post" action={ templ.URL(pathForgot) } class="flex flex-col gap-5">
-				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: true})
+				@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.email"), Type: "email", Value: v.Email, Error: v.EmailError, Autocomplete: "email", Required: true, Autofocus: v.Autofocus})
 				@ui.Turnstile(v.SiteKey)
 				@ui.Button(ui.ButtonProps{Full: true}) {
 					{ ui.T(ctx, "auth.forgot.submit") }
@@ -178,7 +180,7 @@ templ resetScreen(v formView) {
 			@flash(v.Notice, v.Error)
 			<form method="post" action={ templ.URL(pathReset) } class="flex flex-col gap-5">
 				<input type="hidden" name="token" value={ v.Token }/>
-				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.new_password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true, Autofocus: true})
+				@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.new_password"), Type: "password", Hint: ui.T(ctx, "auth.password_hint"), Error: v.PasswordError, Autocomplete: "new-password", Required: true, Autofocus: v.Autofocus})
 				@ui.Button(ui.ButtonProps{Full: true}) {
 					{ ui.T(ctx, "auth.reset.submit") }
 				}
@@ -202,7 +204,7 @@ templ confirmIdentityScreen(v formView, hasPassword bool) {
 			if hasPassword {
 				<form method="post" action={ templ.URL(pathConfirm) } class="flex flex-col gap-5">
 					<input type="hidden" name="next" value={ v.Next }/>
-					@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Error: v.PasswordError, Autocomplete: "current-password", Required: true, Autofocus: true})
+					@ui.Field(ui.FieldProps{Name: "password", Label: ui.T(ctx, "auth.password"), Type: "password", Error: v.PasswordError, Autocomplete: "current-password", Required: true, Autofocus: v.Autofocus})
 					@ui.Button(ui.ButtonProps{Full: true}) {
 						{ ui.T(ctx, "auth.confirm.submit") }
 					}

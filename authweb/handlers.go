@@ -23,7 +23,7 @@ func (h *handler) loggedIn(w http.ResponseWriter, r *http.Request) bool {
 
 // formDefaults returns the view every form screen starts from.
 func (h *handler) formDefaults(r *http.Request) formView {
-	return formView{Notice: noticeFrom(r), SiteKey: h.siteKey(), Google: h.Auth.GoogleEnabled()}
+	return formView{Notice: noticeFrom(r), SiteKey: h.siteKey(), Google: h.Auth.GoogleEnabled(), Autofocus: true}
 }
 
 // ---- sign up
@@ -205,7 +205,7 @@ func (h *handler) forgotSent(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) resetForm(w http.ResponseWriter, r *http.Request) {
 	tokenPage(w)
-	v := formView{Token: r.URL.Query().Get("token")}
+	v := formView{Token: r.URL.Query().Get("token"), Autofocus: true}
 	h.page(w, r, http.StatusOK, ui.T(r.Context(), "auth.reset.title"), resetScreen(v))
 }
 
@@ -214,7 +214,7 @@ func (h *handler) reset(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	v := formView{Token: r.PostFormValue("token")}
+	v := formView{Token: r.PostFormValue("token"), Autofocus: true}
 	err := h.Auth.ResetPassword(r.Context(), v.Token, r.PostFormValue("password"), h.Auth.MetaFrom(r))
 	switch {
 	case errors.Is(err, auth.ErrWeakPassword):

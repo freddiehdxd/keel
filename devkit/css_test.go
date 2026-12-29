@@ -88,6 +88,11 @@ templ Probe() {
 	}
 	write("ui/probe.templ", templ)
 	write("ui/css/keel.css", ":root { --keel-probe: 1; }\n")
+	// A second Keel package with markup of its own.
+	if err := os.MkdirAll(filepath.Join(keel, "authweb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("authweb/screens.templ", "package authweb\n\ntempl S() {\n\t<div class=\"m-[42.42px]\">s</div>\n}\n")
 	return keel
 }
 
@@ -179,6 +184,9 @@ func TestTailwindFindsClassesInModuleCacheShapedPath(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "13.37px") {
 		t.Fatalf("built CSS does not contain the class used only inside Keel (%d bytes)", len(out))
+	}
+	if !strings.Contains(string(out), "42.42px") {
+		t.Fatal("built CSS does not contain a class used only inside Keel's authweb package")
 	}
 	if !strings.Contains(string(out), "--keel-probe") {
 		t.Fatal("built CSS does not contain Keel's token CSS")

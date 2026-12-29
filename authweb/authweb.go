@@ -160,6 +160,9 @@ type formView struct {
 	Token         string
 	SiteKey       string
 	Google        bool
+	// Autofocus puts the cursor in the form's first field. It is off on the
+	// looks page, where the form is a sample far down the page.
+	Autofocus bool
 }
 
 // sessionView is one row of the session list.
