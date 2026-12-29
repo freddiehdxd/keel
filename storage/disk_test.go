@@ -133,3 +133,21 @@ func TestDiskIsRefusedOutsideDevelopment(t *testing.T) {
 		t.Errorf("production with no settings: %v", err)
 	}
 }
+
+// readDir returns how many entries a folder has.
+func readDir(dir string) (int, error) {
+	entries, err := os.ReadDir(filepath.FromSlash(dir))
+	return len(entries), err
+}
+
+// countFiles returns how many files are under root, at any depth.
+func countFiles(root string) int {
+	n := 0
+	_ = filepath.WalkDir(filepath.FromSlash(root), func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+		}
+		return nil
+	})
+	return n
+}
