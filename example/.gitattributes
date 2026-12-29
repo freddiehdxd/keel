@@ -1,0 +1,9 @@
+# Keep line endings identical on every machine so recorded checksums hold.
+* text=auto eol=lf
+
+# Vendored and binary files are never converted.
+ui/assets/vendor/** -text
+*.png -text
+*.jpg -text
+*.ico -text
+*.woff2 -text
