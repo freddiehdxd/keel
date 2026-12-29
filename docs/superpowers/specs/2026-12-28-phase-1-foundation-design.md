@@ -5,7 +5,7 @@ recorded below and marked "Owner's note".
 
 ## Intent
 
-Keel is a private Go module (`github.com/freddiehdxd/keel`) that every one of the
+Keel is a Go module (`github.com/freddiehdxd/keel`) that every one of the
 owner's sites imports, so each site starts from the same secure foundation with a
 small, auditable dependency tree and no Node or npm anywhere. Phase 1 proves the
 build chain works: a page rendered with templ, styled by Tailwind, made
@@ -259,10 +259,7 @@ Subcommands: `run`, `build`, `test`, `migrate`, `seed`, `generate`, `doctor`.
   Keel's `.templ` files into `.keel/src/` and scan that with a relative path.
 - Tests cover three setups: workspace, `replace` with the workspace off, and a
   read-only directory shaped like a module cache path. A true module-cache
-  check (a scratch site that fetches Keel from GitHub) runs after the first
-  push, because it needs the repo to have a commit. It runs on the owner's
-  machine only, with `GOPRIVATE=github.com/freddiehdxd/*` and the gh credential
-  helper. The README documents that setup.
+  check uses a scratch site that downloads the published module after release.
 
 ### ui (phase 1 slice)
 

@@ -9,17 +9,17 @@ package ui
 templ Modal(p ModalProps) {
 	<keel-modal>
 		<dialog id={ p.ID } class={ p.class() } aria-labelledby={ p.ID + "-title" } data-keel-autoopen?={ p.AutoOpen } data-keel-remove?={ p.Remove }>
-			<div class="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
+			<div class="flex items-center justify-between gap-4 border-b border-line px-4 py-4 sm:px-6">
 				<h2 id={ p.ID + "-title" } class="text-lg font-semibold tracking-tight">{ p.Title }</h2>
 				<button type="button" data-keel-close aria-label={ T(ctx, "ui.close") } class={ iconButtonClass + " -m-2" }>
 					@Icon(IconClose)
 				</button>
 			</div>
-			<div class="px-6 py-5">
+			<div class="px-4 py-5 sm:px-6">
 				{ children... }
 			</div>
 			if p.Footer != nil {
-				<div class="flex flex-wrap justify-end gap-3 border-t border-line bg-surface px-6 py-4">
+				<div class="flex flex-wrap items-center justify-end gap-3 border-t border-line bg-surface px-4 py-4 sm:px-6">
 					@p.Footer
 				</div>
 			}

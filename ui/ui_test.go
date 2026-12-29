@@ -86,6 +86,34 @@ func TestBaseRendersHashedAssets(t *testing.T) {
 	}
 }
 
+func TestBaseOptionalFavicon(t *testing.T) {
+	assets, err := web.NewAssets(Assets, fstest.MapFS{"logo.svg": {Data: []byte("<svg/>")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Page{Assets: assets}
+	if strings.Contains(render(t, p, ""), `rel="icon"`) {
+		t.Fatal("unexpected default favicon")
+	}
+	p.Favicon = "logo.svg"
+	if !strings.Contains(render(t, p, ""), `<link rel="icon" href="`+assets.Path(p.Favicon)+`"`) {
+		t.Fatal("missing hashed favicon link")
+	}
+}
+
+func TestBaseOptionalFont(t *testing.T) {
+	p := Page{Assets: testAssets(t)}
+	if strings.Contains(render(t, p, ""), `as="font"`) {
+		t.Fatal("a system font needs no preload")
+	}
+	p.FontURL = "/static/fonts/site.woff2"
+	page := render(t, p, "")
+	link := `<link rel="preload" href="` + p.FontURL + `" as="font" type="font/woff2" crossorigin="anonymous"`
+	if strings.Count(page, link) != 1 || strings.Index(page, link) >= strings.Index(page, `rel="stylesheet"`) {
+		t.Fatal("expected one font preload before the stylesheet")
+	}
+}
+
 func TestBasePreloadIsOptIn(t *testing.T) {
 	p := Page{Assets: testAssets(t)}
 	if html := render(t, p, ""); strings.Contains(html, "hx-preload") || strings.Contains(html, "htmx-config") {

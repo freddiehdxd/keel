@@ -144,13 +144,13 @@ func (b *Backups) restoreCheck(ctx context.Context) (rep Report, err error) {
 	if err != nil {
 		return rep, err
 	}
-	unlock, err := b.lock(ctx, restoreLockKey)
+	conn, unlock, err := b.lock(ctx, restoreLockKey)
 	if err != nil {
 		return rep, err
 	}
 	defer unlock()
 
-	bk, err := b.latest(ctx)
+	bk, err := latestBackup(ctx, conn)
 	if err != nil {
 		return rep, err
 	}
@@ -166,7 +166,7 @@ func (b *Backups) restoreCheck(ctx context.Context) (rep Report, err error) {
 		if errors.Is(err, ErrCorrupt) {
 			markCtx, cancel := after(ctx, 30*time.Second)
 			defer cancel()
-			if _, markErr := b.pool.Exec(markCtx, `update keel.backups set status = $1, error = $2 where id = $3 and status = $4`,
+			if _, markErr := conn.Exec(markCtx, `update keel.backups set status = $1, error = $2 where id = $3 and status = $4`,
 				StatusFailed, "restore check: the stored copy is missing or does not match the recorded size and SHA-256", bk.ID, StatusOK); markErr != nil {
 				b.log.Error("ops: could not mark a corrupt backup", "key", bk.Key, "error", b.conn.scrub(markErr.Error()))
 			}
@@ -175,7 +175,7 @@ func (b *Backups) restoreCheck(ctx context.Context) (rep Report, err error) {
 	}
 
 	var siteDB string
-	if err := b.pool.QueryRow(ctx, `select current_database()`).Scan(&siteDB); err != nil {
+	if err := conn.QueryRow(ctx, `select current_database()`).Scan(&siteDB); err != nil {
 		return rep, fmt.Errorf("ops: reading the database's name: %w", err)
 	}
 	family := scratchFamily(siteDB)
@@ -242,7 +242,7 @@ func (b *Backups) restoreCheck(ctx context.Context) (rep Report, err error) {
 		return rep, err
 	}
 
-	if _, err := b.pool.Exec(ctx, `update keel.backups set checked_at = now() where id = $1`, bk.ID); err != nil {
+	if _, err := conn.Exec(ctx, `update keel.backups set checked_at = now() where id = $1`, bk.ID); err != nil {
 		return rep, fmt.Errorf("ops: recording the restore check: %w", err)
 	}
 	rep.Took = time.Since(began)

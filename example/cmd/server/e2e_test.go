@@ -492,21 +492,23 @@ func TestDevBinaryRefusesToRunAsProduction(t *testing.T) {
 			t.Fatalf("a dev build ran with %q: exit %d\n%s", mode, code, out)
 		}
 	}
-	// In development it works, and the dev route exists.
+	// Seed runs before the first dev build in the starter guide. Use an
+	// empty working directory so the CSS built for other tests can't help.
 	svc, _ := services(t)
 	env := append(baseEnv("DATABASE_URL="+dbURL, "KEEL_ENV=development", "STORAGE_DIR="+t.TempDir()), svc...)
 	if out, code := runServer(t, bin, env, "migrate"); code != 0 {
 		t.Fatalf("dev migrate: exit %d\n%s", code, out)
 	}
-	siteDir, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	siteDir := t.TempDir()
 	if out, code := runServerIn(t, siteDir, bin, env, "seed"); code != 0 {
-		t.Fatalf("dev seed: exit %d\n%s", code, out)
+		t.Fatalf("dev seed without built assets: exit %d\n%s", code, out)
 	}
 	if out, code := runServerIn(t, siteDir, bin, env, "seed"); code != 0 {
 		t.Fatalf("dev seed a second time: exit %d\n%s", code, out)
+	}
+	var admins int
+	if err := pool.QueryRow(t.Context(), "select count(*) from keel.users where role = 'admin'").Scan(&admins); err != nil || admins != 1 {
+		t.Fatalf("admin count after seeding twice = %d, err = %v", admins, err)
 	}
 }
 
@@ -623,7 +625,7 @@ func TestAccountJourneyOnTheProductionBinary(t *testing.T) {
 	}
 
 	// Log in. The cookies are locked down.
-	if status, loc, body, _ := b.do("POST", "/login", url.Values{"email": {email}, "password": {password}}); status != 303 || loc != "/account" {
+	if status, loc, body, _ := b.do("POST", "/login", url.Values{"email": {email}, "password": {password}}); status != 303 || loc != "/members" {
 		t.Fatalf("login: %d -> %q\n%s", status, loc, body)
 	}
 	session := b.flags["__Host-keel_session"]

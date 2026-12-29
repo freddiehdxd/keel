@@ -14,8 +14,14 @@ templ Base(p Page) {
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="color-scheme" content="light dark"/>
+			if p.FontURL != "" {
+				<link rel="preload" href={ p.FontURL } as="font" type="font/woff2" crossorigin="anonymous"/>
+			}
 			<script src={ p.Assets.Path("js/theme.js") } { nonceAttrs(ctx)... }></script>
 			@seo.Head(p.Meta)
+			if p.Favicon != "" {
+				<link rel="icon" href={ p.Assets.Path(p.Favicon) }/>
+			}
 			<link rel="stylesheet" href={ p.Assets.Path(p.stylesheet()) }/>
 			if p.Preload {
 				<meta name="htmx-config" content={ `preload:{"autoBoost":false}` }/>

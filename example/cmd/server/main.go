@@ -181,13 +181,10 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "seed is only available in development builds")
 			return 2
 		}
-		app, err := site.New(ctx, cfg, pool, log)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		defer app.Close()
-		if err := seed(ctx, pool, app.Auth); err != nil {
+		// CreateVerifiedUser only needs the database. The first seed runs
+		// before the dev server has generated any page assets.
+		accounts := auth.New(pool, nil, nil, nil, log, auth.Options{})
+		if err := seed(ctx, pool, accounts); err != nil {
 			fmt.Fprintln(os.Stderr, "seed:", err)
 			return 1
 		}

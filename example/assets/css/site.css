@@ -11,3 +11,4 @@
 @import "tailwindcss";
 @import "../../.keel/keel.css";
 @import "./theme.css";
+@import "./dashboard.css";

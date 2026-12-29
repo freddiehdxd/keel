@@ -280,7 +280,13 @@
 
       this.menu.addEventListener('beforetoggle', function (event) {
         if (event.newState === 'open') {
-          self.place();
+          // The closed popover has no dimensions. Measure it after opening,
+          // before the first paint, even if the toggle event arrives later.
+          window.requestAnimationFrame(function () {
+            if (self.menu.matches(':popover-open')) {
+              self.place();
+            }
+          });
         }
       });
       this.menu.addEventListener('toggle', function (event) {
@@ -365,26 +371,18 @@
       var button = this.button.getBoundingClientRect();
       var style = this.menu.style;
       style.position = 'fixed';
-      style.inset = 'auto';
+      style.inset = 'auto auto auto 0';
       style.margin = '0';
+      var viewport = document.documentElement.getBoundingClientRect().width;
       var atEnd = this.getAttribute('data-align') === 'end';
       var width = this.menu.offsetWidth;
       var height = this.menu.offsetHeight;
       var top = button.bottom + gap;
-      if (!width) {
-        // Not shown yet, so its size is unknown: anchor it by the edge it
-        // is aligned to. The exact place is set once it is open.
-        style.top = Math.round(top) + 'px';
-        style.left = atEnd ? 'auto' : Math.round(button.left) + 'px';
-        style.right = atEnd ? Math.round(window.innerWidth - button.right) + 'px' : 'auto';
-        return;
-      }
       var left = atEnd ? button.right - width : button.left;
-      left = Math.max(edge, Math.min(left, window.innerWidth - width - edge));
+      left = Math.max(edge, Math.min(left, viewport - width - edge));
       if (top + height > window.innerHeight - edge && button.top - gap - height >= edge) {
         top = button.top - gap - height;
       }
-      style.right = 'auto';
       style.left = Math.round(left) + 'px';
       style.top = Math.round(top) + 'px';
     }

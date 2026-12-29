@@ -544,7 +544,7 @@ func PoolGauges(m *Metrics, pool *pgxpool.Pool) {
 // reads one row from the database when the metrics are asked for.
 func BackupGauges(m *Metrics, b *Backups) {
 	latest := func(ctx context.Context) (Backup, bool, error) {
-		bk, err := b.latest(ctx)
+		bk, err := b.Latest(ctx)
 		if errors.Is(err, ErrNoBackup) {
 			return Backup{}, false, nil
 		}

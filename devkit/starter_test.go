@@ -2,6 +2,7 @@ package devkit
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +68,23 @@ func TestTheStarterIsExportedWithoutLocalFiles(t *testing.T) {
 	}
 }
 
+func TestStarterRefusesToOmitAnUntrackedMigration(t *testing.T) {
+	src, dest := t.TempDir(), filepath.Join(t.TempDir(), "site")
+	if err := os.Mkdir(filepath.Join(src, "migrations"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "migrations", "0004_more.sql"), []byte("select 1;"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := exportStarter(src, dest, starterVersion, map[string]bool{"go.mod": true})
+	if err == nil || !strings.Contains(err.Error(), "0004_more.sql") {
+		t.Fatalf("untracked migration: %v", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatal("a partial starter was left behind")
+	}
+}
+
 func TestTheRealExampleCanBeExported(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "site")
 	tracked, err := trackedFiles(context.Background(), "..", "example")
@@ -76,19 +94,46 @@ func TestTheRealExampleCanBeExported(t *testing.T) {
 	if tracked[".env"] || !tracked["go.mod"] {
 		t.Fatalf("the list of tracked files is wrong: .env %v, go.mod %v", tracked[".env"], tracked["go.mod"])
 	}
-	if err := exportStarter(filepath.Join("..", "example"), dest, "v9.9.9", tracked); err != nil {
+	r := runner{dir: "..", stdout: io.Discard, stderr: io.Discard}
+	if err := r.cmdStarter(t.Context(), []string{"--tidy=false", dest}); err != nil {
 		t.Fatal(err)
 	}
 	mod, err := os.ReadFile(filepath.Join(dest, "go.mod"))
-	if err != nil || !strings.Contains(string(mod), "github.com/freddiehdxd/keel v9.9.9") || strings.Contains(string(mod), "=> ../") {
+	if err != nil || !strings.Contains(string(mod), KeelModule+" "+starterVersion+"\n") || strings.Contains(string(mod), "=> ../") {
 		t.Fatalf("the example's go.mod was not rewritten: %v\n%s", err, mod)
 	}
-	for _, want := range []string{"README.md", "cmd/server/main.go", "deploy/nginx/site.conf", "deploy/systemd/site.service", ".env.example", ".github/workflows/ci.yml"} {
+	for _, want := range []string{"README.md", "LICENSE", "cmd/server/main.go", "deploy/nginx/site.conf", "deploy/systemd/site.service", ".env.example", ".github/workflows/ci.yml", "migrations/0003_video_files.sql",
+		"migrations/0004_projects.sql", "internal/site/dashboard.go", "internal/site/dashboard.templ",
+		"internal/site/dashboard_templ.go", "assets/css/dashboard.css", "assets/static/dashboard.js",
+	} {
 		if _, err := os.Stat(filepath.Join(dest, filepath.FromSlash(want))); err != nil {
 			t.Errorf("the export lacks %s", want)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dest, ".env")); err == nil {
 		t.Error("the developer's .env was exported")
+	}
+}
+
+func TestStarterVersionMatchesReleaseNotesAndGuide(t *testing.T) {
+	for path, want := range map[string]string{
+		"README.md":      "starter --version " + starterVersion + " ",
+		"example/go.mod": KeelModule + " " + starterVersion + "\n",
+		"CHANGELOG.md":   "## " + starterVersion + " ",
+	} {
+		data, err := os.ReadFile(filepath.Join("..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := strings.ReplaceAll(string(data), "\r\n", "\n")
+		if path == "CHANGELOG.md" {
+			// Only the newest release counts, not a historical entry.
+			_, heading, _ := strings.Cut(body, "\n## ")
+			heading, _, _ = strings.Cut(heading, "\n")
+			body = "## " + heading + " "
+		}
+		if !strings.Contains(body, want) {
+			t.Errorf("%s doesn't match starter version %s", path, starterVersion)
+		}
 	}
 }

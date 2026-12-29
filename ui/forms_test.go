@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+// Hints and errors must follow the control so they never push it down.
+func checkMessageOrder(t *testing.T, out, control, id string) {
+	t.Helper()
+	last := strings.LastIndex(out, control)
+	hint := strings.Index(out, `id="`+id+`-hint"`)
+	problem := strings.Index(out, `id="`+id+`-error"`)
+	if last < 0 || hint <= last || problem <= hint {
+		t.Errorf("expected control, hint, then error for %s:\n%s", id, out)
+	}
+}
+
 // wired checks that a control is tied to its label, hint and error.
 func wired(t *testing.T, name, out, id string, hint, invalid bool) {
 	t.Helper()
@@ -36,6 +47,7 @@ func wired(t *testing.T, name, out, id string, hint, invalid bool) {
 func TestTextarea(t *testing.T) {
 	out := html(t, Textarea(TextareaProps{Name: "bio", Label: "About you", Value: "a </textarea><b>", Hint: "A few lines.", Error: "Too long.", Required: true}), "")
 	wired(t, "textarea", out, "f-bio", true, true)
+	checkMessageOrder(t, out, "</textarea>", "f-bio")
 	for _, want := range []string{`<textarea`, `name="bio"`, `rows="4"`, `required`, `a &lt;/textarea&gt;&lt;b&gt;</textarea>`, "About you", "A few lines.", "Too long."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s:\n%s", want, out)
@@ -83,6 +95,7 @@ func TestSelect(t *testing.T) {
 	p.Value, p.Error = "", "Choose one."
 	out = html(t, Select(p), "")
 	wired(t, "select with error", out, "f-plan", true, true)
+	checkMessageOrder(t, out, "</select>", "f-plan")
 	if !strings.Contains(out, `<option value="" disabled selected>Choose a plan</option>`) || strings.Count(out, " selected") != 1 {
 		t.Errorf("the placeholder is not selected:\n%s", out)
 	}
@@ -114,6 +127,7 @@ func TestRadioGroup(t *testing.T) {
 		}
 		seen[m[1]] = true
 	}
+	checkMessageOrder(t, out, "</label>", "f-size")
 	noInlineCode(t, "radio group", out)
 }
 

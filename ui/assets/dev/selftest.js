@@ -82,6 +82,47 @@
 
   function one(selector) { return document.querySelector(selector); }
   function all(selector) { return Array.prototype.slice.call(document.querySelectorAll(selector)); }
+
+  // The Go fixture serves just the tokens. Check geometry when running
+  // against a site with the full Tailwind stylesheet.
+  function checkLayout() {
+    var pager = one('#sink-table nav');
+    if (getComputedStyle(one('main')).display !== 'flex') return;
+
+    check('the page fits the viewport', document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+    var buttons = all('#buttons [data-theme="light"] button');
+    check('button variants have the same height', buttons.every(function (button) {
+      return button.offsetHeight === buttons[0].offsetHeight;
+    }));
+
+    var fields = all('#forms input[name^="s-"]');
+    var first = fields[0].getBoundingClientRect();
+    check('side-by-side inputs line up with or without messages', fields.every(function (field) {
+      var box = field.getBoundingClientRect();
+      return box.left === first.left || Math.abs(box.top - first.top) < 1;
+    }));
+
+    var middle = one('#sink-table nav ol');
+    if (!middle.offsetWidth) middle = one('#sink-table nav p');
+    var box = middle.getBoundingClientRect();
+    var row = pager.getBoundingClientRect();
+    check('the page indicator is centred', Math.abs(box.left + box.right - row.left - row.right) < 2);
+
+    var menu = one('#layout details');
+    if (menu.offsetWidth) {
+      menu.open = true;
+      var last = menu.querySelector('li:last-child a').getBoundingClientRect();
+      var clipped = false;
+      for (var el = menu.parentElement; el; el = el.parentElement) {
+        if (getComputedStyle(el).overflowY !== 'visible' && el.getBoundingClientRect().bottom < last.bottom) {
+          clipped = true;
+        }
+      }
+      menu.open = false;
+      check('the mobile menu is not clipped by its container', !clipped);
+    }
+  }
+
   function toasts() { return all('keel-toaster > keel-toast, [data-keel-toasts] > keel-toast'); }
   // clearToasts removes every toast on show, so that a step which counts
   // new ones is not thrown off by the limit on how many show at once.
@@ -143,10 +184,35 @@
     });
     check('the stylesheet applies', getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)',
       getComputedStyle(document.body).backgroundColor);
+    if (CSS.supports('scrollbar-gutter', 'stable')) {
+      check('the page reserves the scrollbar gutter', getComputedStyle(document.documentElement).scrollbarGutter === 'stable');
+    }
+    checkLayout();
 
     // --- theme switch ---
     var theme = one('keel-theme');
     check('the theme switch is shown once the script runs', theme && !theme.hidden);
+    if (window.matchMedia('(scripting: enabled)').matches) {
+      // Recreate the pending state synchronously, before another frame is painted.
+      var width = theme.offsetWidth;
+      var height = theme.offsetHeight;
+      theme.hidden = true;
+      check('the pending theme switch reserves its space', getComputedStyle(theme).visibility === 'hidden' &&
+        theme.offsetWidth === width && theme.offsetHeight === height);
+      theme.hidden = false;
+
+      var panel = document.createElement('div');
+      panel.hidden = true;
+      panel.textContent = 'Pending panel';
+      document.body.appendChild(panel);
+      check('ordinary hidden content takes no space', panel.offsetHeight === 0);
+      panel.className = 'keel-reserve';
+      var reserved = panel.offsetHeight;
+      var invisible = getComputedStyle(panel).visibility === 'hidden';
+      panel.hidden = false;
+      check('a reserved block keeps its height when shown', invisible && reserved > 0 && panel.offsetHeight === reserved);
+      panel.remove();
+    }
     var light = getComputedStyle(document.body).backgroundColor;
     one('keel-theme [data-keel-theme-value="dark"]').click();
     check('choosing dark sets data-theme', document.documentElement.getAttribute('data-theme') === 'dark');
@@ -219,7 +285,12 @@
     var menuButton = one('[popovertarget="sink-menu"]');
     menuButton.scrollIntoView({ block: 'center' });
     menuButton.click();
+    await frame();
+    var firstLeft = menu.offsetLeft;
+    var firstTop = menu.offsetTop;
     await until(function () { return menuButton.getAttribute('aria-expanded') === 'true'; }, 500);
+    await frame();
+    check('the menu stays at its first painted position', menu.offsetLeft === firstLeft && menu.offsetTop === firstTop);
     check('the menu opens from its button', menu.matches(':popover-open'));
     check('aria-expanded follows the menu', menuButton.getAttribute('aria-expanded') === 'true');
     var box = menu.getBoundingClientRect();

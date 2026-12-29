@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="main" x1=".1" y1=".95" x2=".85" y2=".1">
+      <stop stop-color="#4930dc"/><stop offset=".5" stop-color="#7454ff"/><stop offset="1" stop-color="#a28aff"/>
+    </linearGradient>
+    <linearGradient id="jib" x1="0" y1="1" x2=".85" y2="0">
+      <stop stop-color="#6941ee"/><stop offset="1" stop-color="#bd9dff"/>
+    </linearGradient>
+    <linearGradient id="wave" x2="1" y2=".1">
+      <stop stop-color="#9880ff"/><stop offset=".7" stop-color="#6040eb"/><stop offset="1" stop-color="#482bc6"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".4" y2="1">
+      <stop stop-color="#ffce78"/><stop offset="1" stop-color="#ff8b76"/>
+    </linearGradient>
+  </defs>
+  <circle cx="83" cy="21" r="11.5" fill="url(#sun)"/>
+  <path fill="url(#main)" d="M5 73Q11 27 59 3Q41 33 49 61Q26 62 5 73Z"/>
+  <path fill="#4524c3" d="M5 73Q27 49 49 61Q26 62 5 73Z"/>
+  <path fill="url(#jib)" d="M61 19Q73 44 93 55Q77 61 58 61Q54 40 61 19Z"/>
+  <path fill="url(#wave)" d="M2 82C33 63 64 77 98 62C78 97 36 107 2 82Z"/>
+</svg>

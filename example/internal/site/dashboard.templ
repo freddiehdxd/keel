@@ -1,0 +1,336 @@
+package site
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/freddiehdxd/keel/admin"
+	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/i18n"
+	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/web"
+)
+
+templ newProject() {
+	<a class="dash-btn primary" href={ templ.URL(i18n.Path(ctx, "/projects?new=1")) }>
+		@glyph("plus")
+		<span>New project</span>
+	</a>
+}
+
+templ membersPage(user *auth.User, pro bool, recent []fileRow, d dashboardData) {
+	<div class="dashboard">
+		<div class="dash-head">
+			<div>
+				<h1>{ ui.T(ctx, "site.nav.overview") }</h1>
+				<p class="sr-only">You are logged in as { user.Email }.</p>
+			</div>
+			<div class="dash-actions">
+				@reportControls(d)
+				@newProject()
+			</div>
+		</div>
+		@reportChart(d)
+		<div class="recent-grid">
+			<section class="dash-card">
+				@listHead("Recent projects", "/projects", d.Sample)
+				@projectRows(d.Projects, d.Sample)
+			</section>
+			<section class="dash-card">
+				@listHead("Recent activity", "/activity", d.Sample)
+				@activityRows(d.Activity)
+			</section>
+		</div>
+		if len(recent) > 0 {
+			<section class="dash-card dash-files">
+				@listHead("Recent files", "/files", false)
+				@fileList(recent, false)
+			</section>
+		}
+		<div class="dash-card card-title plan-strip">
+			@glyph("card")
+			<h2>Your plan</h2>
+			if pro {
+				@ui.Badge(ui.BadgeSuccess) {
+					Pro
+				}
+			} else {
+				@ui.Badge(ui.BadgeNeutral) {
+					Free
+				}
+			}
+			<a class="dash-btn" href={ templ.URL(i18n.Path(ctx, "/billing")) }>Manage billing</a>
+		</div>
+	</div>
+}
+
+templ listHead(title, path string, sample bool) {
+	<div class="card-title">
+		<h2>{ title }</h2>
+		if sample {
+			<span class="demo-label">Sample</span>
+		} else {
+			<a href={ templ.URL(i18n.Path(ctx, path)) }>View all @glyph("arrow")</a>
+		}
+	</div>
+}
+
+templ projectRows(rows []project, sample bool) {
+	if len(rows) == 0 {
+		<div class="list-empty">
+			@glyph("layers")
+			<h3>Start your first project</h3>
+			<p>Track its status and see updates here.</p>
+			@newProject()
+		</div>
+	} else {
+		<div class="project-line column-names"><span>Project name</span><span>Status</span><span>Updated</span></div>
+		for _, item := range rows {
+			<div class="project-line">
+				<div>
+					<span class="project-mark" data-color={ fmt.Sprint(int(item.Name[0]) % 5) }>
+						@glyph([]string{"layers", "grid", "globe", "spark", "pulse"}[int(item.Name[0])%5])
+					</span>
+					if sample {
+						<strong>{ item.Name }</strong>
+					} else {
+						<a href={ templ.URL(i18n.Path(ctx, "/projects?edit="+item.ID)) }>{ item.Name }</a>
+					}
+				</div>
+				<span class="status-dot" data-status={ item.Status }>{ item.Status }</span>
+				@changedAt(item.Updated)
+			</div>
+		}
+	}
+}
+
+templ changedAt(t time.Time) {
+	<time datetime={ t.UTC().Format(time.RFC3339) } title={ t.UTC().Format("02 Jan 2006 15:04 UTC") }>{ relativeTime(t) }</time>
+}
+
+templ activityRows(rows []change) {
+	if len(rows) == 0 {
+		<div class="list-empty">
+			@glyph("pulse")
+			<h3>No activity yet</h3>
+			<p>Project changes and uploads appear here.</p>
+			<a class="dash-btn" href={ templ.URL(i18n.Path(ctx, "/files")) }>Upload files</a>
+		</div>
+	}
+	for _, item := range rows {
+		<div class="event-line">
+			<span class="event-mark" data-action={ item.Action }>
+				if item.Action == "uploaded" {
+					@ui.Icon(ui.IconUpload)
+				} else if item.Action == "created" {
+					@glyph("plus")
+				} else {
+					@glyph("layers")
+				}
+			</span>
+			<div>
+				<strong>{ map[string]string{"created":"Project created","uploaded":"File uploaded","updated":"Project updated"}[item.Action] }</strong>
+				<p>{ item.Name }</p>
+			</div>
+			@changedAt(item.At)
+		</div>
+	}
+}
+
+templ pagination(path string, n int, more bool) {
+	<div class="dash-actions">
+		if n > 1 {
+			<a class="dash-btn" href={ templ.URL(i18n.Path(ctx, fmt.Sprintf("%s?page=%d", path, n-1))) }>Previous</a>
+		}
+		if more {
+			<a class="dash-btn" href={ templ.URL(i18n.Path(ctx, fmt.Sprintf("%s?page=%d", path, n+1))) }>Next</a>
+		}
+	</div>
+}
+
+templ projectsPage(items []project, n int) {
+	<div class="dashboard">
+		<div class="dash-head"><h1>{ ui.T(ctx, "site.nav.projects") }</h1>@newProject()</div>
+		<section class="dash-card">@projectRows(items[:min(pageSize, len(items))], false)</section>
+		@pagination("/projects", n, len(items) > pageSize)
+	</div>
+}
+
+templ activityPage(items []change, n int) {
+	<div class="dashboard">
+		<h1>{ ui.T(ctx, "site.nav.activity") }</h1>
+		<section class="dash-card">@activityRows(items[:min(pageSize, len(items))])</section>
+		@pagination("/activity", n, len(items) > pageSize)
+	</div>
+}
+
+templ projectForm(item project, problem string) {
+	<div class="dashboard form-area">
+		if item.ID == "" {
+			<h1>New project</h1>
+		} else {
+			<h1>Edit project</h1>
+		}
+		<form method="post" class="dash-card project-form" action={ templ.URL(i18n.Path(ctx, "/projects")) }>
+			<input type="hidden" name="id" value={ item.ID }/>
+			<label>Project name<input name="name" maxlength="100" required value={ item.Name } placeholder="e.g. Website redesign"/></label>
+			if problem != "" {
+				<p role="alert">{ problem }</p>
+			}
+			<label>
+				Status
+				<select name="status">
+					for _, s := range []string{"planned", "active", "completed"} {
+						<option selected?={ s == item.Status } value={ s }>{ strings.ToUpper(s[:1])+s[1:] }</option>
+					}
+				</select>
+			</label>
+			<div class="dash-actions">
+				<a class="dash-btn" href={ templ.URL(i18n.Path(ctx, "/projects")) }>Cancel</a>
+				<button type="submit" class="dash-btn primary">
+					if item.ID == "" {
+						Create project
+					} else {
+						Save changes
+					}
+				</button>
+			</div>
+		</form>
+	</div>
+}
+
+templ reportControls(d dashboardData) {
+	<a class="sample-toggle" role="switch" aria-checked={ fmt.Sprint(d.Sample) } href={ templ.URL(i18n.Path(ctx, d.url(d.Range, !d.Sample))) }><span></span>Sample data</a>
+	<details class="period">
+		<summary class="dash-btn">
+			@glyph("calendar")
+			<span>{ fmt.Sprintf("Last %d days", d.Range) }</span>
+			@glyph("down")
+		</summary>
+		<div>
+			for _, days := range []int{7, 30, 90} {
+				<a href={ templ.URL(i18n.Path(ctx, d.url(days, d.Sample))) } aria-current={ fmt.Sprint(days == d.Range) }>{ fmt.Sprintf("Last %d days", days) }</a>
+			}
+		</div>
+	</details>
+}
+
+templ reportChart(d dashboardData) {
+	<section class="insights" aria-label="Daily metrics" data-admin={ fmt.Sprint(d.Admin) } data-sample={ fmt.Sprint(d.Sample) } data-today={ d.Today }>
+		<div class="metrics">
+			for i, m := range d.Metrics {
+				<button type="button" class="metric" data-days={ templ.JSONString(m.Days) } data-unit={ m.Unit } data-decimals={ fmt.Sprint(m.Decimals) } aria-pressed={ fmt.Sprint(i == 0) }>
+					<span class="metric-label">
+						@glyph(m.Icon)
+						<span>{ m.Label }</span>
+					</span>
+					<span class="reading">
+						{ m.Value }
+						if m.Trend != "" {
+							<span class="trend" data-down={ fmt.Sprint(m.Down) } title="Change from previous period">{ m.Trend }</span>
+						}
+					</span>
+					<svg class="sparkline" aria-hidden="true" viewBox="0 0 240 38" preserveAspectRatio="none"></svg>
+				</button>
+			}
+		</div>
+		<div class="dash-card report keel-reserve" hidden>
+			<div class="card-title">
+				<h2 id="chart-title">{ d.Metrics[0].Label }</h2>
+				if d.Admin {
+					<span class="report-note" data-revenue={ "After refunds · " + d.Metrics[0].Unit }>After refunds · { d.Metrics[0].Unit }</span>
+				}
+				<div class="chart-tools">
+					<span class="legend">Current period</span>
+					<label><input type="checkbox" checked/> Previous period</label>
+					<button type="button" id="export" class="dash-btn" aria-label="Download daily metrics as CSV" title="Download CSV">
+						@glyph("download")
+						<span>Export</span>
+					</button>
+				</div>
+			</div>
+			<div class="plot">
+				<svg role="img" aria-labelledby="chart-title" width="100%" height="100%"></svg>
+				<input type="range" aria-label="Explore daily totals" min="0" max={ fmt.Sprint(d.Range - 1) } value={ fmt.Sprint(d.Range - 1) }/>
+				<div class="plot-empty" role="status" hidden></div>
+				<div class="plot-tip" hidden></div>
+			</div>
+		</div>
+	</section>
+	<script src={ d.Script } defer nonce={ web.Nonce(ctx) }></script>
+}
+
+templ adminToolbar(title string) {
+	<div class="crumb admin-crumb">
+		<a href="/admin" aria-label="Dashboard">@glyph("panel")</a>
+		<span>Admin</span>
+		@ui.Icon(ui.IconChevronRight)
+		<strong>{ title }</strong>
+	</div>
+	<a class="admin-site-link" href="/" aria-label="Back to the site">
+		<span>Back to the site</span>
+		@ui.Icon(ui.IconExternal)
+	</a>
+	@navEnd(auth.CurrentUser(ctx))
+}
+
+templ adminOverview(d dashboardData, report admin.DashboardReport) {
+	<div class="dashboard admin-overview">
+		<div class="dash-head">
+			<h1>Dashboard</h1>
+			<div class="dash-actions">
+				@reportControls(d)
+				<a class="dash-btn primary" href="/admin/users">
+					@glyph("user")
+					<span>Manage users</span>
+				</a>
+			</div>
+		</div>
+		@reportChart(d)
+		<div class="admin-panels">
+			<section class="dash-card">
+				@adminPanelTitle("Accounts & billing")
+				@adminCounter(report.Accounts, "user")
+				@adminCounter(report.Subscriptions, "repeat")
+				@adminCounter(admin.Stat{Label: "Payments", Href: "/admin/payments"}, "card")
+				@adminCounter(admin.Stat{Label: "Security events", Href: "/admin/security-events"}, "shield")
+			</section>
+			<section class="dash-card">
+				@adminPanelTitle("Operations")
+				for _, item := range report.Queues {
+					@adminCounter(item, queueIcon(item.Href))
+				}
+			</section>
+		</div>
+		if len(report.ExtraStats)>0 {
+			@admin.Stats(report.ExtraStats)
+		}
+		for _, chart := range report.ExtraCharts {
+			@admin.Chart(chart)
+		}
+	</div>
+}
+
+templ adminPanelTitle(label string) {
+	<div class="card-title">
+		<h2>{ label }</h2>
+		<span class="live-label">Live</span>
+	</div>
+}
+
+templ adminCounter(item admin.Stat, icon string) {
+	<a class="admin-counter" href={ templ.URL(item.Href) } data-warn={ fmt.Sprint(item.Warn) }>
+		<span class="counter-icon" data-icon={ icon }>@glyph(icon)</span>
+		<span class="counter-label">
+			{ item.Label }
+			if item.Note!="" {
+				<small>{ item.Note }</small>
+			}
+		</span>
+		if item.Value!="" {
+			<strong>{ item.Value }</strong>
+		}
+		@ui.Icon(ui.IconChevronRight)
+	</a>
+}

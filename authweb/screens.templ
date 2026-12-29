@@ -26,7 +26,7 @@ func codeLink(next string, recovery bool) string {
 // centred column.
 templ shell(p ui.Page, siteName, home string) {
 	@ui.Base(p) {
-		<div class="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
+		<div class="auth-shell mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
 			<a href={ templ.URL(home) } class="self-center text-lg font-semibold tracking-tight text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ siteName }</a>
 			{ children... }
 		</div>
@@ -370,15 +370,15 @@ templ confirmIdentityScreen(v formView, hasPassword bool) {
 }
 
 // section is one titled block of the account page.
-templ section(title string) {
-	<section class="flex flex-col gap-4 border-t border-line pt-8">
+templ section(kind, title string) {
+	<section data-account={ kind } class="flex flex-col gap-4 border-t border-line pt-8">
 		<h2 class="text-lg font-semibold tracking-tight text-ink">{ title }</h2>
 		{ children... }
 	</section>
 }
 
 templ accountScreen(v accountView) {
-	<div class="flex items-start justify-between gap-4">
+	<div class="account-heading flex items-start justify-between gap-4">
 		<h1 class="text-3xl font-semibold tracking-tight text-ink">{ ui.T(ctx, "auth.account.title") }</h1>
 		<form method="post" action={ templ.URL(pathLogout) }>
 			@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
@@ -387,10 +387,9 @@ templ accountScreen(v accountView) {
 		</form>
 	</div>
 	@flash(v.Messages, v.Error)
-	@section(ui.T(ctx, "auth.account.email.title")) {
-		<p class="text-ink-muted">{ ui.T(ctx, "auth.account.email.current", v.Email) }</p>
+	@section("email", ui.T(ctx, "auth.account.email.title")) {
 		<form method="post" action={ templ.URL(pathAccountEmail) } class="flex max-w-md flex-col gap-4">
-			@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.account.email.new"), Type: "email", Value: v.NewEmail, Error: v.EmailError, Autocomplete: "email", Required: true})
+			@ui.Field(ui.FieldProps{Name: "email", Label: ui.T(ctx, "auth.account.email.new"), Hint: ui.T(ctx, "auth.account.email.current", v.Email), Type: "email", Value: v.NewEmail, Error: v.EmailError, Autocomplete: "email", Required: true})
 			<div>
 				@ui.Button(ui.ButtonProps{Kind: ui.ButtonSecondary}) {
 					{ ui.T(ctx, "auth.account.email.submit") }
@@ -398,7 +397,7 @@ templ accountScreen(v accountView) {
 			</div>
 		</form>
 	}
-	@section(ui.T(ctx, "auth.account.password.title")) {
+	@section("password", ui.T(ctx, "auth.account.password.title")) {
 		if !v.HasPassword {
 			<p class="text-ink-muted">{ ui.T(ctx, "auth.account.password.none") }</p>
 		}
@@ -416,7 +415,7 @@ templ accountScreen(v accountView) {
 		</form>
 	}
 	if v.TwoFactorAvailable || v.TwoFactor {
-		@section(ui.T(ctx, "auth.twofactor.title")) {
+		@section("twofactor", ui.T(ctx, "auth.twofactor.title")) {
 			if v.TwoFactor {
 				<p class="text-ink-muted">{ ui.T(ctx, "auth.twofactor.on") }</p>
 				if v.RecoveryLeft <= 3 {
@@ -448,7 +447,7 @@ templ accountScreen(v accountView) {
 			}
 		}
 	}
-	@section(ui.T(ctx, "auth.account.sessions.title")) {
+	@section("sessions", ui.T(ctx, "auth.account.sessions.title")) {
 		<ul class="flex flex-col divide-y divide-line rounded-card border border-line bg-surface-raised">
 			for _, s := range v.Sessions {
 				<li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -483,7 +482,7 @@ templ accountScreen(v accountView) {
 			</form>
 		}
 	}
-	@section(ui.T(ctx, "auth.account.delete.title")) {
+	@section("delete", ui.T(ctx, "auth.account.delete.title")) {
 		<p class="text-ink-muted">{ ui.T(ctx, "auth.account.delete.body") }</p>
 		<form method="post" action={ templ.URL(pathAccountDelete) } class="flex max-w-md flex-col gap-4">
 			@ui.Field(ui.FieldProps{Name: "confirm", Label: ui.T(ctx, "auth.account.delete.confirm"), Error: v.DeleteError, Autocomplete: "off", Required: true})

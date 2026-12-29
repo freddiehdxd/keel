@@ -193,7 +193,7 @@ type Field struct {
 	Key string
 	// Label is its visible label.
 	Label string
-	// Hint is help text under the label.
+	// Hint is help text below the control.
 	Hint string
 	// Kind says which control is shown.
 	Kind FieldKind

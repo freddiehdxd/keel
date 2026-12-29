@@ -152,12 +152,11 @@ It does these steps in order and stops at the first one that fails:
    service. systemd keeps the socket open while the new binary starts, so
    requests that arrive in that moment wait and are then served: none is
    dropped.
-6. Waits for `/readyz`. If the new release does not become ready in 30
-   seconds, the previous release is made current again, restarted, and
-   checked in the same way. The database stays migrated: an earlier release
-   starts on a database a newer one has migrated, and works as long as the
-   migration did not remove something it uses. So write migrations that the
-   previous release can live with (add first, remove in a later release).
+6. Checks `/readyz`. If the restart fails or the new release fails its
+   readiness check, deploy switches back to the previous release when one
+   exists, restarts it and checks `/readyz` again. The database stays
+   migrated, so keep migrations compatible with the previous release
+   (add first, remove in a later release).
 7. Removes all but the five newest releases.
 
 The first deploy of a site that has no backups set up yet needs
@@ -184,7 +183,12 @@ With `BACKUP_R2_BUCKET` set, the site backs its database up every night to
 a private bucket, keeps 14 daily and 8 weekly backups, restores the newest
 one into a scratch database once a week to prove it works, and alerts
 (`ALERT_EMAIL`) when a backup is more than 26 hours old or a restore test
-fails. By hand:
+fails. New schedules wait 26 hours before the first restore and age
+checks, allowing time for the first 02:30 UTC backup to finish. Restarting
+the service preserves the deadline. When no good backup exists, the
+hourly check alerts and the weekly check skips the restore.
+
+To run either operation manually, use
 
 ```
 server backup

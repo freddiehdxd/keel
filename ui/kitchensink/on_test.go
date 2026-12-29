@@ -38,7 +38,7 @@ func site(t *testing.T, env config.Env) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := string(tokens) + "\nbody{background-color:var(--keel-surface);color:var(--keel-ink)}\n[hidden]{display:none!important}\n.bg-surface{background-color:var(--keel-surface)}\n"
+	css := string(tokens) + "\nbody{background-color:var(--keel-surface);color:var(--keel-ink)}\n[hidden]{display:none!important}\n.inline-flex{display:inline-flex}\n.bg-surface{background-color:var(--keel-surface)}\n"
 	assets, err := web.NewAssets(ui.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte(css)}})
 	if err != nil {
 		t.Fatal(err)

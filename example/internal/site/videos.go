@@ -27,23 +27,27 @@ const jobVideo = "video.process"
 
 // Limits on what the video job will process. They are this site's choice.
 const (
-	// defaultVideoMax is the longest video accepted; App.VideoMax overrides
-	// it in tests.
+	// Pro doubles the free plan's duration. Both share the same size cap.
 	defaultVideoMax = 30 * time.Minute
 	maxVideoSide    = 4096
 	// maxCopyBytes stops a copy that grows beyond what an upload may be.
 	maxCopyBytes = 2 << 30
 )
 
-// tooLong is what a member is told about a video over the limit.
-const tooLong = "Videos can be at most 30 minutes long."
-
-// videoMax returns the longest video the site accepts.
-func (a *App) videoMax() time.Duration {
-	if a.VideoMax > 0 {
-		return a.VideoMax
+// videoMax checks the owner's current access once per processing attempt.
+func (a *App) videoMax(ctx context.Context, owner int64) (time.Duration, error) {
+	pro, err := a.Pay.Entitled(ctx, owner, PlanPro)
+	if err != nil {
+		return 0, err
 	}
-	return defaultVideoMax
+	limit := a.VideoMax
+	if limit <= 0 {
+		limit = defaultVideoMax
+	}
+	if pro {
+		limit *= 2
+	}
+	return limit, nil
 }
 
 // videoJob is the payload of the video job.
@@ -135,6 +139,18 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 		return err
 	}
 
+	limit, err := a.videoMax(ctx, f.Owner)
+	if err != nil {
+		return err
+	}
+	tooLong := func() error {
+		duration := limit.String()
+		if limit%time.Minute == 0 {
+			duration = fmt.Sprintf("%d minutes", limit/time.Minute)
+		}
+		return refuse("Videos can be at most "+duration+" long.", errors.New("video too long"))
+	}
+
 	dir, err := os.MkdirTemp("", "keel-video-")
 	if err != nil {
 		return err
@@ -153,8 +169,8 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 		return err
 	case !info.HasVideo():
 		return refuse("This file has no video in it.", errors.New("no video stream"))
-	case info.Duration > a.videoMax():
-		return refuse(tooLong, errors.New("video too long"))
+	case info.Duration > limit:
+		return tooLong()
 	case info.Width > maxVideoSide || info.Height > maxVideoSide:
 		return refuse("This video's picture is too large to process.", errors.New("video too large"))
 	}
@@ -179,7 +195,6 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 	// recorded straight from a browser states none), so the copy itself is
 	// cut off just past the limit, and a copy that reaches the limit means
 	// the original was too long.
-	limit := a.videoMax()
 	if err := tools.Transcode(ctx, src, f.ContentType, play, media.TranscodeOptions{
 		MaxHeight: 720, MaxDuration: limit + time.Second, MaxBytes: maxCopyBytes,
 	}); err != nil {
@@ -190,7 +205,7 @@ func (a *App) processVideo(ctx context.Context, j *jobs.Job) error {
 		return err
 	}
 	if made.Duration > limit {
-		return refuse(tooLong, errors.New("video too long"))
+		return tooLong()
 	}
 	if info.Duration <= 0 {
 		info.Duration = made.Duration
@@ -313,8 +328,10 @@ type videosData struct {
 func (a *App) videos(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r.Context())
 	rows, err := a.Pool.Query(r.Context(),
-		`select file_id, title, status, error, coalesce(duration_ms, 0), created_at
-		 from videos where owner_id = $1 order by created_at desc, id desc limit 50`, user.ID)
+		`select v.file_id, v.title, v.status, v.error, coalesce(v.duration_ms, 0), v.created_at
+		 from videos v join keel.files f on f.public_id = v.file_id
+		 where v.owner_id = $1 and f.status <> 'deleting'
+		 order by v.created_at desc, v.id desc limit 50`, user.ID)
 	if err != nil {
 		a.Log.Error("listing videos failed", "error", err.Error())
 		web.Error(w, r, http.StatusInternalServerError)
@@ -358,9 +375,8 @@ func (a *App) videos(w http.ResponseWriter, r *http.Request) {
 
 // deleteVideo removes one of the member's videos and its stored files.
 // Someone else's video and one that does not exist get the same answer.
-// The stored files go first: if storage cannot be reached, the video stays
-// listed and the member can try again, instead of files being left behind
-// with no page that shows them.
+// Storage marks the file for deletion before removing its objects. The
+// video disappears from listings even if a later sweep must finish the job.
 func (a *App) deleteVideo(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r.Context())
 	id := chi.URLParam(r, "id")

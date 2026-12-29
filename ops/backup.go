@@ -205,24 +205,23 @@ func (b *Backups) newKey(t time.Time) (string, error) {
 	return fmt.Sprintf("backups/%s/%s/%s-%s.dump", b.site, t.Format("2006/01"), t.Format("20060102T150405Z"), hex.EncodeToString(r[:])), nil
 }
 
-// lock takes one of the two advisory locks on a connection of its own, and
-// returns the function that gives it back. It returns ErrBusy when another
-// process holds the lock.
-func (b *Backups) lock(ctx context.Context, key int64) (unlock func(), err error) {
+// lock returns the connection holding the advisory lock. Use it for every
+// query until unlock, since it may be the only connection in the pool.
+func (b *Backups) lock(ctx context.Context, key int64) (*pgxpool.Conn, func(), error) {
 	conn, err := b.pool.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("ops: getting a database connection: %w", err)
+		return nil, nil, fmt.Errorf("ops: getting a database connection: %w", err)
 	}
 	var got bool
 	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock($1)`, key).Scan(&got); err != nil {
 		conn.Release()
-		return nil, fmt.Errorf("ops: taking the lock: %w", err)
+		return nil, nil, fmt.Errorf("ops: taking the lock: %w", err)
 	}
 	if !got {
 		conn.Release()
-		return nil, ErrBusy
+		return nil, nil, ErrBusy
 	}
-	return func() {
+	return conn, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if _, err := conn.Exec(ctx, `select pg_advisory_unlock($1)`, key); err != nil {
@@ -281,7 +280,7 @@ func (b *Backups) clean(err error) error {
 }
 
 func (b *Backups) run(ctx context.Context) (Backup, error) {
-	unlock, err := b.lock(ctx, backupLockKey)
+	conn, unlock, err := b.lock(ctx, backupLockKey)
 	if err != nil {
 		return Backup{}, err
 	}
@@ -289,7 +288,7 @@ func (b *Backups) run(ctx context.Context) (Backup, error) {
 
 	// With the lock held, a row still marked as running belongs to a run
 	// that died.
-	if _, err := b.pool.Exec(ctx, `update keel.backups set status = $1, finished_at = now(), error = $2 where status = $3`,
+	if _, err := conn.Exec(ctx, `update keel.backups set status = $1, finished_at = now(), error = $2 where status = $3`,
 		StatusFailed, "the backup did not finish", StatusRunning); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
@@ -304,7 +303,7 @@ func (b *Backups) run(ctx context.Context) (Backup, error) {
 		return Backup{}, err
 	}
 	bk := Backup{Key: key, StartedAt: started, Status: StatusRunning}
-	if err := b.pool.QueryRow(ctx, `insert into keel.backups (key, started_at, status) values ($1, $2, $3) returning id`,
+	if err := conn.QueryRow(ctx, `insert into keel.backups (key, started_at, status) values ($1, $2, $3) returning id`,
 		key, started, StatusRunning).Scan(&bk.ID); err != nil {
 		return Backup{}, fmt.Errorf("ops: recording the backup: %w", err)
 	}
@@ -313,7 +312,7 @@ func (b *Backups) run(ctx context.Context) (Backup, error) {
 	if err == nil {
 		bk.Size, bk.SHA256, bk.Status, bk.FinishedAt = size, sum, StatusOK, b.o.now()
 		recordCtx, cancel := after(ctx, 30*time.Second)
-		_, err = b.pool.Exec(recordCtx, `update keel.backups set status = $1, size = $2, sha256 = $3, finished_at = $4 where id = $5`,
+		_, err = conn.Exec(recordCtx, `update keel.backups set status = $1, size = $2, sha256 = $3, finished_at = $4 where id = $5`,
 			StatusOK, size, sum, bk.FinishedAt, bk.ID)
 		cancel()
 		if err != nil {
@@ -329,7 +328,7 @@ func (b *Backups) run(ctx context.Context) (Backup, error) {
 		}
 		bk.Status, bk.Error, bk.FinishedAt = StatusFailed, msg, b.o.now()
 		recordCtx, cancel := after(ctx, 30*time.Second)
-		if _, recErr := b.pool.Exec(recordCtx, `update keel.backups set status = $1, error = $2, finished_at = $3 where id = $4`,
+		if _, recErr := conn.Exec(recordCtx, `update keel.backups set status = $1, error = $2, finished_at = $3 where id = $4`,
 			StatusFailed, msg, bk.FinishedAt, bk.ID); recErr != nil {
 			b.log.Error("ops: could not record a failed backup", "error", b.conn.scrub(recErr.Error()))
 		}
@@ -340,7 +339,7 @@ func (b *Backups) run(ctx context.Context) (Backup, error) {
 
 	b.log.Info("ops: backup stored", "key", key, "bytes", size, "sha256", sum,
 		"seconds", bk.FinishedAt.Sub(started).Round(time.Millisecond).Seconds())
-	if err := b.prune(ctx); err != nil {
+	if err := b.prune(ctx, conn); err != nil {
 		// The backup itself is good; old ones are removed next time.
 		b.log.Error("ops: could not remove old backups", "error", b.conn.scrub(err.Error()))
 	}
@@ -442,14 +441,14 @@ const failedRowLife = 90 * 24 * time.Hour
 
 // prune removes good backups the retention no longer keeps, and the records
 // of failed ones after ninety days.
-func (b *Backups) prune(ctx context.Context) error {
+func (b *Backups) prune(ctx context.Context, conn *pgxpool.Conn) error {
 	type row struct {
 		id  int64
 		key string
 		at  time.Time
 	}
 	read := func(sql string, args ...any) ([]row, error) {
-		rows, err := b.pool.Query(ctx, sql, args...)
+		rows, err := conn.Query(ctx, sql, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -489,7 +488,7 @@ func (b *Backups) prune(ctx context.Context) error {
 			}
 			continue
 		}
-		if _, err := b.pool.Exec(ctx, `delete from keel.backups where id = $1`, g.id); err != nil {
+		if _, err := conn.Exec(ctx, `delete from keel.backups where id = $1`, g.id); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -520,12 +519,16 @@ func scanBackup(r pgx.CollectableRow) (Backup, error) {
 
 // Latest returns the newest good backup, or ErrNoBackup.
 func (b *Backups) Latest(ctx context.Context) (Backup, error) {
-	bk, err := b.latest(ctx)
+	bk, err := latestBackup(ctx, b.pool)
 	return bk, b.clean(err)
 }
 
-func (b *Backups) latest(ctx context.Context) (Backup, error) {
-	rows, err := b.pool.Query(ctx, `select `+backupColumns+` from keel.backups where status = $1 and finished_at is not null order by finished_at desc, id desc limit 1`, StatusOK)
+type backupReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func latestBackup(ctx context.Context, db backupReader) (Backup, error) {
+	rows, err := db.Query(ctx, `select `+backupColumns+` from keel.backups where status = $1 and finished_at is not null order by finished_at desc, id desc limit 1`, StatusOK)
 	if err != nil {
 		return Backup{}, fmt.Errorf("ops: reading backups: %w", err)
 	}

@@ -1,0 +1,120 @@
+package site
+
+import (
+	"github.com/freddiehdxd/keel/i18n"
+	"github.com/freddiehdxd/keel/legal"
+	"github.com/freddiehdxd/keel/ui"
+)
+
+templ glyph(name string) {
+	<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true">
+		<path d={ glyphs[name] }></path>
+	</svg>
+}
+
+templ railLinks(title string, links []workspaceLink) {
+	<div class="rail-group">
+		<h2>{ title }</h2>
+		for _, link := range links {
+			<a
+				href={ templ.URL(link.URL) }
+				if link.Current {
+					aria-current="page"
+				}
+			>
+				@glyph(link.Icon)
+				{ link.Label }
+			</a>
+		}
+	</div>
+}
+
+templ rail(w *workspaceView) {
+	<nav aria-label={ ui.T(ctx, "site.workspace") } class="rail">
+		@railLinks(ui.T(ctx, "site.workspace"), w.Tools)
+		@railLinks(ui.T(ctx, "site.settings"), w.Settings)
+		<div class="rail-group rail-extra">
+			if w.Admin {
+				<a href="/admin">
+					@glyph("shield")
+					<span>{ ui.T(ctx, "site.nav.admin") }</span>
+				</a>
+			}
+			<a href={ templ.URL(i18n.Path(ctx, "/")) }>
+				@glyph("globe")
+				<span>{ ui.T(ctx, "site.nav.site") }</span> @ui.Icon(ui.IconExternal)
+			</a>
+		</div>
+		<a class="rail-user" href={ templ.URL(i18n.Path(ctx, "/account")) }>
+			<span class="initial">{ w.Initial }</span>
+			<span class="min-w-0"><strong class="block truncate">{ w.Email }</strong><small>{ w.Role }</small></span>
+		</a>
+	</nav>
+}
+
+templ profile(w *workspaceView) {
+	<div class="profile panorama">
+		<a class="initial" href={ templ.URL(i18n.Path(ctx, "/files#avatar-now")) } aria-label={ ui.T(ctx, "site.profile") }>
+			if w.Avatar != "" {
+				<img src={ w.Avatar } alt=""/>
+			} else {
+				{ w.Initial }
+			}
+		</a>
+		<div class="min-w-0">
+			<div class="identity">
+				<strong>{ w.Email }</strong>
+				<span>{ w.Role }</span>
+			</div>
+			<p>
+				@glyph("calendar")
+				<span>{ ui.T(ctx, "site.joined", w.Joined) }</span>
+			</p>
+		</div>
+	</div>
+}
+
+templ workspaceShell(f frameData, content templ.Component) {
+	{{ w := f.Workspace }}
+	<a href="#main" class="sr-only focus:not-sr-only">{ ui.T(ctx, "ui.skip") }</a>
+	<div class="workspace">
+		<aside class="sidebar">
+			<a class="brand" href={ templ.URL(f.Shell.Navbar.BrandHref) }>{ f.Shell.Navbar.Brand }</a>
+			@rail(w)
+		</aside>
+		<div class="desk">
+			<header class="toolbar">
+				<details class="compact-nav">
+					<summary aria-label={ ui.T(ctx, "ui.nav.menu") }>@ui.Icon(ui.IconMenu)</summary>
+					@rail(w)
+				</details>
+				<div class="crumb">
+					<a href={ templ.URL(i18n.Path(ctx, "/members")) } aria-label={ ui.T(ctx, "site.nav.overview") }>
+                        @glyph("panel")
+                    </a>
+					<span>{ w.Group }</span>
+					@ui.Icon(ui.IconChevronRight)
+					<strong>{ w.Page }</strong>
+				</div>
+				@f.Shell.Navbar.End
+			</header>
+			<main id="main" class="desk-main">
+				@i18n.Hint()
+				if w.Account {
+					<div class="settings-grid">
+						@profile(w)
+						@content
+					</div>
+				} else {
+					@content
+				}
+			</main>
+			<footer class="desk-footer">
+				for _, item := range f.Legal {
+					<a href={ templ.URL(item.Href) }>{ item.Label }</a>
+				}
+				@legal.SettingsLink()
+			</footer>
+		</div>
+	</div>
+}

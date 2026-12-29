@@ -409,9 +409,10 @@ func (q *Queue) rescue(ctx context.Context) (int, error) {
 	return len(found), nil
 }
 
-// Schedule says when a repeating job runs. Make one with Every or Daily.
+// Schedule says when a repeating job runs. Make one with Every, EveryAfter or Daily.
 type Schedule struct {
 	every  time.Duration
+	delay  time.Duration
 	daily  bool
 	hour   int
 	minute int
@@ -421,6 +422,12 @@ type Schedule struct {
 // After an outage it runs once, not once per missed period.
 func Every(period time.Duration) Schedule {
 	return Schedule{every: period}
+}
+
+// EveryAfter works like Every but waits delay before the first run.
+// The queue stores the first due time, so restarting does not reset the wait.
+func EveryAfter(period, delay time.Duration) Schedule {
+	return Schedule{every: period, delay: delay}
 }
 
 // Daily runs a job once a day at the given hour and minute, in UTC.
@@ -446,7 +453,7 @@ func (s Schedule) first(now time.Time) time.Time {
 	if s.daily {
 		return s.Next(now)
 	}
-	return now
+	return now.Add(s.delay)
 }
 
 // valid reports whether the schedule can be used.
@@ -454,7 +461,7 @@ func (s Schedule) valid() bool {
 	if s.daily {
 		return s.hour >= 0 && s.hour <= 23 && s.minute >= 0 && s.minute <= 59
 	}
-	return s.every > 0
+	return s.every > 0 && s.delay >= 0
 }
 
 // Schedule makes a job of a registered kind repeat. name identifies the
@@ -466,7 +473,7 @@ func (q *Queue) Schedule(name string, when Schedule, kindName string, payload an
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if name == "" || !when.valid() {
-		panic("jobs: the schedule " + name + " needs a name and a period above zero, or a valid time of day")
+		panic("jobs: the schedule " + name + " needs a name and a positive period with a nonnegative delay, or a valid time of day")
 	}
 	if _, ok := q.kinds[kindName]; !ok {
 		panic("jobs: the schedule " + name + " names the kind " + kindName + ", which is not registered")
@@ -515,7 +522,9 @@ func (q *Queue) tickOne(ctx context.Context, s schedule) error {
 		`select next_run_at from keel.job_schedules where name = $1 and next_run_at <= $2 for update skip locked`,
 		s.name, now).Scan(&due)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		// A new schedule may start in the future. Keep its first due
+		// time so the next tick can find it after that time has passed.
+		return tx.Commit(ctx)
 	}
 	if err != nil {
 		return err

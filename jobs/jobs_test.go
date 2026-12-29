@@ -572,6 +572,69 @@ func TestAScheduleDoesNotPileUpBehindASlowRun(t *testing.T) {
 	}
 }
 
+func TestDelayedIntervalKeepsItsFirstRunAcrossRestarts(t *testing.T) {
+	q, c, pool := newQueue(t)
+	ctx := t.Context()
+	const week = 7 * 24 * time.Hour
+	if EveryAfter(week, -time.Second).valid() {
+		t.Fatal("negative start delay accepted")
+	}
+	register := func() {
+		q.Register("verify", func(context.Context, *Job) error { return nil }, Kind{})
+		q.Schedule("restore-check", EveryAfter(week, 26*time.Hour), "verify", nil)
+	}
+	tick := func(want int) {
+		t.Helper()
+		if err := q.tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := q.Drain(ctx); err != nil || n != want {
+			t.Fatalf("at %v ran %d jobs, want %d: %v", c.Now(), n, want, err)
+		}
+	}
+	register()
+	tick(0)
+	c.Add(25 * time.Hour)
+	q = New(pool, slog.Default(), Options{Now: c.Now})
+	register()
+	tick(0)
+	c.Add(time.Hour)
+	tick(1)
+	c.Add(week - time.Second)
+	tick(0)
+	c.Add(time.Second)
+	tick(1)
+}
+
+func TestDailyScheduleSurvivesUntilItsFirstRun(t *testing.T) {
+	q, c, pool := newQueue(t)
+	ctx := t.Context()
+	q.Register("nightly", func(context.Context, *Job) error { return nil }, Kind{})
+	q.Schedule("backup", Daily(3, 30), "nightly", nil)
+	tick := func(want int) {
+		t.Helper()
+		if err := q.tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := q.Drain(ctx); err != nil || n != want {
+			t.Fatalf("at %v ran %d jobs, want %d: %v", c.Now(), n, want, err)
+		}
+	}
+	tick(0) // 03:04:05 UTC
+	var due time.Time
+	if err := pool.QueryRow(ctx, "select next_run_at from keel.job_schedules where name = 'backup'").Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if !due.Equal(Daily(3, 30).Next(c.Now())) {
+		t.Fatalf("unexpected first run at %v", due)
+	}
+	c.Add(26 * time.Minute) // First poll just after 03:30.
+	tick(1)
+	tick(0)
+	c.Add(24 * time.Hour)
+	tick(1)
+}
+
 func TestDailyRunsAtItsTime(t *testing.T) {
 	d := Daily(3, 30)
 	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)

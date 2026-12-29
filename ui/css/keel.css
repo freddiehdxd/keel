@@ -21,6 +21,8 @@
 
 :root {
   color-scheme: light dark;
+  /* Keep the same content width on short and scrollable pages. */
+  scrollbar-gutter: stable;
 
   --keel-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --keel-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
@@ -126,14 +128,25 @@
   --ease-keel: var(--keel-ease-out);
 }
 
-/*
- * Motion and states that utilities cannot express. Everything here is in the
- * components layer, so a utility class on an element still wins.
- */
-
-/* Ordinary page loads cross-fade in browsers that support it. */
-@view-transition {
-  navigation: auto;
+/* Match each control's final display while its script loads. Override
+   Tailwind's hidden rule only for these controls and opted-in blocks.
+   Without scripting they stay out of the layout entirely. */
+@layer base {
+  @media (scripting: enabled) {
+    keel-theme[hidden],
+    keel-copy [data-copy-button][hidden] {
+      display: inline-flex !important;
+      visibility: hidden;
+    }
+    [data-keel-consent-open][hidden] {
+      display: inline-block !important;
+      visibility: hidden;
+    }
+    .keel-reserve[hidden] {
+      display: block !important;
+      visibility: hidden;
+    }
+  }
 }
 
 @layer components {
@@ -196,6 +209,11 @@
     }
   }
 
+  /* A closed dialog must not leave an empty item in a flex or grid layout. */
+  keel-modal {
+    display: contents;
+  }
+
   /* Modal: rises and fades in, and out again. */
   dialog.keel-dialog {
     opacity: 0;
@@ -229,22 +247,18 @@
     }
   }
 
-  /* Dropdown menu: drops and fades in. */
+  /* Fade at the position measured by keel-menu before the first paint. */
   [popover].keel-popover {
     opacity: 0;
-    transform: translateY(-0.25rem);
     transition:
       opacity var(--keel-duration-fast) ease-out,
-      transform var(--keel-duration-fast) var(--keel-ease-out),
       overlay var(--keel-duration-fast) allow-discrete,
       display var(--keel-duration-fast) allow-discrete;
   }
   [popover].keel-popover:popover-open {
     opacity: 1;
-    transform: none;
     @starting-style {
       opacity: 0;
-      transform: translateY(-0.25rem);
     }
   }
 

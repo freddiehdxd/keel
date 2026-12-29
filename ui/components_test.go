@@ -69,6 +69,7 @@ func TestFieldIsWiredForAccessibility(t *testing.T) {
 			t.Errorf("field lacks %s:\n%s", want, out)
 		}
 	}
+	checkMessageOrder(t, out, "<input", "f-email")
 	noInlineCode(t, "Field", out)
 
 	plain := html(t, Field(FieldProps{Name: "name", Label: "Name"}), "")

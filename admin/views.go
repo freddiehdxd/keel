@@ -13,11 +13,12 @@ import (
 
 // layoutView is what the panel's frame shows around a page.
 type layoutView struct {
-	Site  string
-	Home  string
-	Nav   []navGroup
-	Title string
-	Email string
+	Toolbar templ.Component
+	Site    string
+	Home    string
+	Nav     []navGroup
+	Title   string
+	Email   string
 }
 
 // listView is what a resource's table page shows.

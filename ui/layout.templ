@@ -6,10 +6,10 @@ package ui
 // so it opens without scripts.
 templ Navbar(p NavbarProps) {
 	<header class="relative z-30 border-b border-line bg-surface-raised">
-		<nav aria-label={ T(ctx, "ui.nav.main") } class="mx-auto flex h-16 w-full max-w-6xl items-center gap-6 px-4 sm:px-6">
-			<a href={ templ.URL(p.brandHref()) } class="rounded-sm text-base font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ p.Brand }</a>
+		<nav aria-label={ T(ctx, "ui.nav.main") } class="mx-auto flex min-h-16 w-full max-w-6xl flex-wrap items-center gap-2 px-4 py-2 sm:gap-x-6 sm:px-6">
+			<a href={ templ.URL(p.brandHref()) } class="rounded-sm text-base font-semibold tracking-tight wrap-anywhere text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{ p.Brand }</a>
 			if len(p.Links) > 0 {
-				<ul class="hidden items-center gap-6 md:flex">
+				<ul class="hidden flex-wrap items-center gap-x-6 gap-y-2 lg:flex">
 					for _, item := range p.Links {
 						<li>
 							<a href={ templ.URL(item.Href) } { currentAttrs(item)... } class={ navLinkClass }>{ item.Label }</a>
@@ -17,12 +17,12 @@ templ Navbar(p NavbarProps) {
 					}
 				</ul>
 			}
-			<div class="ml-auto flex items-center gap-3">
+			<div class="ml-auto flex flex-wrap items-center justify-end gap-0.5 min-[380px]:gap-2 sm:gap-3 max-sm:[&>a]:px-1">
 				if p.End != nil {
 					@p.End
 				}
 				if len(p.Links) > 0 {
-					<details class="group md:hidden">
+					<details class="group lg:hidden">
 						<summary aria-label={ T(ctx, "ui.nav.menu") } class={ iconButtonClass + " list-none [&::-webkit-details-marker]:hidden" }>
 							@Icon(IconMenu)
 						</summary>
@@ -46,7 +46,7 @@ templ Footer(p FooterProps) {
 	<footer class="border-t border-line bg-surface-raised">
 		<div class="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6">
 			if len(p.Columns) > 0 {
-				<div class="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-4">
+				<div class="grid grid-cols-2 gap-8 sm:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
 					for _, col := range p.Columns {
 						<div class="flex flex-col gap-3">
 							<h2 class="text-sm font-semibold text-ink">{ col.Title }</h2>
@@ -71,14 +71,14 @@ templ Footer(p FooterProps) {
 // PageHeader is the top of a page's content: its title, one sentence about
 // it, and its main actions (the component's children).
 templ PageHeader(title, lead string) {
-	<div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+	<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
 		<div class="flex min-w-0 flex-col gap-2">
 			<h1 class="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{ title }</h1>
 			if lead != "" {
 				<p class="max-w-2xl text-base text-ink-muted">{ lead }</p>
 			}
 		</div>
-		<div class="flex flex-wrap items-center gap-3">
+		<div class="flex flex-wrap items-center gap-3 empty:hidden">
 			{ children... }
 		</div>
 	</div>

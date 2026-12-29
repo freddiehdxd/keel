@@ -10,9 +10,70 @@ import (
 	"time"
 
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/config"
+	"github.com/freddiehdxd/keel/jobs"
+	"github.com/freddiehdxd/keel/keeltest"
+	"github.com/freddiehdxd/keel/ops"
 
 	"github.com/freddiehdxd/keel-starter/internal/site"
 )
+
+func TestBackupChecksWaitForTheFirstNightlyBackup(t *testing.T) {
+	app, _ := newAppWith(t, func(p *site.Parts) {
+		p.DatabaseURL = config.Secret(keeltest.DatabaseURL(t, p.Pool))
+		p.Backups = &ops.BackupConfig{
+			Endpoint: "https://test.r2.cloudflarestorage.com", Bucket: "backups",
+			AccessKeyID: "test", SecretAccessKey: "test", PgRestorePath: t.TempDir() + "/missing",
+		}
+	})
+	// Register the real schedules without letting any worker consume them.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		app.Jobs.Run(ctx, nil)
+	}()
+	defer func() { cancel(); <-stopped }()
+	for {
+		var count, deferred int
+		err := app.Pool.QueryRow(ctx, `select count(*), count(*) filter (
+			where last_run_at is null and next_run_at > now() + interval '25 hours')
+			from keel.job_schedules where name in ('restore-check', 'backup-age')`).Scan(&count, &deferred)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count == 2 {
+			if deferred != 2 {
+				t.Fatal("backup checks ran before the first nightly backup could finish")
+			}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-stopped
+
+	run := func(want jobs.Status) {
+		t.Helper()
+		id, err := app.Jobs.Enqueue(t.Context(), "ops.restore-check", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.Jobs.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		j, err := app.Jobs.Get(t.Context(), id)
+		if err != nil || j.Status != want {
+			t.Fatalf("expected %s, got %+v, err %v", want, j, err)
+		}
+	}
+	run(jobs.Done) // No backup yet, so don't invoke the missing pg_restore.
+	if _, err := app.Pool.Exec(t.Context(), `insert into keel.backups
+		(key, started_at, finished_at, status) values ('sample', now(), now(), 'ok')`); err != nil {
+		t.Fatal(err)
+	}
+	run(jobs.Failed) // A real restore error must still fail the job.
+}
 
 // adminLogin creates an admin and returns the cookie of a session that
 // passed two-step login, which is what the admin panel asks for.

@@ -55,6 +55,10 @@ type Page struct {
 	// Stylesheet is the asset name of the site's CSS. Empty means
 	// "css/site.css".
 	Stylesheet string
+	// Favicon is the optional asset name for the browser tab icon.
+	Favicon string
+	// FontURL preloads the main WOFF2 font. Use the exact URL from @font-face.
+	FontURL string
 	// Assets resolves asset names to hashed URLs. Required.
 	Assets *web.Assets
 	// Dev adds the live-reload script. Set it to devmode.Enabled(env).

@@ -36,13 +36,13 @@ func (a *App) show(w http.ResponseWriter, r *http.Request, p ui.Page, content te
 
 // home serves the home page.
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
-	p := a.view(w, r, "Keel starter", "A site built on Keel: Go, templ, Tailwind and htmx, with no Node.")
+	p := a.view(w, r, "Keel starter", "A private workspace for projects, activity and files, built with Keel.")
 	// Structured data tells search engines what the site is and who runs it.
 	p.JSONLD = []any{
 		seo.WebSite(Name, a.SEO.Abs("/")),
 		seo.Organization(Name, a.SEO.Abs("/"), ""),
 	}
-	a.show(w, r, p, homePage())
+	a.show(w, r, p, homePage(auth.CurrentUser(r.Context()) != nil))
 }
 
 // aboutPublished is when the about page was written. A real site reads such
@@ -53,7 +53,7 @@ var aboutPublished = time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 // or a link preview reads: description, canonical address, Open Graph,
 // Twitter card and structured data.
 func (a *App) about(w http.ResponseWriter, r *http.Request) {
-	p := a.view(w, r, "About · "+Name, "What Keel is, why it has no Node in it, and what every site built on it starts with.")
+	p := a.view(w, r, "About · "+Name, "Explore project tracking, file storage and account security in Keel.")
 	p.Type = "article"
 	p.Published, p.Modified = aboutPublished, aboutPublished
 	p.JSONLD = []any{
@@ -88,9 +88,19 @@ func (a *App) members(w http.ResponseWriter, r *http.Request) {
 		web.Error(w, r, http.StatusInternalServerError)
 		return
 	}
-	p := a.view(w, r, "Members area · "+Name, "")
+	p := a.view(w, r, "Overview · "+Name, "")
 	p.NoIndex = true
-	a.show(w, r, p, membersPage(user, pro))
+	w.Header().Set("Cache-Control", "no-store")
+	recent, err := a.fileRows(r.Context(), user.ID, 3)
+	if err != nil {
+		a.Log.Error("listing recent files failed", "error", err.Error())
+	}
+	d, err := a.dashboard(r, user)
+	if err != nil {
+		a.dashboardError(w, r, err)
+		return
+	}
+	a.show(w, r, p, membersPage(user, pro, recent, d))
 }
 
 // pricing serves the pricing page: the plans, and for each price a button
@@ -171,6 +181,22 @@ type fileRow struct {
 	Thumb string
 }
 
+// fileRows lists the signed-in member's most recent files, newest first.
+func (a *App) fileRows(ctx context.Context, owner int64, limit int) ([]fileRow, error) {
+	list, err := a.Files.FilesOf(ctx, owner, KindFile, limit, 0)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]fileRow, 0, len(list))
+	for i := range list {
+		f := &list[i]
+		row := fileRow{ID: f.ID, Name: f.Name, Type: f.ContentType, Size: sizeText(f.Size), Added: f.CreatedAt}
+		row.Thumb, _ = a.Files.URL(f, storage.URLOptions{Variant: "thumb"})
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
 // filesData is what the files page shows.
 type filesData struct {
 	// Avatar is a signed link to the member's profile picture, or "".
@@ -193,17 +219,11 @@ func (a *App) files(w http.ResponseWriter, r *http.Request) {
 		// Signed links are made here, for this visitor, and last minutes.
 		data.Avatar, _ = a.Files.URL(&avatars[0], storage.URLOptions{Variant: "large"})
 	}
-	list, err := a.Files.FilesOf(r.Context(), user.ID, KindFile, 100, 0)
+	data.Rows, err = a.fileRows(r.Context(), user.ID, 100)
 	if err != nil {
 		a.Log.Error("listing files failed", "error", err.Error())
 		web.Error(w, r, http.StatusInternalServerError)
 		return
-	}
-	for i := range list {
-		f := &list[i]
-		row := fileRow{ID: f.ID, Name: f.Name, Type: f.ContentType, Size: sizeText(f.Size), Added: f.CreatedAt}
-		row.Thumb, _ = a.Files.URL(f, storage.URLOptions{Variant: "thumb"})
-		data.Rows = append(data.Rows, row)
 	}
 	p := a.view(w, r, "Your files · "+Name, "")
 	p.NoIndex = true

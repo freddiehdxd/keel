@@ -48,6 +48,9 @@ type Standard struct {
 	Payments *payments.Service
 	// Dashboard adds the site's own numbers and charts to the front page.
 	Dashboard func(ctx context.Context) ([]Stat, []ChartData, error)
+	// DashboardView opts into a custom overview with period comparisons.
+	// The default panel keeps its static 30-day report.
+	DashboardView func(*http.Request, DashboardReport) templ.Component
 }
 
 // SettingKind says which control a setting gets on the settings page.
@@ -81,7 +84,7 @@ type Setting struct {
 // dashboard comes first.
 func (a *Admin) AddStandard(s Standard) {
 	a.AddPage(Page{Title: "Dashboard", View: func(r *http.Request) (templ.Component, error) {
-		return a.dashboard(r.Context(), s)
+		return a.dashboard(r, s)
 	}})
 	a.addUsers()
 	a.Add(a.securityEvents())
@@ -104,104 +107,96 @@ func (a *Admin) AddStandard(s Standard) {
 // yesNo is the label colours of a yes/no column.
 var yesNo = map[string]ui.BadgeKind{"yes": ui.BadgeSuccess, "no": ui.BadgeDanger}
 
-// daily returns one value per day for the last days days (UTC), oldest
-// first, from a query that yields (day, value) rows. The query receives the
-// first day as $1.
-func (a *Admin) daily(ctx context.Context, days int, sql string) ([]Point, float64, error) {
-	today := a.c.Now().UTC().Truncate(24 * time.Hour)
-	first := today.AddDate(0, 0, -(days - 1))
-	rows, err := a.c.Pool.Query(ctx, sql, first)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	byDay := map[string]float64{}
-	for rows.Next() {
-		var day time.Time
-		var value float64
-		if err := rows.Scan(&day, &value); err != nil {
-			return nil, 0, err
-		}
-		byDay[day.UTC().Format("2006-01-02")] = value
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	points := make([]Point, days)
-	total := 0.0
-	for i := range points {
-		day := first.AddDate(0, 0, i)
-		v := byDay[day.Format("2006-01-02")]
-		points[i] = Point{Label: day.Format("2 Jan"), Value: v}
-		total += v
-	}
-	return points, total, nil
+// DashboardReport contains the same live numbers as the standard panel.
+// Daily values are UTC, oldest first, with the preceding Days values followed
+// by the current Days values. Revenue is net of refunds in minor units.
+// Active accounts count distinct users per period, not the sum of daily logins.
+type DashboardReport struct {
+	Today                             time.Time
+	Days                              int
+	Signups, Active, Uploads, Revenue []int64
+	ActiveTotal, PreviousActive       int64
+	Currency                          string
+	Accounts, Subscriptions           Stat
+	Queues                            []Stat
+	ExtraStats                        []Stat
+	ExtraCharts                       []ChartData
 }
 
-// whole writes a count.
-func whole(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
+// daily fills missing dates with zeros. All queries share one UTC boundary.
+func (a *Admin) daily(ctx context.Context, d *DashboardReport, sql string, args ...any) ([]int64, error) {
+	values := make([]int64, 2*d.Days)
+	start := d.Today.AddDate(0, 0, 1-len(values))
+	rows, err := a.c.Pool.Query(ctx, sql, append([]any{start}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var day time.Time
+		var value int64
+		if err := rows.Scan(&day, &value); err != nil {
+			return nil, err
+		}
+		i := int(day.Sub(start) / (24 * time.Hour))
+		if i >= 0 && i < len(values) {
+			values[i] = value
+		}
+	}
+	return values, rows.Err()
+}
 
-// dashboard builds the front page: the headline numbers and a chart for
-// each part of Keel the site uses.
-func (a *Admin) dashboard(ctx context.Context, s Standard) (templ.Component, error) {
-	const days = 30
-	var stats []Stat
-	var charts []ChartData
-
+func (a *Admin) dashboard(r *http.Request, s Standard) (templ.Component, error) {
+	ctx := r.Context()
+	d := DashboardReport{Today: a.c.Now().UTC().Truncate(24 * time.Hour), Days: 30}
+	if s.DashboardView != nil {
+		switch r.URL.Query().Get("days") {
+		case "7":
+			d.Days = 7
+		case "90":
+			d.Days = 90
+		}
+	}
 	var users, suspended int
-	if err := a.c.Pool.QueryRow(ctx,
-		`select count(*), count(*) filter (where suspended_at is not null) from keel.users`).Scan(&users, &suspended); err != nil {
+	if err := a.c.Pool.QueryRow(ctx, `select count(*), count(*) filter (where suspended_at is not null) from keel.users`).Scan(&users, &suspended); err != nil {
 		return nil, err
 	}
-	signups, signupTotal, err := a.daily(ctx, days, `
-		select date_trunc('day', created_at at time zone 'UTC')::date, count(*)
-		from keel.users where created_at >= $1 group by 1`)
+	d.Accounts = Stat{Label: "Accounts", Value: strconv.Itoa(users), Note: strconv.Itoa(suspended) + " suspended", Href: a.href("users")}
+	var err error
+	d.Signups, err = a.daily(ctx, &d, `select (created_at at time zone 'UTC')::date, count(*)
+        from keel.users where created_at >= $1 group by 1`)
 	if err != nil {
 		return nil, err
 	}
-	active, _, err := a.daily(ctx, days, `
-		select date_trunc('day', created_at at time zone 'UTC')::date, count(distinct user_id)
-		from keel.security_events where type = 'login' and created_at >= $1 group by 1`)
+	d.Active, err = a.daily(ctx, &d, `select (created_at at time zone 'UTC')::date, count(distinct user_id)
+        from keel.security_events where type='login' and created_at >= $1 group by 1`)
 	if err != nil {
 		return nil, err
 	}
-	var activeNow int
-	if err := a.c.Pool.QueryRow(ctx,
-		`select count(distinct user_id) from keel.security_events where type = 'login' and created_at >= $1`,
-		a.c.Now().AddDate(0, 0, -days)).Scan(&activeNow); err != nil {
+	start := d.Today.AddDate(0, 0, 1-d.Days)
+	if err := a.c.Pool.QueryRow(ctx, `select count(distinct user_id) filter (where created_at >= $1),
+        count(distinct user_id) filter (where created_at < $1) from keel.security_events
+        where type='login' and created_at >= $2 and created_at < $3`,
+		start, start.AddDate(0, 0, -d.Days), d.Today.AddDate(0, 0, 1)).Scan(&d.ActiveTotal, &d.PreviousActive); err != nil {
 		return nil, err
 	}
-	stats = append(stats,
-		Stat{Label: "Accounts", Value: strconv.Itoa(users), Note: strconv.Itoa(suspended) + " suspended", Href: a.href("users")},
-		Stat{Label: "Sign-ups", Value: whole(signupTotal), Note: "last 30 days"},
-		Stat{Label: "Active accounts", Value: strconv.Itoa(activeNow), Note: "logged in, last 30 days"},
-	)
-	charts = append(charts,
-		ChartData{Title: "Sign-ups", Total: whole(signupTotal), Note: "in the last 30 days", Points: signups},
-		ChartData{Title: "Accounts that logged in", Total: strconv.Itoa(activeNow), Note: "in the last 30 days, per day", Points: active},
-	)
-
-	money, moneyCharts, err := a.moneyNumbers(ctx, s.Payments, days)
-	if err != nil {
-		return nil, err
+	if s.Payments != nil {
+		if err := a.moneyNumbers(ctx, &d); err != nil {
+			return nil, err
+		}
 	}
-	stats, charts = append(stats, money...), append(charts, moneyCharts...)
-
 	if s.Files != nil {
-		uploads, uploadTotal, err := a.daily(ctx, days, `
-			select date_trunc('day', created_at at time zone 'UTC')::date, count(*)
-			from keel.files where status = 'ready' and created_at >= $1 group by 1`)
+		d.Uploads, err = a.daily(ctx, &d, `select (created_at at time zone 'UTC')::date, count(*)
+            from keel.files where status='ready' and created_at >= $1 group by 1`)
 		if err != nil {
 			return nil, err
 		}
 		var waiting int
-		if err := a.c.Pool.QueryRow(ctx, `
-			select count(*) from keel.files f
-			where f.status = 'ready' and not exists (select 1 from keel.upload_reviews r where r.file_id = f.public_id)`).Scan(&waiting); err != nil {
+		if err := a.c.Pool.QueryRow(ctx, `select count(*) from keel.files f
+            where f.status='ready' and not exists (select 1 from keel.upload_reviews r where r.file_id=f.public_id)`).Scan(&waiting); err != nil {
 			return nil, err
 		}
-		stats = append(stats, Stat{Label: "Uploads to review", Value: strconv.Itoa(waiting), Href: a.href("uploads") + "?review=waiting"})
-		charts = append(charts, ChartData{Title: "Uploads", Total: whole(uploadTotal), Note: "in the last 30 days", Points: uploads})
+		d.Queues = append(d.Queues, Stat{Label: "Uploads to review", Value: strconv.Itoa(waiting), Href: a.href("uploads") + "?review=waiting"})
 	}
 	if s.Jobs != nil {
 		queues, err := s.Jobs.Stats(ctx)
@@ -218,7 +213,7 @@ func (a *Admin) dashboard(ctx context.Context, s Standard) (templ.Component, err
 		if oldest > time.Minute {
 			note = "oldest has waited " + oldest.Round(time.Minute).String()
 		}
-		stats = append(stats,
+		d.Queues = append(d.Queues,
 			Stat{Label: "Jobs waiting", Value: strconv.Itoa(waiting), Note: note, Href: a.href("jobs") + "?status=queued", Warn: oldest > 15*time.Minute},
 			Stat{Label: "Jobs failed", Value: strconv.Itoa(failed), Href: a.href("jobs") + "?status=failed", Warn: failed > 0},
 		)
@@ -230,16 +225,58 @@ func (a *Admin) dashboard(ctx context.Context, s Standard) (templ.Component, err
 			a.c.Now().AddDate(0, 0, -7)).Scan(&failed); err != nil {
 			return nil, err
 		}
-		stats = append(stats, Stat{Label: "Emails not delivered", Value: strconv.Itoa(failed), Note: "last 7 days", Href: a.href("email") + "?status=failed", Warn: failed > 0})
+		d.Queues = append(d.Queues, Stat{Label: "Emails not delivered", Value: strconv.Itoa(failed), Note: "last 7 days", Href: a.href("email") + "?status=failed", Warn: failed > 0})
 	}
 	if s.Dashboard != nil {
-		more, moreCharts, err := s.Dashboard(ctx)
+		d.ExtraStats, d.ExtraCharts, err = s.Dashboard(ctx)
 		if err != nil {
 			return nil, err
 		}
-		stats, charts = append(stats, more...), append(charts, moreCharts...)
 	}
-	return dashboardPage(stats, charts), nil
+	if s.DashboardView != nil {
+		return s.DashboardView(r, d), nil
+	}
+	return a.standardDashboard(d), nil
+}
+
+// standardDashboard is the standalone, script-free 30-day panel.
+func (a *Admin) standardDashboard(d DashboardReport) templ.Component {
+	chart := func(title string, values []int64, currency string) ChartData {
+		c := ChartData{Title: title, Note: "in the last 30 days"}
+		var total int64
+		for i, v := range values[d.Days:] {
+			day := d.Today.AddDate(0, 0, i+1-d.Days)
+			c.Points = append(c.Points, Point{Label: day.Format("2 Jan"), Value: float64(v)})
+			total += v
+		}
+		c.Total = strconv.FormatInt(total, 10)
+		if currency != "" {
+			c.Format = func(v float64) string { return payments.FormatMoney(int64(v), currency) }
+			c.Total = payments.FormatMoney(total, currency)
+		}
+		return c
+	}
+	signups := chart("Sign-ups", d.Signups, "")
+	active := chart("Accounts that logged in", d.Active, "")
+	active.Total = strconv.FormatInt(d.ActiveTotal, 10)
+	active.Note += ", per day"
+	stats := []Stat{d.Accounts, {Label: signups.Title, Value: signups.Total, Note: "last 30 days"}, {Label: "Active accounts", Value: active.Total, Note: "logged in, last 30 days"}}
+	charts := []ChartData{signups, active}
+	if d.Subscriptions.Label != "" {
+		revenue := Stat{Label: "Revenue", Value: "0", Note: "last 30 days"}
+		if d.Currency != "" {
+			money := chart("Revenue", d.Revenue, d.Currency)
+			money.Note += ", after refunds"
+			charts = append(charts, money)
+			revenue.Value, revenue.Note, revenue.Href = money.Total, "last 30 days, after refunds", a.href("payments")+"?status=paid"
+		}
+		stats = append(stats, d.Subscriptions, revenue)
+	}
+	if d.Uploads != nil {
+		charts = append(charts, chart("Uploads", d.Uploads, ""))
+	}
+	stats = append(stats, d.Queues...)
+	return dashboardPage(append(stats, d.ExtraStats...), append(charts, d.ExtraCharts...))
 }
 
 // securityEvents is the security event log: logins, failed logins,

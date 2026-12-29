@@ -234,6 +234,36 @@ func (f *fixture) tempLeft(t *testing.T) []string {
 
 var keyShape = regexp.MustCompile(`^backups/example-site/\d{4}/\d{2}/\d{8}T\d{6}Z-[0-9a-f]{16}\.dump$`)
 
+func TestBackupAndRestoreWithOnePoolConnection(t *testing.T) {
+	needPGTools(t)
+	f := newFixture(t, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cfg := f.pool.Config()
+	cfg.MinConns, cfg.MaxConns = 0, 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	f.backups.pool = pool
+	bk, err := f.backups.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := f.backups.RestoreCheck(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Backup.ID != bk.ID || report.Rows["public.notes"] != 2000 {
+		t.Fatalf("unexpected restore report: %+v", report)
+	}
+	latest, err := f.backups.Latest(ctx)
+	if err != nil || latest.CheckedAt.IsZero() {
+		t.Fatalf("restore check not recorded: %+v, %v", latest, err)
+	}
+}
+
 func TestBackupThenRestoreCheck(t *testing.T) {
 	needPGTools(t)
 	f := newFixture(t, nil)

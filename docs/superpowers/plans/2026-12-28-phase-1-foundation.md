@@ -301,6 +301,6 @@ func LibraryMain()          // generate | test, for the Keel repo itself
 - [ ] CI: matrix `ubuntu-latest`, `windows-latest`; `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1), `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (v7.1.0); Postgres 17 available to tests; steps: `go run ./cmd/dev test`, example `dev test`, `dev build`, stale-generated-code check (`dev generate` then `git diff --exit-code`), `govulncheck`. `permissions: contents: read`.
 - [ ] Linux run locally: a `golang:1.27` container with the repo mounted, against the Compose Postgres: `go run ./cmd/dev test` in root and in `example/`, then `dev build`.
 - [ ] `go vet ./...` and `govulncheck ./...` clean in both modules.
-- [ ] Docs: `DEPENDENCIES.md` (each direct dependency, why, cost to remove; plus tools: Tailwind binary, templ generator, htmx file, with versions and checksums), `SECURITY.md` (each protection present in phase 1 and its file), `CHANGELOG.md` (Unreleased), `README.md` (prerequisites, `GOPRIVATE`, first run on Windows).
+- [ ] Document dependencies, security protections, release notes, prerequisites and first run on Windows.
 - [ ] Walk the design's "Done means" list item by item with evidence. Commit. Stop for the owner's review.
-- [ ] After the owner approves and the first push: in a scratch folder outside the repo, with `GOPRIVATE=github.com/freddiehdxd/*`, create a site that fetches Keel from GitHub, run `dev build`, and confirm a Keel-only class is in the CSS (the true module-cache check). Confirm CI is green on both platforms.
+- [ ] After release, build a site outside the checkout using the published module. Confirm a Keel-only class is in the CSS and CI passes on both platforms.

@@ -69,14 +69,14 @@ templ SortTh(label, key string, s Sort, href string) {
 // page shows nothing.
 templ Pagination(p Pager, href func(page int) string) {
 	if p.Pages() > 1 {
-		<nav aria-label={ T(ctx, "ui.pagination") } class="flex items-center justify-between gap-2">
+		<nav aria-label={ T(ctx, "ui.pagination") } class="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
 			if p.HasPrev() {
-				<a href={ templ.URL(href(p.Page - 1)) } rel="prev" class={ pageLinkClass }>
+				<a href={ templ.URL(href(p.Page - 1)) } rel="prev" class={ pageLinkClass + " justify-self-start max-sm:px-1" }>
 					@Icon(IconChevronLeft)
 					{ T(ctx, "ui.pagination.prev") }
 				</a>
 			} else {
-				<span aria-disabled="true" class={ pageLinkClass }>
+				<span aria-disabled="true" class={ pageLinkClass + " justify-self-start max-sm:px-1" }>
 					@Icon(IconChevronLeft)
 					{ T(ctx, "ui.pagination.prev") }
 				</span>
@@ -96,12 +96,12 @@ templ Pagination(p Pager, href func(page int) string) {
 			</ol>
 			<p class="text-sm text-ink-muted sm:hidden">{ T(ctx, "ui.pagination.of", p.Page, p.Pages()) }</p>
 			if p.HasNext() {
-				<a href={ templ.URL(href(p.Page + 1)) } rel="next" class={ pageLinkClass }>
+				<a href={ templ.URL(href(p.Page + 1)) } rel="next" class={ pageLinkClass + " justify-self-end max-sm:px-1" }>
 					{ T(ctx, "ui.pagination.next") }
 					@Icon(IconChevronRight)
 				</a>
 			} else {
-				<span aria-disabled="true" class={ pageLinkClass }>
+				<span aria-disabled="true" class={ pageLinkClass + " justify-self-end max-sm:px-1" }>
 					{ T(ctx, "ui.pagination.next") }
 					@Icon(IconChevronRight)
 				</span>

@@ -1,12 +1,12 @@
 # Security
 
-This file lists each protection Keel provides and where it lives in the code,
-so it can be audited. It covers what exists today. Each phase adds to it.
+Keel includes two-step login, an admin panel, upload checks, payment
+webhooks, API tokens and deployment templates for Nginx and systemd.
+This document points to the implementation of each protection. Before a
+deployment, review the [known limits](#known-limits) and
+[integration checks still needed](#not-yet-proven-against-the-real-thing).
 
-Not built yet: two-factor login and the admin panel (phase 7), upload
-protections (phase 4), payment webhooks (phase 6), API tokens (phase 9), and
-the Nginx configuration that puts a site on the internet (phase 10). Until
-phase 10, run sites on your own machine only.
+For a suspected vulnerability, [report it privately](#reporting-a-problem).
 
 ## Passwords
 
@@ -457,4 +457,11 @@ service checks, and not yet against the service itself:
 
 ## Reporting a problem
 
-This is a private project. Tell the owner directly.
+Use [GitHub private vulnerability reporting](https://github.com/freddiehdxd/keel/security/advisories/new)
+when available. Include the affected version or commit, the observed impact
+and a minimal reproduction using test data. Redact credentials and personal
+information.
+
+If the private form is unavailable, request a private contact channel in a
+public issue. Keep the report itself, screenshots and logs private. Please
+avoid posting details in a public issue, discussion or pull request.

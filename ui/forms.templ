@@ -1,17 +1,22 @@
 package ui
 
+// fieldMessages renders the descriptions below the control in aria-describedby order.
+templ fieldMessages(id, hint, problem string) {
+	if hint != "" {
+		<p id={ id + "-hint" } class={ hintClass }>{ hint }</p>
+	}
+	if problem != "" {
+		<p id={ id + "-error" } class={ problemClass }>{ problem }</p>
+	}
+}
+
 // Textarea is a labelled multi-line text field with optional help text and
 // an error message, wired for screen readers like Field.
 templ Textarea(p TextareaProps) {
 	<div class="flex flex-col gap-1.5">
 		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
-		if p.Hint != "" {
-			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
-		}
 		<textarea class={ inputClass + " min-h-24" } { p.attrs()... }>{ p.Value }</textarea>
-		if p.Error != "" {
-			<p id={ p.id() + "-error" } class={ problemClass }>{ p.Error }</p>
-		}
+		@fieldMessages(p.id(), p.Hint, p.Error)
 	</div>
 }
 
@@ -20,9 +25,6 @@ templ Textarea(p TextareaProps) {
 templ Select(p SelectProps) {
 	<div class="flex flex-col gap-1.5">
 		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
-		if p.Hint != "" {
-			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
-		}
 		<div class="relative">
 			<select class={ inputClass + " cursor-pointer appearance-none pr-10" } { p.attrs()... }>
 				if p.Placeholder != "" {
@@ -46,9 +48,7 @@ templ Select(p SelectProps) {
 				@Icon(IconChevronDown)
 			</span>
 		</div>
-		if p.Error != "" {
-			<p id={ p.id() + "-error" } class={ problemClass }>{ p.Error }</p>
-		}
+		@fieldMessages(p.id(), p.Hint, p.Error)
 	</div>
 }
 
@@ -57,9 +57,6 @@ templ Select(p SelectProps) {
 templ RadioGroup(p RadioProps) {
 	<fieldset class="flex flex-col gap-2" { p.attrs()... }>
 		<legend class={ labelClass + " mb-2" }>{ p.Legend }</legend>
-		if p.Hint != "" {
-			<p id={ p.id() + "-hint" } class={ hintClass }>{ p.Hint }</p>
-		}
 		<div class="flex flex-col gap-2">
 			for _, o := range p.Options {
 				<label class="flex items-start gap-3 text-sm text-ink has-disabled:text-ink-faint">
@@ -68,8 +65,6 @@ templ RadioGroup(p RadioProps) {
 				</label>
 			}
 		</div>
-		if p.Error != "" {
-			<p id={ p.id() + "-error" } class={ problemClass }>{ p.Error }</p>
-		}
+		@fieldMessages(p.id(), p.Hint, p.Error)
 	</fieldset>
 }

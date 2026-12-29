@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/a-h/templ v0.3.1118
-	github.com/freddiehdxd/keel v0.0.0
+	github.com/freddiehdxd/keel v0.1.1
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/jackc/pgx/v5 v5.11.0
 )
@@ -28,6 +28,5 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-// The example site lives inside the Keel repo until phase 10. This line is
-// removed when it becomes the keel-starter repository.
+// Develop against this checkout. The starter export removes this override.
 replace github.com/freddiehdxd/keel => ../

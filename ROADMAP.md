@@ -1,13 +1,12 @@
 # Keel roadmap
 
-Keel is a private Go kit for building multiple sites. The first release,
+Keel is an MIT-licensed Go kit for building multiple sites. The first release,
 `v0.1.0`, should let a developer start a site, deploy it, recover it and
 upgrade Keel without losing the site's own work.
 
-**Current focus** — Phases 5 to 10 are being built back to back from one
-[design](docs/superpowers/specs/2026-12-29-phases-5-to-10-design.md). Phase 8
-in this build is prepaid periods, not organizations and teams, which stay a
-proposal for after `v0.1.0`.
+**Current focus** — Preparing `v0.1.1` for release. Phases 5 to 10 share a
+[design](docs/superpowers/specs/2026-12-29-phases-5-to-10-design.md).
+Phase 8 shipped prepaid periods. Organizations and teams remain a proposal.
 
 ## The ten phases
 
@@ -130,7 +129,7 @@ provides a real example. Defer rich text editing until a product needs it.
 [Approved design](docs/superpowers/specs/2026-12-28-phase-4-storage-design.md) ·
 [Build plan](docs/superpowers/plans/2026-12-28-phase-4-storage.md)
 
-**In progress** — Use Keel's own R2 client and restrict the local disk driver
+**Implemented** — Use Keel's own R2 client and restrict the local disk driver
 to development builds and tests. All uploads use multipart transfer, including
 one-part files. Bytes land in private storage. The server verifies the parts,
 size and type before making a file available. Public variants are published

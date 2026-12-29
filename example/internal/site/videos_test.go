@@ -11,13 +11,17 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/keeltest"
 	"github.com/freddiehdxd/keel/media"
+	"github.com/freddiehdxd/keel/storage"
 
 	"github.com/freddiehdxd/keel-starter/internal/site"
+	"github.com/freddiehdxd/keel-starter/migrations"
 )
 
 // sampleVideo makes a two-second MP4 with ffmpeg, or skips the test when
@@ -65,6 +69,91 @@ func videoStatus(t *testing.T, app *site.App, fileID string) (status, problem st
 		t.Fatalf("reading the video: %v", err)
 	}
 	return status, problem
+}
+
+func TestVideoDurationFollowsOwnersCurrentPlan(t *testing.T) {
+	data := sampleVideo(t) // two seconds
+	app, h := newApp(t)
+	app.VideoMax = 1500 * time.Millisecond
+	free, _ := login(t, app, "free@example.com")
+	pro, owner := login(t, app, "pro@example.com")
+	if err := app.Pay.Grant(t.Context(), owner, site.PlanPro, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	freeID := upload(t, h, free, site.KindVideo, "free.mp4", data)
+	proID := upload(t, h, pro, site.KindVideo, "pro.mp4", data)
+	runJobs(t, app)
+	if status, problem := videoStatus(t, app, freeID); status != "failed" || !strings.Contains(problem, "at most") {
+		t.Fatalf("free: %s (%s)", status, problem)
+	}
+	if status, problem := videoStatus(t, app, proID); status != "ready" {
+		t.Fatalf("Pro: %s (%s)", status, problem)
+	}
+	// The Pro limit is still enforced. Scale it down to avoid manufacturing
+	// an hour of footage in a test.
+	app.VideoMax = 750 * time.Millisecond
+	longID := upload(t, h, pro, site.KindVideo, "long.mp4", data)
+	runJobs(t, app)
+	if status, problem := videoStatus(t, app, longID); status != "failed" || !strings.Contains(problem, "1.5s") {
+		t.Fatalf("over Pro limit: %s (%s)", status, problem)
+	}
+}
+
+func TestVideoMigrationPreservesLinkedVideos(t *testing.T) {
+	// Start with the released schema, including an orphan left by the
+	// former admin action. The upgrade must keep the other video.
+	ctx := t.Context()
+	old := fstest.MapFS{}
+	for _, name := range []string{"0001_greetings.sql", "0002_videos.sql"} {
+		data, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: data}
+	}
+	pool := keeltest.NewDB(t, auth.Migrations, storage.Migrations, db.Source{Name: "site", FS: old})
+	if _, err := pool.Exec(ctx, `
+		insert into keel.files (public_id, owner_id, kind, status, object_key, name, content_type, size, part_size, resume_hash, created_at)
+		values ('kept', 1, 'video', 'ready', 'clip', 'clip.mp4', 'video/mp4', 100, 100, 'hash', now());
+		insert into videos (owner_id, file_id, title) values (1, 'kept', 'Clip'), (1, 'missing', 'Removed')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Migrate(ctx, pool, db.Source{Name: "site", FS: migrations.FS}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := pool.QueryRow(ctx, "select array_agg(file_id) from videos").Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "kept" {
+		t.Fatalf("videos after upgrade: %v", ids)
+	}
+}
+
+func TestRemovingAnAdminUploadAlsoRemovesItsVideo(t *testing.T) {
+	app, h := newApp(t)
+	member, _ := login(t, app, "member@example.com")
+	boss := adminLogin(t, app, "boss@example.com")
+	video := append([]byte("\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41"), bytes.Repeat([]byte{0}, 4000)...)
+	id := upload(t, h, member, site.KindVideo, "removed-clip.mp4", video)
+	if _, err := app.Pool.Exec(t.Context(), "update videos set status = 'ready' where file_id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	if rec := form(h, "/admin/uploads/"+id+"/actions/remove", boss, ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove upload: status %d", rec.Code)
+	}
+	runJobs(t, app) // A pending processing job must leave the removed video alone.
+	var videos, files int
+	if err := app.Pool.QueryRow(t.Context(), `select (select count(*) from videos where file_id = $1),
+		(select count(*) from keel.files where public_id = $1)`, id).Scan(&videos, &files); err != nil {
+		t.Fatal(err)
+	}
+	if videos != 0 || files != 0 {
+		t.Fatalf("after removal: %d videos, %d files", videos, files)
+	}
+	if rec := send(h, "GET", "/videos", member, "", nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "removed-clip") {
+		t.Fatal("member's video list did not reflect removal")
+	}
 }
 
 func TestAVideoIsProcessedEndToEnd(t *testing.T) {

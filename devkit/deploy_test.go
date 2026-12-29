@@ -15,6 +15,17 @@ var testDeploy = deployConfig{Host: "deploy@server.example.com", SSHPort: 22, Si
 // command, in order. failOn makes the first command that contains it fail.
 func recorded(t *testing.T, skipBackup bool, previous string, failOn ...string) ([]string, error) {
 	t.Helper()
+	return recordBuild(t, "bin/site-linux-amd64", skipBackup, previous, failOn...)
+}
+
+func recordBuild(t *testing.T, binary string, skipBackup bool, previous string, failOn ...string) ([]string, error) {
+	t.Helper()
+	build := func(_ context.Context, goos, goarch string) (string, error) {
+		if goos != "linux" || goarch != testDeploy.Arch {
+			t.Fatalf("deploy built for %s/%s", goos, goarch)
+		}
+		return binary, nil
+	}
 	var commands []string
 	spent := map[string]bool{}
 	run := func(_ context.Context, name string, args ...string) error {
@@ -35,9 +46,25 @@ func recorded(t *testing.T, skipBackup bool, previous string, failOn ...string) 
 		}
 		return nil
 	}
-	output := func(context.Context, string, ...string) (string, error) { return previous + "\n", nil }
-	err := deploy(context.Background(), testDeploy, "bin/site-linux-amd64", "20270102-030405", skipBackup, run, output, func(string, ...any) {})
+	output := func(ctx context.Context, name string, args ...string) (string, error) {
+		return previous + "\n", run(ctx, name, args...)
+	}
+	err := deploy(context.Background(), testDeploy, build, "20270102-030405", skipBackup, run, output, func(string, ...any) {})
 	return commands, err
+}
+
+func TestDeployUsesTheBinaryReturnedByTheBuild(t *testing.T) {
+	for _, cross := range []bool{false, true} {
+		binary := filepath.Join(t.TempDir(), "bin", binaryName("site", "linux", "amd64", cross))
+		commands, err := recordBuild(t, binary, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := index(commands, "scp ")
+		if i < 0 || !strings.Contains(commands[i], " "+binary+" ") {
+			t.Fatalf("expected upload of %q, got %v", binary, commands)
+		}
+	}
 }
 
 // index returns the position of the first command containing part, or -1.
@@ -116,6 +143,39 @@ func TestAFailedMigrationLeavesTheOldReleaseRunning(t *testing.T) {
 	}
 	if index(commands, "ln -sfn") != -1 || index(commands, "systemctl restart") != -1 {
 		t.Error("the release was switched after a failed migration")
+	}
+}
+
+func TestDeployStopsIfPreviousReleaseCannotBeRead(t *testing.T) {
+	commands, err := recorded(t, false, "", "readlink")
+	if err == nil || index(commands, "/server migrate") != -1 || index(commands, "ln -sfn") != -1 {
+		t.Fatalf("failed to read current release: %v\n%s", err, strings.Join(commands, "\n"))
+	}
+}
+
+func TestFailedRestartRestoresAndChecksPreviousRelease(t *testing.T) {
+	const previous = "/srv/mysite/releases/20261231-000000"
+	commands, err := recorded(t, false, previous, "once:systemctl restart")
+	if err == nil || !strings.Contains(err.Error(), "previous release is running again") {
+		t.Fatalf("restart failure: %v", err)
+	}
+	first := index(commands, "systemctl restart")
+	back := index(commands, "ln -sfn "+previous)
+	if first < 0 || back != first+1 || index(commands[back:], "systemctl restart") != 1 ||
+		index(commands, "/readyz") != back+2 || index(commands, "xargs") != -1 {
+		t.Fatalf("unexpected rollback sequence:\n%s", strings.Join(commands, "\n"))
+	}
+	commands, err = recorded(t, false, previous, "once:systemctl restart", "ln -sfn "+previous)
+	if err == nil || !strings.Contains(err.Error(), "rollback failed") || strings.Count(strings.Join(commands, "\n"), "systemctl restart") != 1 {
+		t.Fatalf("failed rollback switch: %v\n%s", err, strings.Join(commands, "\n"))
+	}
+	commands, err = recorded(t, false, previous, "systemctl restart")
+	if err == nil || !strings.Contains(err.Error(), "SITE IS DOWN") || index(commands, "/readyz") != -1 {
+		t.Fatalf("failed rollback restart: %v\n%s", err, strings.Join(commands, "\n"))
+	}
+	commands, err = recorded(t, false, "", "systemctl restart")
+	if err == nil || strings.Count(strings.Join(commands, "\n"), "ln -sfn") != 1 {
+		t.Fatalf("first deployment: %v\n%s", err, strings.Join(commands, "\n"))
 	}
 }
 

@@ -1,8 +1,10 @@
 # Keel
 
-Keel is a private Go web kit. Every site imports it, so each one starts from
-the same secure foundation with a small, auditable dependency tree and no Node
-or npm anywhere, including the build.
+Keel is an [MIT-licensed](LICENSE) Go web kit for building server-rendered
+sites. It keeps the dependency tree small and uses Go tooling throughout
+the build. You don't need Node or npm.
+
+[Contributing](CONTRIBUTING.md) · [Reporting a security issue](SECURITY.md#reporting-a-problem)
 
 - Server-rendered HTML with [templ](https://templ.guide), styled by Tailwind
   (built by the Tailwind standalone binary) and made interactive by htmx.
@@ -10,10 +12,10 @@ or npm anywhere, including the build.
   with PostgreSQL and Redis.
 - Dev tasks are a Go program, so they work the same on Windows and Linux.
 
-**Status: all ten phases are built; this is `v0.1.0`.** Accounts with
+**Preparing `v0.1.1` (unreleased).** Accounts with
 two-step login, UI and SEO, file uploads, background jobs, payments through
 Stripe, the admin panel, a JSON API, languages, the cookie banner, backups,
-alerts, metrics and deployment are in place, and `example/` is exported as
+alerts, metrics and deployment are in place, and `example/` can be exported as
 the `keel-starter` template. What has not been tried against the real
 outside services (a real R2 bucket, real Stripe, a real server) is listed at
 the end of [SECURITY.md](SECURITY.md#not-yet-proven-against-the-real-thing).
@@ -155,6 +157,23 @@ of it.
 Browsers from spring 2024 on are supported (Chrome 123, Firefox 125, Safari
 17.5), because the tokens use `light-dark()` and the menu uses the Popover
 API.
+
+### Keeping new pages steady
+
+Pages that use Keel's stylesheet reserve space for the scrollbar and for
+the theme switch, copy button and cookie settings while their scripts load.
+Menus open in place. Page transitions are opt-in.
+
+Keel uses system fonts by default. For a custom WOFF2 font, set
+`ui.Page.FontURL` once in the shared page builder to the same URL used by
+`@font-face`. Use `font-display: optional` to keep the fallback font for that
+page load if the download is slow.
+
+For a custom block whose markup is already on the page, use
+`<div class="keel-reserve" hidden>…</div>` and set `element.hidden = false`
+when it is ready. Keel reserves the block's natural size while scripting is
+enabled. Give asynchronous images and charts dimensions or an aspect ratio
+so the browser can calculate that size before the data arrives.
 
 ## File uploads
 
@@ -404,11 +423,22 @@ uploads, backs the database up, migrates, switches release and restarts
 without dropping a request (systemd holds the listening socket while the
 new binary starts).
 
-To start a new site, export the starter and follow its README:
+To try this checkout before the release, run the example above or export
+a local copy from the root of a Git checkout. These PowerShell commands
+use your local Keel sources until you remove the replacement.
 
 ```powershell
-go run ./cmd/dev starter --version v0.1.0 ..\my-new-site
+$keel = (Get-Location).Path
+go run ./cmd/dev starter --tidy=false ..\my-new-site
+Set-Location ..\my-new-site
+go mod edit "-replace=github.com/freddiehdxd/keel=$keel"
+go mod tidy
 ```
+
+Once `v0.1.1` is available, the standalone export from Keel's root is
+`go run ./cmd/dev starter --version v0.1.1 ../my-new-site`. Follow the
+[starter guide](example/README.md) in the exported folder. A source
+archive can run the example directly. Exporting requires Git's file list.
 
 ## Optional link preloading
 
@@ -479,15 +509,11 @@ Tests use a real Postgres and a real Redis, never mocks.
   `KEEL_TEST_R2_*` values described in `example\.env.example`; without them
   that one test is skipped. Use a bucket made for testing.
 
-## Using Keel from a site in another folder
+## Switching a local preview to a release
 
-Keel is a private module. Tell Go not to look for it on the public proxy, and
-let git authenticate through the GitHub CLI:
-
-```powershell
-go env -w GOPRIVATE=github.com/freddiehdxd/*
-gh auth setup-git
-```
+When the version in your site's `go.mod` is available, run
+`go mod edit -dropreplace=github.com/freddiehdxd/keel` and `go mod tidy`
+in the site folder. Go will resolve the version using your module settings.
 
 ## How a site's CSS finds Keel's classes
 

@@ -100,51 +100,24 @@ func (a *Admin) subscriptions() Resource {
 	}
 }
 
-// moneyNumbers returns the dashboard's revenue numbers: what was paid in
-// the last days, in the currency most payments are in, and how many
-// subscriptions are running.
-func (a *Admin) moneyNumbers(ctx context.Context, pay *payments.Service, days int) ([]Stat, []ChartData, error) {
-	if pay == nil {
-		return nil, nil, nil
-	}
-	var currency string
-	if err := a.c.Pool.QueryRow(ctx, `
-		select coalesce((select currency from keel.payments where status = 'paid' group by currency order by count(*) desc limit 1), '')`).Scan(&currency); err != nil {
-		return nil, nil, err
-	}
+// Report the currency with the most paid orders. Never sum across currencies.
+func (a *Admin) moneyNumbers(ctx context.Context, d *DashboardReport) error {
 	var running int
-	if err := a.c.Pool.QueryRow(ctx, `select count(*) from keel.subscriptions where status in ('active', 'past_due')`).Scan(&running); err != nil {
-		return nil, nil, err
+	if err := a.c.Pool.QueryRow(ctx, `select count(*) from keel.subscriptions where status in ('active','past_due')`).Scan(&running); err != nil {
+		return err
 	}
-	stats := []Stat{{Label: "Subscriptions running", Value: strconv.Itoa(running), Href: a.href("subscriptions") + "?status=active"}}
-	if currency == "" {
-		return append(stats, Stat{Label: "Revenue", Value: "0", Note: "last 30 days"}), nil, nil
+	d.Subscriptions = Stat{Label: "Subscriptions running", Value: strconv.Itoa(running), Href: a.href("subscriptions")}
+	if err := a.c.Pool.QueryRow(ctx, `select coalesce((select currency from keel.payments
+        where status='paid' group by currency order by count(*) desc,currency limit 1),'')`).Scan(&d.Currency); err != nil {
+		return err
 	}
-	// The amount actually kept: what was paid less what was refunded.
-	points, total, err := a.daily(ctx, days, `
-		select date_trunc('day', coalesce(paid_at, created_at) at time zone 'UTC')::date, sum(amount - refunded_amount)
-		from keel.payments
-		where status in ('paid', 'refunded') and coalesce(paid_at, created_at) >= $1 and currency = '`+safeCurrency(currency)+`'
-		group by 1`)
-	if err != nil {
-		return nil, nil, err
+	if d.Currency == "" {
+		d.Revenue = make([]int64, 2*d.Days)
+		return nil
 	}
-	format := func(v float64) string { return payments.FormatMoney(int64(v), currency) }
-	stats = append(stats, Stat{Label: "Revenue", Value: format(total), Note: "last 30 days, after refunds", Href: a.href("payments") + "?status=paid"})
-	return stats, []ChartData{{Title: "Revenue", Total: format(total), Note: "in the last 30 days, after refunds", Points: points, Format: format}}, nil
-}
-
-// safeCurrency returns a currency code only if it is three letters; it is
-// read from the database and put into a query's text, so it is checked
-// first.
-func safeCurrency(c string) string {
-	if len(c) != 3 {
-		return "xxx"
-	}
-	for i := 0; i < 3; i++ {
-		if c[i] < 'a' || c[i] > 'z' {
-			return "xxx"
-		}
-	}
-	return c
+	var err error
+	d.Revenue, err = a.daily(ctx, d, `select (coalesce(paid_at,created_at) at time zone 'UTC')::date, sum(amount-refunded_amount)::bigint
+        from keel.payments where status in ('paid','refunded') and coalesce(paid_at,created_at) >= $1
+        and currency=$2 group by 1`, d.Currency)
+	return err
 }

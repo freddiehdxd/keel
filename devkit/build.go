@@ -20,30 +20,37 @@ func (r *runner) cmdBuild(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cross := *goos != runtime.GOOS || *goarch != runtime.GOARCH
+	_, err := r.build(ctx, *goos, *goarch)
+	return err
+}
 
+// build returns the exact path to upload, including the platform suffix
+// only when the target differs from this machine.
+func (r *runner) build(ctx context.Context, goos, goarch string) (string, error) {
+	cross := goos != runtime.GOOS || goarch != runtime.GOARCH
 	r.say("generating templ code and CSS")
 	if err := r.generate(ctx, true); err != nil {
-		return err
+		return "", err
 	}
 	if err := r.checkTempl(ctx); err != nil {
-		return err
+		return "", err
 	}
 
-	out := filepath.Join("bin", binaryName(r.site.Name, *goos, *goarch, cross))
+	out := filepath.Join("bin", binaryName(r.site.Name, goos, goarch, cross))
 	if err := os.MkdirAll(filepath.Join(r.dir, "bin"), 0o755); err != nil {
-		return err
+		return "", err
 	}
-	r.say("compiling %s for %s/%s", out, *goos, *goarch)
-	if err := r.compileProduction(ctx, out, *goos, *goarch); err != nil {
-		return err
+	r.say("compiling %s for %s/%s", out, goos, goarch)
+	if err := r.compileProduction(ctx, out, goos, goarch); err != nil {
+		return "", err
 	}
-	info, err := os.Stat(filepath.Join(r.dir, out))
+	path := filepath.Join(r.dir, out)
+	info, err := os.Stat(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	r.say("built %s (%.1f MB)", out, float64(info.Size())/(1<<20))
-	return nil
+	return path, nil
 }
 
 // compileProduction compiles the server without dev-only code.

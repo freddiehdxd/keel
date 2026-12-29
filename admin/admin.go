@@ -87,6 +87,11 @@ type Config struct {
 	Path string
 	// SiteName is shown at the top of the panel.
 	SiteName string
+	// NavIcon optionally supplies a decorative icon for a section by slug.
+	// The dashboard slug is empty. Return nil for a text-only link.
+	NavIcon func(slug string) templ.Component
+	// Toolbar optionally supplies the header beside the mobile navigation.
+	Toolbar func(title string) templ.Component
 	// LoginPath is where a logged-out visitor is sent. Default "/login".
 	LoginPath string
 	// TwoFactorPath is where an admin who has not set up two-factor login
@@ -211,7 +216,12 @@ func (a *Admin) add(s *section) {
 // navGroup is one titled list of links in the panel's navigation.
 type navGroup struct {
 	Title string
-	Items []ui.NavItem
+	Items []navItem
+}
+
+type navItem struct {
+	ui.NavItem
+	Icon templ.Component
 }
 
 // nav builds the navigation, with the current section marked. Sections
@@ -227,7 +237,11 @@ func (a *Admin) nav(current string) []navGroup {
 			index[s.group] = i
 			groups = append(groups, navGroup{Title: s.group})
 		}
-		groups[i].Items = append(groups[i].Items, ui.NavItem{Label: s.title, Href: a.href(s.slug), Current: s.slug == current})
+		item := navItem{NavItem: ui.NavItem{Label: s.title, Href: a.href(s.slug), Current: s.slug == current}}
+		if a.c.NavIcon != nil {
+			item.Icon = a.c.NavIcon(s.slug)
+		}
+		groups[i].Items = append(groups[i].Items, item)
 	}
 	// The group with no title (the front page) leads.
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Title == "" && groups[j].Title != "" })
@@ -306,6 +320,9 @@ func (a *Admin) render(w http.ResponseWriter, r *http.Request, status int, curre
 	}
 	if user != nil {
 		view.Email = user.Email
+	}
+	if a.c.Toolbar != nil {
+		view.Toolbar = a.c.Toolbar(title)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

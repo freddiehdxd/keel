@@ -126,7 +126,8 @@ func (m remote) asSite(command string) string {
 
 // current prints the release the site runs now, or nothing.
 func (m remote) current() string {
-	return "readlink " + m.base() + "/current 2>/dev/null || true"
+	link := m.base() + "/current"
+	return "if [ -L " + link + " ]; then readlink " + link + "; fi"
 }
 
 // switchTo points "current" at a release in one step, so there is never a
@@ -178,10 +179,6 @@ func (r *runner) cmdDeploy(ctx context.Context, args []string) error {
 			return fmt.Errorf("%s was not found on PATH; deploying needs OpenSSH (on Windows: Settings, Optional features, OpenSSH Client)", tool)
 		}
 	}
-	if err := r.cmdBuild(ctx, []string{"--os", "linux", "--arch", c.Arch}); err != nil {
-		return err
-	}
-	binary := filepath.Join(r.dir, "bin", binaryName(r.site.Name, "linux", c.Arch, true))
 	run := func(ctx context.Context, name string, args ...string) error {
 		return r.run(ctx, r.dir, os.Environ(), name, args...)
 	}
@@ -189,14 +186,18 @@ func (r *runner) cmdDeploy(ctx context.Context, args []string) error {
 		out, err := exec.CommandContext(ctx, name, args...).Output()
 		return string(out), err
 	}
-	return deploy(ctx, c, binary, time.Now().UTC().Format("20060102-150405"), *skipBackup, run, output, r.say)
+	return deploy(ctx, c, r.build, time.Now().UTC().Format("20060102-150405"), *skipBackup, run, output, r.say)
 }
 
 // deploy is the deploy itself, with the programs it runs passed in.
-func deploy(ctx context.Context, c deployConfig, binary, stamp string, skipBackup bool,
+func deploy(ctx context.Context, c deployConfig, build func(context.Context, string, string) (string, error), stamp string, skipBackup bool,
 	run commander, output func(context.Context, string, ...string) (string, error), say func(string, ...any)) error {
 	if !deployStamp.MatchString(stamp) {
 		return errors.New("the release name is not a time stamp")
+	}
+	binary, err := build(ctx, "linux", c.Arch)
+	if err != nil {
+		return err
 	}
 	m := remote{c: c, stamp: stamp}
 	port := strconv.Itoa(c.SSHPort)
@@ -215,7 +216,10 @@ func deploy(ctx context.Context, c deployConfig, binary, stamp string, skipBacku
 	if err := ssh(m.finish()); err != nil {
 		return fmt.Errorf("the binary could not be put in place; the running site is untouched: %w", err)
 	}
-	previous, _ := output(ctx, "ssh", "-p", port, c.Host, "--", m.current())
+	previous, err := output(ctx, "ssh", "-p", port, c.Host, "--", m.current())
+	if err != nil {
+		return fmt.Errorf("could not identify the previous release for rollback; the running site is untouched: %w", err)
+	}
 	previous = strings.TrimSpace(previous)
 
 	if skipBackup {
@@ -238,27 +242,30 @@ func deploy(ctx context.Context, c deployConfig, binary, stamp string, skipBacku
 	if err := ssh(m.switchTo(m.release())); err != nil {
 		return fmt.Errorf("the new release could not be made current; the previous one is still running: %w", err)
 	}
-	if err := ssh(m.restart()); err != nil {
-		return fmt.Errorf("the service could not be restarted; check it on the server with: systemctl status %s.service: %w", c.Site, err)
-	}
-	if err := ssh(m.ready()); err != nil {
-		// Go back to the release that was running, if there was one and it
-		// has the look of a release folder of this site.
-		if strings.HasPrefix(previous, m.base()+"/releases/") && deployStamp.MatchString(strings.TrimPrefix(previous, m.base()+"/releases/")) {
-			say("the new release did not become ready; going back to the previous one")
-			// Going back is only done when the previous release answers
-			// too: a restart that "worked" says nothing about whether the
-			// binary stayed up.
-			if rbErr := errors.Join(ssh(m.switchTo(previous)), ssh(m.restart()), ssh(m.ready())); rbErr != nil {
-				return fmt.Errorf("the new release did not become ready, and the previous one did not come back either; THE SITE IS DOWN. "+
-					"On the server: journalctl -u %s.service: %w", c.Site, rbErr)
-			}
-			return fmt.Errorf("the new release did not become ready within 30 seconds; the previous release is running again. "+
-				"The database has already been migrated and stays migrated: the previous release runs on the new schema, "+
-				"which works as long as the migration did not remove something it uses. On the server: journalctl -u %s.service", c.Site)
+	start := func() error {
+		if err := ssh(m.restart()); err != nil {
+			return fmt.Errorf("service restart failed: %w", err)
 		}
-		return fmt.Errorf("the new release did not become ready within 30 seconds and there is no earlier release to go back to. "+
-			"On the server: journalctl -u %s.service", c.Site)
+		if err := ssh(m.ready()); err != nil {
+			return fmt.Errorf("release did not become ready: %w", err)
+		}
+		return nil
+	}
+	if err := start(); err != nil {
+		prevStamp, ok := strings.CutPrefix(previous, m.base()+"/releases/")
+		if !ok || !deployStamp.MatchString(prevStamp) {
+			return fmt.Errorf("%w; no valid previous release to restore. Check journalctl -u %s.service", err, c.Site)
+		}
+		say("the new release failed to start; going back to the previous one")
+		// Never restart against a link we failed to restore.
+		rbErr := ssh(m.switchTo(previous))
+		if rbErr == nil {
+			rbErr = start()
+		}
+		if rbErr != nil {
+			return fmt.Errorf("%w; rollback failed: %w. THE SITE IS DOWN. Check journalctl -u %s.service", err, rbErr, c.Site)
+		}
+		return fmt.Errorf("%w; the previous release is running again. The database stays migrated. Check journalctl -u %s.service", err, c.Site)
 	}
 	if err := ssh(m.prune()); err != nil {
 		say("old releases could not be removed; that is harmless: %v", err)

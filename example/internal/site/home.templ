@@ -19,14 +19,24 @@ templ layout(p ui.Page, f frameData, content templ.Component) {
 	@ui.Base(p) {
 		@f.Banner
 		@admin.ActingBar(f.Acting)
-		@ui.Shell(f.Shell) {
-			@i18n.Hint()
-			@content
+		if f.Workspace != nil {
+			@workspaceShell(f, content)
+		} else {
+			<div class="public-site">
+				@ui.Shell(f.Shell) {
+					@i18n.Hint()
+					@content
+				}
+				<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
+					@legal.SettingsLink()
+				</div>
+			</div>
 		}
-		<div class="border-t border-line bg-surface-raised px-4 py-3 text-center text-sm">
-			@legal.SettingsLink()
-		</div>
 	}
+}
+
+templ userAvatar(email string) {
+	<span class="initial">{ initial(email) }</span>
 }
 
 // navEnd is the right-hand side of the navigation: the language and theme
@@ -36,9 +46,12 @@ templ navEnd(user *auth.User) {
 	@i18n.Switcher(i18n.SwitcherProps{AlignEnd: true})
 	@ui.ThemeSwitch()
 	if user != nil {
-		@ui.Menu(ui.MenuProps{ID: "user-menu", Label: ui.T(ctx, "site.menu.label"), AlignEnd: true, Trigger: ui.Icon(ui.IconUser)}) {
+		@ui.Menu(ui.MenuProps{ID: "user-menu", Label: ui.T(ctx, "site.menu.label"), AlignEnd: true, Trigger: userAvatar(user.Email)}) {
 			<p class="truncate px-3 py-2 text-xs text-ink-muted">{ user.Email }</p>
 			@ui.MenuSeparator()
+			@ui.MenuLink(i18n.Path(ctx, "/members")) {
+				{ ui.T(ctx, "site.nav.overview") }
+			}
 			@ui.MenuLink(i18n.Path(ctx, "/account")) {
 				{ ui.T(ctx, "site.nav.account") }
 			}
@@ -70,40 +83,54 @@ templ navEnd(user *auth.User) {
 	}
 }
 
-// homePage is the hello-world page: server-rendered with templ, styled with
-// Tailwind, and made interactive by one htmx request. Its text goes through
-// ui.T, so it is the page to copy when translating a page of your own.
-templ homePage() {
-	<div class="mx-auto flex max-w-2xl flex-col gap-10 py-6 sm:py-12">
-		<div class="flex flex-col gap-4">
-			<h1 class="text-4xl font-semibold tracking-tight text-balance text-ink sm:text-5xl">
-				{ ui.T(ctx, "site.home.title") }
-			</h1>
-			<p class="text-lg text-pretty text-ink-muted">
-				{ ui.T(ctx, "site.home.lead") }
-			</p>
-		</div>
-		@ui.Card() {
-			<div class="flex flex-col gap-4">
-				<div id="greeting" class="min-h-14 text-ink-muted" aria-live="polite">
-					{ ui.T(ctx, "site.home.nothing") }
-				</div>
-				<div>
-					@ui.Button(ui.ButtonProps{Type: "button", Loading: true, Attrs: templ.Attributes{
-						"hx-get":     "/fragments/greeting",
-						"hx-target":  "#greeting",
-						"hx-swap":    "innerHTML",
-						"hx-disable": "this",
-					}}) {
-						{ ui.T(ctx, "site.home.ask") }
+templ feature(icon, title, body, url string) {
+	<a href={ templ.URL(i18n.Path(ctx, url)) } class="feature">
+		<span class="tile">@glyph(icon)</span>
+		<h2>{ ui.T(ctx, title) } @glyph("arrow")</h2>
+		<p>{ ui.T(ctx, body) }</p>
+	</a>
+}
+
+templ homePage(signedIn bool) {
+	<div class="landing">
+		<section class="hero panorama">
+			<h1>{ ui.T(ctx, "site.home.title") } <em>{ ui.T(ctx, "site.home.emphasis") }</em></h1>
+			<p>{ ui.T(ctx, "site.home.lead") }</p>
+			<div class="flex flex-wrap gap-3">
+				if signedIn {
+					@ui.LinkButton(i18n.Path(ctx, "/members"), ui.ButtonPrimary, false) {
+						{ ui.T(ctx, "site.nav.open") } @glyph("arrow")
 					}
-				</div>
+				} else {
+					@ui.LinkButton(i18n.Path(ctx, "/signup"), ui.ButtonPrimary, false) {
+						{ ui.T(ctx, "site.home.free") } @glyph("arrow")
+					}
+				}
+				@ui.LinkButton(i18n.Path(ctx, "/pricing"), ui.ButtonSecondary, false) {
+					{ ui.T(ctx, "site.nav.pricing") }
+				}
 			</div>
-		}
-		<p class="text-sm text-ink-muted">
-			Edit <code class="rounded-sm bg-surface-sunken px-1 py-0.5 font-mono text-ink">internal/site/home.templ</code>
-			and save: the page reloads by itself.
-		</p>
+		</section>
+		<div class="features">
+			@feature("layers", "site.nav.projects", "site.home.projects", "/projects")
+            @feature("pulse", "site.nav.activity", "site.home.activity", "/activity")
+			if signedIn {
+				@feature("shield", "site.home.safe", "site.home.security", "/account")
+			} else {
+				@feature("shield", "site.home.safe", "site.home.security", "/signup")
+			}
+		</div>
+		<details class="demo">
+			<summary>{ ui.T(ctx, "site.home.try") }</summary>
+			<div class="flex flex-wrap items-center justify-between gap-4">
+				<div id="greeting" aria-live="polite">{ ui.T(ctx, "site.home.nothing") }</div>
+				@ui.Button(ui.ButtonProps{Type: "button", Loading: true, Attrs: templ.Attributes{
+					"hx-get": "/fragments/greeting", "hx-target": "#greeting", "hx-swap": "innerHTML", "hx-disable": "this",
+				}}) {
+					{ ui.T(ctx, "site.home.ask") }
+				}
+			</div>
+		</details>
 	</div>
 }
 
@@ -120,27 +147,19 @@ templ greetingFragment(d greetingData) {
 templ aboutPage() {
 	<article class="mx-auto flex max-w-2xl flex-col gap-8">
 		@ui.Breadcrumbs([]ui.NavItem{{Label: "Home", Href: "/"}, {Label: "About", Current: true}})
-		@ui.PageHeader("About this site", "A starting point for a site that has no Node, no npm and a dependency list short enough to read.")
-		<div class="flex flex-col gap-5 text-base leading-relaxed text-ink-muted">
-			<p>
-				Keel is a small Go module that holds everything that should be the same on every site:
-				accounts, sessions, rate limits, the security headers, the components on this page.
-				A site imports it and adds only what is its own.
-			</p>
-			<p>
-				Pages are rendered on the server. Tailwind is built by its standalone program, and htmx is
-				one file kept in the repository with its checksum. The whole site ships as one binary.
-			</p>
-			<h2 class="mt-2 text-xl font-semibold tracking-tight text-ink">What this page shows</h2>
-			<p>
-				Open the page source. The head carries a description, a canonical address without tracking
-				parameters, Open Graph and Twitter card tags, and two blocks of structured data: the article
-				and its breadcrumb trail. The same address is listed in <code class="rounded-sm bg-surface-sunken px-1 py-0.5 font-mono text-sm text-ink">/sitemap.xml</code>.
-			</p>
+		<div class="about-cover panorama"></div>
+		@ui.PageHeader("About Keel", "A private workspace for your projects, activity and files.")
+		<div class="flex flex-col gap-4 text-base leading-relaxed text-ink-muted">
+			<h2 class="text-xl font-semibold text-ink">Your project overview</h2>
+            <p>Create a project, update its status and compare your activity with the previous week or month. Download daily totals as a spreadsheet.</p>
+            <h2 class="text-xl font-semibold text-ink">From upload to playback</h2>
+			<p>Keep images and documents in Files. Add a clip to Videos and Keel will create a poster and prepare it for playback. You can close the page while it processes.</p>
+			<h2 class="text-xl font-semibold text-ink">Control your account</h2>
+			<p>Review signed-in devices, end sessions and set up two-step login in your account settings. For tools that use the API, you can create a separate access token and revoke it at any time.</p>
 		</div>
 		<div>
-			@ui.LinkButton("/", ui.ButtonSecondary, false) {
-				Back to the home page
+			@ui.LinkButton(i18n.Path(ctx, "/members"), ui.ButtonPrimary, false) {
+				{ ui.T(ctx, "site.nav.open") } @glyph("arrow")
 			}
 		</div>
 	</article>
@@ -149,40 +168,36 @@ templ aboutPage() {
 // pricingPage is the site's pricing page. The cards come from Keel and
 // follow the catalog in site.go; the words around them are the site's.
 templ pricingPage(p paymentsweb.PricingProps) {
-	<div class="mx-auto flex max-w-4xl flex-col gap-8">
-		@ui.PageHeader("Pricing", "Start free. Pay when you need more, by the month, by the year, or for thirty days at a time.")
-		@paymentsweb.Pricing(p)
+	<div class="plans mx-auto flex max-w-4xl flex-col gap-8">
+		@ui.PageHeader("Pricing", "Start with a free workspace. Upgrade for longer videos.")
+		<div class="plan-options">
+			<section class="free-plan rounded-card border border-line bg-surface-raised shadow-card">
+				<div class="flex flex-col gap-2">
+					<h3>Free</h3>
+					<p class="text-sm text-ink-muted">For personal projects.</p>
+				</div>
+				<p class="text-4xl font-semibold tracking-tight">$0</p>
+				if p.LoggedIn {
+					@ui.LinkButton(i18n.Path(ctx, "/members"), ui.ButtonSecondary, true) {
+						{ ui.T(ctx, "site.nav.open") }
+					}
+				} else {
+					@ui.LinkButton(i18n.Path(ctx, "/signup"), ui.ButtonPrimary, true) {
+						{ ui.T(ctx, "site.home.free") }
+					}
+				}
+				<ul class="flex flex-col gap-2 text-sm">
+					for _, item := range []string{"Project dashboard","Private file storage","Videos up to 30 minutes","Browser playback","Personal API tokens"} {
+						<li class="flex items-center gap-2"><span class="text-success">@ui.Icon(ui.IconCheck)</span> { item }</li>
+					}
+				</ul>
+			</section>
+			@paymentsweb.Pricing(p)
+		</div>
 		<p class="text-sm text-ink-muted">
-			Payments are handled by Stripe; card details never reach this site. See the
+			Stripe handles payments. See the
 			<a href={ templ.URL(i18n.Path(ctx, "/refunds")) } class="font-medium text-link underline-offset-4 hover:underline">refund policy</a>.
 		</p>
-	</div>
-}
-
-// membersPage is a page that needs a login.
-templ membersPage(user *auth.User, pro bool) {
-	<div class="mx-auto flex max-w-2xl flex-col gap-6">
-		@ui.PageHeader("Members area", "")
-		<p class="text-lg text-ink-muted">
-			You are logged in as { user.Email }. Only logged-in visitors can open this page; anyone else is sent to log in and brought back here afterwards.
-		</p>
-		<p class="flex items-center gap-2 text-base text-ink-muted">
-			Your plan:
-			if pro {
-				@ui.Badge(ui.BadgeSuccess) {
-					Pro
-				}
-			} else {
-				@ui.Badge(ui.BadgeNeutral) {
-					Free
-				}
-			}
-		</p>
-		<div class="flex flex-wrap gap-3">
-			@ui.LinkButton("/account", ui.ButtonPrimary, false) {
-				Your account
-			}
-		</div>
 	</div>
 }
 
@@ -191,8 +206,27 @@ templ membersPage(user *auth.User, pro bool) {
 // upload finishes (the dropzone fires keel:uploaded); the dropzones
 // themselves are left alone, so uploads in progress carry on.
 templ filesPage(a *App, d filesData) {
-	<div class="mx-auto flex max-w-3xl flex-col gap-8">
-		@ui.PageHeader("Your files", "Files go straight from your browser to storage. Only you can open them.")
+	<div class="library flex flex-col gap-6">
+		@ui.PageHeader("Your files", "Files go straight from your browser to storage. Your library is private.")
+		@ui.Card() {
+			<h2 class="mb-4 text-lg font-semibold text-ink">Files</h2>
+			@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindFile, Assets: a.Assets, Multiple: true})
+			<div
+				id="file-list"
+				class="mt-6"
+				hx-get="/files"
+				hx-trigger="keel:uploaded from:body"
+				hx-select="#file-list"
+				hx-target="this"
+				hx-swap="outerHTML"
+			>
+				if len(d.Rows) == 0 {
+					@ui.EmptyState(ui.EmptyProps{Title: "No files yet", Body: "Add a picture, a video or a PDF above and it will be listed here."})
+				} else {
+					@fileList(d.Rows, true)
+				}
+			</div>
+		}
 		@ui.Card() {
 			<div class="flex flex-col gap-5 sm:flex-row sm:items-start">
 				<div
@@ -214,53 +248,40 @@ templ filesPage(a *App, d filesData) {
 				</div>
 				<div class="min-w-0 flex-1">
 					<h2 class="mb-1 text-lg font-semibold text-ink">Profile picture</h2>
-					<p class="mb-4 text-sm text-ink-muted">Cropped to a square. Only resized copies are kept, so nothing about where or when the photo was taken is stored.</p>
+					<p class="mb-4 text-sm text-ink-muted">Your picture appears on your account page. We crop it to a square and remove location data.</p>
 					@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindAvatar, Assets: a.Assets, Label: "Choose a picture"})
 				</div>
 			</div>
 		}
-		@ui.Card() {
-			<h2 class="mb-4 text-lg font-semibold text-ink">Files</h2>
-			@storageweb.Dropzone(storageweb.DropzoneProps{Files: a.Files, Kind: KindFile, Assets: a.Assets, Multiple: true})
-			<div
-				id="file-list"
-				class="mt-6"
-				hx-get="/files"
-				hx-trigger="keel:uploaded from:body"
-				hx-select="#file-list"
-				hx-target="this"
-				hx-swap="outerHTML"
-			>
-				if len(d.Rows) == 0 {
-					@ui.EmptyState(ui.EmptyProps{Title: "No files yet", Body: "Add a picture, a video or a PDF above and it will be listed here."})
-				} else {
-					<ul class="flex flex-col divide-y divide-line">
-						for _, f := range d.Rows {
-							<li class="flex items-center gap-3 py-3">
-								<span class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control bg-surface-sunken text-ink-faint">
-									if f.Thumb != "" {
-										<img src={ f.Thumb } alt="" width="48" height="48" class="size-12 object-cover"/>
-									} else {
-										@ui.Icon(ui.IconFile)
-									}
-								</span>
-								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-medium text-ink">{ f.Name }</p>
-									<p class="text-xs text-ink-muted">{ f.Size } · added { f.Added.Format("2 January 2006") }</p>
-								</div>
-								@ui.LinkButton("/files/"+f.ID+"/download", ui.ButtonQuiet, false) {
-									Download
-								}
-								<form method="post" action={ templ.URL("/files/" + f.ID + "/delete") } { ui.Confirm("Delete " + f.Name + "? This cannot be undone.")... }>
-									@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
-										Delete
-									}
-								</form>
-							</li>
-						}
-					</ul>
-				}
-			</div>
-		}
 	</div>
+}
+
+templ fileList(rows []fileRow, manage bool) {
+	<ul class="file-rows flex flex-col divide-y divide-line">
+		for _, f := range rows {
+			<li class="flex items-center gap-3 py-3">
+				<span class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control bg-surface-sunken text-ink-faint">
+					if f.Thumb != "" {
+						<img src={ f.Thumb } alt="" width="48" height="48" class="size-12 object-cover"/>
+					} else {
+						@ui.Icon(ui.IconFile)
+					}
+				</span>
+				<div class="min-w-0 flex-1">
+					<p class="truncate text-sm font-medium text-ink">{ f.Name }</p>
+					<p class="text-xs text-ink-muted">{ f.Size } · added { f.Added.Format("2 January 2006") }</p>
+				</div>
+				@ui.LinkButton("/files/"+f.ID+"/download", ui.ButtonQuiet, false) {
+					Download
+				}
+				if manage {
+					<form method="post" action={ templ.URL("/files/" + f.ID + "/delete") } { ui.Confirm("Delete " + f.Name + "? This cannot be undone.")... }>
+						@ui.Button(ui.ButtonProps{Kind: ui.ButtonQuiet}) {
+							Delete
+						}
+					</form>
+				}
+			</li>
+		}
+	</ul>
 }

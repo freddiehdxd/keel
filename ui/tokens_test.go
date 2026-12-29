@@ -170,6 +170,12 @@ func TestTokenContrast(t *testing.T) {
 	}
 }
 
+func TestPageNavigationDoesNotCrossFade(t *testing.T) {
+	if regexp.MustCompile(`navigation\s*:\s*auto\b`).MatchString(tokenCSS(t)) {
+		t.Fatal("the shared stylesheet must leave page transitions opt-in")
+	}
+}
+
 // Every animation and transition Keel adds is switched off for visitors who
 // ask for reduced motion.
 func TestReducedMotionBlockExists(t *testing.T) {

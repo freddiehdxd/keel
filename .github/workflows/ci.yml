@@ -49,9 +49,7 @@ jobs:
     env:
       KEEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       KEEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
-      # Nothing may be skipped here: the database, Redis and the browser
-      # test (the runner has Chrome) must all run.
-      KEEL_TEST_REQUIRE: postgres,redis,browser
+      KEEL_TEST_REQUIRE: postgres,redis,browser,ffmpeg,pgdump
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +57,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Install and check media and backup tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client
+          ffmpeg -version
+          ffprobe -version
+          pg_dump --version
+          pg_restore --version
       - name: Keel tests
         run: go run ./cmd/dev test
       - name: Example site tests

@@ -34,14 +34,9 @@ templ TextLink(href string) {
 // readers, and an error marks the input invalid.
 templ Field(p FieldProps) {
 	<div class="flex flex-col gap-1.5">
-		<label for={ p.id() } class="text-sm font-medium text-ink">{ p.Label }</label>
-		if p.Hint != "" {
-			<p id={ p.id() + "-hint" } class="text-sm text-ink-muted">{ p.Hint }</p>
-		}
+		<label for={ p.id() } class={ labelClass }>{ p.Label }</label>
 		<input class={ inputClass } { p.inputAttrs()... }/>
-		if p.Error != "" {
-			<p id={ p.id() + "-error" } class="text-sm font-medium text-danger">{ p.Error }</p>
-		}
+		@fieldMessages(p.id(), p.Hint, p.Error)
 	</div>
 }
 

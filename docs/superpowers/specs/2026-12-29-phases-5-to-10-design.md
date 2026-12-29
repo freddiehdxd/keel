@@ -6,12 +6,8 @@ between them, so this one document replaces the six separate design
 approvals. Every choice that would normally be the owner's is listed under
 "Calls made for the owner" at the end, each with what it costs to change.
 
-The owner's build brief governs, with one change the owner made on
-2026-12-29: **the Coinplexo payment provider is dropped.** Keel does not
-integrate with Coinplexo at all. Phase 8 is therefore only prepaid periods
-and their reminder emails, sold through Stripe one-time payments.
-`ROADMAP.md` lists phase 8 as "Organizations and teams (Proposed)"; teams are
-not part of v0.1.0 either.
+Phase 8 covers prepaid periods sold through Stripe one-time payments and
+their reminder emails. Organizations and teams remain a roadmap proposal.
 
 ## Rules that apply to every package here
 
@@ -339,8 +335,7 @@ health checks, static files, login and the admin stay up.
 
 ## Phase 8: prepaid periods
 
-There is no second payment provider: Coinplexo was dropped by the owner. The
-`Provider` interface stays, so another provider can be added later without
+Stripe implements the `Provider` interface, so another provider can be added later without
 changing the rest.
 
 Prepaid periods: a one-time payment (through Stripe Checkout in `payment`
@@ -429,9 +424,8 @@ serves `/api/v1/me`, `/api/v1/files` and the upload endpoints.
 Each of these would normally have been asked. They are listed again in the
 hand-over.
 
-1. **Phase 8 is prepaid periods only.** The owner dropped Coinplexo; the
-   roadmap's teams proposal is not built either. Prepaid periods are kept
-   because they are small and useful with Stripe alone; removing them later
+1. **Phase 8 covers prepaid periods.** Teams remain a proposal. Prepaid
+   periods work with Stripe alone. Removing them later
    means deleting one price type and one reminder job.
 2. **Mail waits in the database** (`mail/outbox`), with the body wiped after
    sending. The alternative, keeping mail in memory, loses messages on a

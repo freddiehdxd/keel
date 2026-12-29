@@ -34,7 +34,7 @@ type TextareaProps struct {
 	Label string
 	// Value is the current text.
 	Value string
-	// Hint is help text shown under the label.
+	// Hint is help text shown below the textarea.
 	Hint string
 	// Error is the problem with what was entered; it marks the field
 	// invalid.
@@ -116,7 +116,7 @@ type SelectProps struct {
 	Placeholder string
 	// Options are the choices.
 	Options []Option
-	// Hint is help text shown under the label.
+	// Hint is help text shown below the select.
 	Hint string
 	// Error is the problem with the choice; it marks the field invalid.
 	Error string
@@ -153,7 +153,7 @@ type RadioProps struct {
 	Value string
 	// Options are the choices.
 	Options []Option
-	// Hint is help text shown under the legend.
+	// Hint is help text shown below the radio buttons.
 	Hint string
 	// Error is the problem with the choice.
 	Error string

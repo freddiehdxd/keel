@@ -210,7 +210,7 @@ type App struct {
 	Files *storage.Service
 	// Media says where ffmpeg is, for the video job.
 	Media media.Options
-	// VideoMax is the longest video accepted. Zero means 30 minutes.
+	// VideoMax is the free video limit. Zero means 30 minutes. Pro doubles it.
 	VideoMax time.Duration
 	// Settings holds what an admin changes while the site runs.
 	Settings *settings.Store
@@ -485,7 +485,7 @@ func Plans(stripePrices map[string]string) []payments.Plan {
 		ID:          PlanPro,
 		Name:        "Pro",
 		Description: "For people who use this every day.",
-		Features:    []string{"Everything in the free plan", "Longer videos", "Help by email within a day"},
+		Features:    []string{"Everything in the free plan", "Longer videos (60 minutes instead of 30)", "Help by email within a day"},
 		Grants:      []string{PlanPro},
 		Prices: []payments.Price{
 			{ID: PriceProMonthly, Amount: 900, Currency: "usd", Every: payments.Month, Refs: map[string]string{stripe.Name: stripePrices[PriceProMonthly]}},
@@ -561,13 +561,15 @@ func (a *App) jobGauges() {
 func (a *App) buildAdmin() {
 	a.Admin = admin.New(admin.Config{
 		Auth: a.Auth, Pool: a.Pool, Page: a.page, Log: a.Log, SiteName: Name,
+		NavIcon: adminNavIcon, Toolbar: adminToolbar,
 		// A development build opens the panel on a password, so a new
 		// checkout can be looked at without a phone. Everywhere else the
 		// panel requires two-step login.
 		PasswordOnly: devmode.Enabled(a.Env),
 	})
 	a.Admin.AddStandard(admin.Standard{
-		Jobs: a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings, Payments: a.Pay,
+		DashboardView: a.adminDashboard,
+		Jobs:          a.Jobs, Mail: a.Mail, Files: a.Files, Settings: a.Settings, Payments: a.Pay,
 		Editable: []admin.Setting{
 			{Key: SettingSiteName, Label: "Site name", Default: Name, Hint: "Shown at the top of every page."},
 			{Key: SettingVideosPaused, Label: "Pause video uploads", Kind: admin.SettingSwitch,
@@ -577,8 +579,9 @@ func (a *App) buildAdmin() {
 
 	// The site's own section: the videos members uploaded.
 	videos := admin.Table{
-		From: "videos v left join keel.users u on u.id = v.owner_id",
-		ID:   "v.file_id",
+		From:  "videos v join keel.files f on f.public_id = v.file_id left join keel.users u on u.id = v.owner_id",
+		Where: "f.status <> 'deleting'",
+		ID:    "v.file_id",
 		Columns: map[string]string{
 			"title": "v.title", "status": "v.status", "owner": "coalesce(u.email, '')",
 			"problem": "v.error", "added": admin.TimeExpr("v.created_at"),
@@ -698,16 +701,26 @@ func (a *App) registerJobs() {
 		}, jobs.Kind{Timeout: 2 * time.Hour, MaxAttempts: 2})
 		q.Schedule("backup", jobs.Daily(2, 30), "ops.backup", nil)
 
+		// The first nightly backup can start nearly 24 hours from now
+		// and run for two hours. Allow that window once, across restarts.
+		const maxAge = 26 * time.Hour
 		q.Register("ops.restore-check", func(ctx context.Context, _ *jobs.Job) error {
+			// With no usable backup the hourly check already alerts. A
+			// manual restore-check still reports ErrNoBackup.
+			if _, err := a.Backups.Latest(ctx); errors.Is(err, ops.ErrNoBackup) {
+				return nil
+			} else if err != nil {
+				return err
+			}
 			_, err := a.Backups.RestoreCheck(ctx)
 			return err
 		}, jobs.Kind{Timeout: 2 * time.Hour, MaxAttempts: 1})
-		q.Schedule("restore-check", jobs.Every(7*24*time.Hour), "ops.restore-check", nil)
+		q.Schedule("restore-check", jobs.EveryAfter(7*24*time.Hour, maxAge), "ops.restore-check", nil)
 
 		q.Register("ops.backup-age", func(ctx context.Context, _ *jobs.Job) error {
-			return ops.CheckBackupAge(ctx, a.Backups, a.Alerts, 26*time.Hour)
+			return ops.CheckBackupAge(ctx, a.Backups, a.Alerts, maxAge)
 		}, jobs.Kind{MaxAttempts: 1})
-		q.Schedule("backup-age", jobs.Every(time.Hour), "ops.backup-age", nil)
+		q.Schedule("backup-age", jobs.EveryAfter(time.Hour, maxAge), "ops.backup-age", nil)
 	}
 }
 
@@ -931,13 +944,14 @@ func (a *App) Routes() http.Handler {
 		r.With(a.Auth.RequireLogin(authweb.LoginPath)).Get("/members", a.members)
 
 		accounts := authweb.Config{
-			Auth:      a.Auth,
-			Turnstile: a.Turnstile,
-			Limiter:   a.Limiter,
-			SiteName:  Name,
-			Page:      a.page,
-			Log:       a.Log,
-			Layout:    a.frame,
+			AfterLogin: "/members",
+			Auth:       a.Auth,
+			Turnstile:  a.Turnstile,
+			Limiter:    a.Limiter,
+			SiteName:   Name,
+			Page:       a.page,
+			Log:        a.Log,
+			Layout:     a.frame,
 		}
 		authweb.Mount(r, accounts)
 
@@ -954,6 +968,9 @@ func (a *App) Routes() http.Handler {
 		a.Admin.Mount(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.Auth.RequireLogin(authweb.LoginPath))
+			r.Get("/projects", a.projects)
+			r.Post("/projects", a.saveProject)
+			r.Get("/activity", a.activity)
 			r.Get("/files", a.files)
 			r.Get("/files/{id}/download", a.downloadFile)
 			r.Post("/files/{id}/delete", a.deleteFile)
@@ -981,6 +998,8 @@ func (a *App) page(r *http.Request, title string) ui.Page {
 		Meta:       a.Langs.Page(r.Context(), a.SEO, r.URL.Path, title, ""),
 		Lang:       ui.Lang(r.Context()),
 		Stylesheet: Stylesheet,
+		Favicon:    "logo.svg",
+		FontURL:    "/static/fonts/inter-latin-wght-normal.woff2",
 		Assets:     a.Assets,
 		Dev:        devmode.Enabled(a.Env),
 	}
@@ -1006,29 +1025,34 @@ func (a *App) frame(r *http.Request, p ui.Page, content templ.Component) templ.C
 	}
 	links := []ui.NavItem{
 		link("site.nav.home", "/"), link("site.nav.about", "/about"), link("site.nav.pricing", "/pricing"),
-		link("site.nav.files", "/files"), link("site.nav.videos", "/videos"),
 	}
 	user := auth.CurrentUser(ctx)
 	account := []ui.NavItem{link("site.nav.login", "/login"), link("site.nav.signup", "/signup")}
 	if user != nil {
 		account = []ui.NavItem{link("site.nav.account", "/account"), link("site.nav.billing", "/billing"), link("site.nav.tokens", apiweb.DefaultPath)}
 	}
+	legalLinks := []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy"), link("site.nav.refunds", "/refunds")}
 	shell := ui.ShellProps{
 		Navbar: ui.NavbarProps{Brand: a.Settings.String(ctx, SettingSiteName, Name), BrandHref: i18n.Path(ctx, "/"), Links: links, End: navEnd(user)},
 		Footer: ui.FooterProps{
 			Columns: []ui.FooterColumn{
-				{Title: ui.T(ctx, "site.footer.site"), Links: []ui.NavItem{link("site.nav.home", "/"), link("site.nav.about", "/about"), link("site.nav.pricing", "/pricing")}},
+				{Title: ui.T(ctx, "site.footer.site"), Links: links},
 				{Title: ui.T(ctx, "site.footer.account"), Links: account},
-				{Title: ui.T(ctx, "site.footer.legal"), Links: []ui.NavItem{link("site.nav.terms", "/terms"), link("site.nav.privacy", "/privacy"), link("site.nav.refunds", "/refunds")}},
+				{Title: ui.T(ctx, "site.footer.legal"), Links: legalLinks},
 			},
 			Note: ui.T(ctx, "site.footer.note"),
 		},
 	}
-	return layout(p, frameData{Shell: shell, Banner: a.Consents.Banner(), Acting: a.Admin.Acting(ctx)}, content)
+	return layout(p, frameData{
+		Workspace: a.workspace(ctx, r.URL.Path, user), Shell: shell, Legal: legalLinks,
+		Banner: a.Consents.Banner(), Acting: a.Admin.Acting(ctx),
+	}, content)
 }
 
 // frameData is what the layout shows around a page.
 type frameData struct {
+	Workspace *workspaceView
+	Legal     []ui.NavItem
 	// Shell is the navigation and the footer.
 	Shell ui.ShellProps
 	// Banner is the cookie banner.

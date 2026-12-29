@@ -367,7 +367,7 @@ Commands:
   generate   Regenerate Keel's templ code
   test       Run go vet and Keel's tests (extra arguments go to "go test")
   vuln       Check the code and its dependencies for known vulnerabilities
-  starter    Export example/ as a standalone site: starter --version v0.1.0 <folder>
+  starter    Export example/ as a standalone site: starter [--version vX.Y.Z] <folder> (defaults to ` + starterVersion + `)
 `
 
 // LibraryMain is the dev runner for the Keel repository itself, which has no

@@ -4,10 +4,41 @@ All notable changes to Keel are recorded here. Keel follows semantic
 versioning. Because many sites depend on it, breaking changes are listed under
 their own **Breaking** heading in the release that makes them.
 
+## v0.1.1 (unreleased)
+
+### Added
+
+- MIT licenses for Keel and the starter, contribution guidelines, issue
+  templates and instructions for reporting security problems privately.
+- `jobs.EveryAfter` lets interval jobs delay their first run. New backup
+  schedules wait 26 hours before checking backup age and testing restores.
+- Linux CI installs and requires FFmpeg and the PostgreSQL backup tools.
+
+### Fixed
+
+- The starter can seed a fresh development database before the CSS build.
+- Starter exports default to this release, respect Go's module settings,
+  and stop if a migration would be omitted. The exported workflow no
+  longer needs a repository token.
+- Daily jobs keep their first scheduled time and run on the first poll
+  after it passes.
+- Deploy uploads the binary the build produced, including on a Linux host
+  building for its own architecture.
+- Deploy restores the previous release when the service fails to restart
+  or fails its readiness check, then checks the restored release.
+- Backups and restore checks can run with `DATABASE_MAX_CONNS=1`.
+- The starter enforces a 30-minute video limit for free accounts and a
+  60-minute limit for Pro accounts.
+- Removing an upload from the admin panel also removes its video. The
+  starter migration `0003_video_files.sql` removes existing video records
+  whose files are already gone.
+
+Sites copied from the starter need to bring over the seed, backup and
+video changes and the new migration separately from the Keel module update.
+
 ## v0.1.0 (2026-12-29)
 
-The first release: all ten phases. Sites should require this version, not a
-commit.
+The first release included all ten phases.
 
 ### Breaking, for anything built on the phase 1 to 4 code
 

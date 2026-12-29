@@ -1,6 +1,6 @@
 # Keel starter
 
-A working site built on [Keel](https://github.com/freddiehdxd/keel): Go,
+An [MIT-licensed](LICENSE) site built on [Keel](https://github.com/freddiehdxd/keel) with Go,
 templ, Tailwind and htmx, with no Node anywhere. Copy it once to start a new
 site, then make it yours.
 
@@ -10,29 +10,59 @@ straight to storage, background jobs, an admin panel, a JSON API with access
 tokens, English and Spanish, a cookie banner, legal page templates, backups,
 alerts and metrics, and everything needed to deploy it behind Nginx.
 
+## Member dashboard
+
+Signing in opens the workspace at `/members` unless a link requested another
+page. Members can create and update projects, browse activity and compare
+7, 30 or 90 days of usage with the preceding period. Daily totals use UTC and
+include project changes and completed uploads still in the library.
+
+The sample data switch previews the charts and lists without writing records.
+Development starts in preview for empty workspaces and for the development
+account until its first project. Production starts with live data. Billing and
+recent file downloads always use the current account.
+
+Customize the overview in `internal/site/dashboard.templ`, its queries in
+`internal/site/dashboard.go`, the chart in `assets/static/dashboard.js` and
+the styles in `assets/css/dashboard.css`.
+
+## Admin dashboard
+
+The protected `/admin` page compares revenue after refunds, sign-ups,
+distinct active accounts and uploads across 7, 30 or 90 UTC days. Revenue
+uses the currency with the most paid orders. The CSV reports daily values,
+so a person active on multiple days appears on each day but counts once in
+the period total.
+
+The development admin starts with sample trends until the first payment.
+Switch off **Sample data** to see live trends. Account and queue counts
+always show live data. Production opens with live trends.
+
 ## A new site in ten minutes
 
 You need Go, and a Postgres and a Redis to connect to (installed on your
 machine, or `docker compose up -d` with the `compose.yaml` here).
 
-1. **Copy the template.** On GitHub, "Use this template", or copy the
-   folder. Then rename the module: replace `github.com/freddiehdxd/keel-starter`
+1. **Start with the exported template.** Use the exported folder or choose
+   "Use this template" on the starter repository. The `example/` folder
+   in Keel's repository depends on its parent directory. To make a standalone
+   copy, follow the export instructions in Keel's README.
+   Rename the module by replacing `github.com/freddiehdxd/keel-starter`
    with your site's module path in `go.mod` and in every `.go` and `.templ`
    file (your editor's "replace in files" does it in one step).
 
-2. **Let Go read Keel.** Keel is a private module:
+2. **Download dependencies.** From the new site folder, run
 
    ```powershell
-   go env -w GOPRIVATE=github.com/freddiehdxd/*
+   go mod download
    ```
 
-   and make sure `git` can read the repository (the GitHub CLI's
-   `gh auth setup-git` is the simplest way).
-
-3. **Settings.** Copy `.env.example` to `.env` and set `DATABASE_URL` (and
-   `KEEL_TEST_DATABASE_URL`, used by the tests). Everything else has a
-   default that works on your own machine: files go to a folder, email is
-   shown at `/dev/mail`, the bot check is off, payments are off.
+3. **Settings.** Copy `.env.example` to `.env`. Set `DATABASE_URL` and
+   `KEEL_TEST_DATABASE_URL`. For Docker Compose use the matching Redis
+   and Postgres URLs in that file. Choose a unique `REDIS_KEY_PREFIX`
+   for each site sharing a Redis server. Development captures email at
+   `/dev/mail` and uses Turnstile test keys. Set `TURNSTILE_DISABLED=true`
+   to work offline.
 
 4. **Check and start.**
 
@@ -59,9 +89,17 @@ machine, or `docker compose up -d` with the `compose.yaml` here).
    (`DevEmail`, `DevPassword`). Edit a `.templ` or `.go` file and the page
    reloads.
 
-5. **Make it yours.** The site's name is `Name` in `internal/site/site.go`.
+5. **Make it yours.** Set `Name` and the backup folder name `Slug` in `internal/site/site.go`.
    Colours, corners and fonts are tokens in `assets/css/theme.css`. Pages
    are in `internal/site/*.templ`, routes in `site.go`.
+
+## Adding a page
+
+Follow the About handler in `internal/site/handlers.go`. Use `a.view` and
+`a.show` to inherit the shared layout and font preload. Keel's stylesheet
+keeps the navigation in place as page length changes. For a panel that
+needs JavaScript, the chart in `internal/site/dashboard.templ` shows how to
+use `keel-reserve` with `hidden` to keep its space while it loads.
 
 ## Where things are
 
@@ -82,7 +120,10 @@ machine, or `docker compose up -d` with the `compose.yaml` here).
 - **What you sell:** `Plans` in `site.go`. The pricing and billing pages
   follow it. To take real payments, follow the Stripe steps in
   `.env.example`.
-- **What members can upload:** the kinds in `newFiles` in `site.go`.
+- **What members can upload** is defined by the kinds in `newFiles` in
+  `site.go`. The video job in `videos.go` checks the owner's plan when
+  processing starts. Free accounts can upload videos up to 30 minutes
+  long and Pro accounts up to 60 minutes. Both have a 2 GiB size limit.
 - **The admin panel:** `buildAdmin` in `site.go`. The "Videos" section at
   its end is the example of a site's own section: a table description and
   two actions.

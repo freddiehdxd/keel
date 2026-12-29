@@ -23,6 +23,9 @@ import (
 // output, and files only one machine should have.
 var starterSkip = []string{".env", ".env.local", ".keel", "bin", "deploy/out", "deploy/deploy.env", "assets/static/css/site.css"}
 
+// starterVersion is the release this checkout's example targets.
+const starterVersion = "v0.1.1"
+
 // keelVersion is what a released version of Keel looks like.
 var keelVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
@@ -30,13 +33,13 @@ var keelVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?
 func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("starter", flag.ContinueOnError)
 	fs.SetOutput(r.stderr)
-	version := fs.String("version", "", "the Keel version the starter requires, for example v0.1.0 (required)")
+	version := fs.String("version", starterVersion, "the Keel version the starter requires")
 	tidy := fs.Bool("tidy", true, "run \"go mod tidy\" in the export, which fetches that version of Keel")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || !keelVersion.MatchString(*version) {
-		return errors.New("usage: go run ./cmd/dev starter --version v0.1.0 <folder>\nThe folder must be new or empty, and the version must be a pushed tag of Keel")
+		return errors.New("usage: go run ./cmd/dev starter [--version vX.Y.Z] <folder>\nThe folder must be new or empty. Use --tidy=false for a local preview before tagging")
 	}
 	dest, err := filepath.Abs(fs.Arg(0))
 	if err != nil {
@@ -56,11 +59,10 @@ func (r *runner) cmdStarter(ctx context.Context, args []string) error {
 	if !*tidy {
 		return nil
 	}
-	// Keel is a private module: Go must fetch it straight from GitHub and
-	// not ask the public checksum database about it.
-	env := append(os.Environ(), "GOPRIVATE="+KeelModule+","+KeelModule+"-starter", "GOFLAGS=-mod=mod", "GOWORK=off")
+	// Resolve the selected release independently of the parent workspace.
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off")
 	if err := r.run(ctx, dest, env, "go", "mod", "tidy"); err != nil {
-		return fmt.Errorf("the export is in place, but \"go mod tidy\" failed there (is %s pushed, and can this machine read the private repository?): %w", *version, err)
+		return fmt.Errorf("the export is in place, but \"go mod tidy\" failed there (is Keel %s available?): %w", *version, err)
 	}
 	return nil
 }
@@ -89,6 +91,19 @@ func trackedFiles(ctx context.Context, repo, dir string) (map[string]bool, error
 // exportStarter copies the example site to dest: the files in only (nil
 // means every file), less what starterSkip names.
 func exportStarter(src, dest, version string, only map[string]bool) error {
+	// Keep the Git allowlist. An untracked SQL file would be embedded
+	// locally but silently absent from the exported site's schema.
+	if only != nil {
+		migrations, err := fs.Glob(os.DirFS(src), "migrations/*.sql")
+		if err != nil {
+			return err
+		}
+		for _, name := range migrations {
+			if !only[name] {
+				return fmt.Errorf("starter migration %s is untracked. Add it to Git before exporting", name)
+			}
+		}
+	}
 	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
 		return fmt.Errorf("%s is not empty; export into a new folder", dest)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {

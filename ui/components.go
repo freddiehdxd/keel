@@ -34,7 +34,7 @@ func buttonClass(kind ButtonKind, full bool) string {
 	var look string
 	switch kind {
 	case ButtonSecondary:
-		look = "border border-control-line bg-surface-raised text-ink shadow-control hover:bg-surface-sunken"
+		look = "inset-ring inset-ring-control-line bg-surface-raised text-ink shadow-control hover:bg-surface-sunken"
 	case ButtonDanger:
 		look = "bg-danger text-danger-ink shadow-control hover:bg-danger-hover"
 	case ButtonQuiet:
@@ -101,7 +101,7 @@ type FieldProps struct {
 	Type string
 	// Value is the current value. It is never rendered for password fields.
 	Value string
-	// Hint is help text shown under the label.
+	// Hint is help text shown below the input.
 	Hint string
 	// Error is the problem with what was entered; it marks the field
 	// invalid.

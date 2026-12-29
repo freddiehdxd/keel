@@ -11,8 +11,8 @@ import (
 // progress carry on, and a player that is already on the page is kept as it
 // is (hx-preserve), so a video being watched is not interrupted.
 templ videosPage(a *App, d videosData) {
-	<div class="mx-auto flex max-w-3xl flex-col gap-8">
-		@ui.PageHeader("Your videos", "A video goes straight from your browser to storage. A background job then makes a poster and a copy every browser can play.")
+	<div class="library flex flex-col gap-6">
+		@ui.PageHeader("Your videos", "Upload a video to generate a preview and a version you can play in your browser.")
 		if d.Paused {
 			@ui.Alert(ui.AlertNotice) {
 				New video uploads are paused for the moment. Your videos are still here.

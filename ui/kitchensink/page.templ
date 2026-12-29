@@ -10,7 +10,7 @@ templ document(p ui.Page, v view) {
 	@ui.Base(p) {
 		<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-control focus:bg-surface-raised focus:px-4 focus:py-2 focus:text-sm focus:shadow-pop">Skip to content</a>
 		<header class="sticky top-0 z-30 border-b border-line bg-surface-raised">
-			<div class="mx-auto flex h-14 w-full max-w-7xl items-center gap-4 px-4 sm:px-6">
+			<div class="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-2 px-4 py-2 sm:gap-4 sm:px-6">
 				<a href={ templ.URL(Path) } class="text-base font-semibold tracking-tight whitespace-nowrap text-ink">Kitchen sink</a>
 				<span class="hidden sm:inline-flex">
 					@ui.Badge(ui.BadgeNotice) {
@@ -18,7 +18,7 @@ templ document(p ui.Page, v view) {
 					}
 				</span>
 				<div class="ml-auto flex items-center gap-3">
-					<a href="/" class="text-sm font-medium whitespace-nowrap text-ink-muted hover:text-ink">Back to the site</a>
+					<a href="/" class="text-sm font-medium whitespace-nowrap text-ink-muted hover:text-ink">Back <span class="max-[380px]:sr-only">to the site</span></a>
 					@ui.ThemeSwitch()
 				</div>
 			</div>
@@ -88,10 +88,10 @@ templ example(title, note string) {
 // without ids, since everything appears twice.
 templ both() {
 	<div class="grid gap-3 xl:grid-cols-2">
-		<div data-theme="light" class="flex flex-wrap items-start gap-3 rounded-card border border-line bg-surface p-5 text-ink">
+		<div data-theme="light" class="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-5 text-ink">
 			{ children... }
 		</div>
-		<div data-theme="dark" class="flex flex-wrap items-start gap-3 rounded-card border border-line bg-surface p-5 text-ink">
+		<div data-theme="dark" class="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-5 text-ink">
 			{ children... }
 		</div>
 	</div>
@@ -164,7 +164,7 @@ templ buttons() {
 }
 
 templ forms(v view) {
-	@part("forms", "Form controls", "Every control has a visible label. Help text sits under the label; the error sits under the control and is read out with it.") {
+	@part("forms", "Form controls", "Every control has a visible label. Help text and errors appear below the control. Screen readers announce both with it.") {
 		@example("A form that answers through htmx", "Send it empty: the server answers 422 with the form and its problems. Fill it in: the form clears and a toast confirms.") {
 			@ui.Card() {
 				@sampleForm(v.Form)
@@ -443,7 +443,7 @@ templ memberTable(v view) {
 templ layoutSection() {
 	@part("layout", "Layout", "The frame around every page. A site fills in its own name, links and footer once.") {
 		@example("Navbar", "On a narrow window the links fold into a menu that opens without scripts.") {
-			<div class="overflow-hidden rounded-card border border-line">
+			<div class="isolate rounded-card border border-line [&>header]:rounded-card [&>header]:border-b-0">
 				@ui.Navbar(ui.NavbarProps{
 					Brand: "Example",
 					Links: []ui.NavItem{{Label: "Home", Href: "#layout", Current: true}, {Label: "Pricing", Href: "#layout"}, {Label: "Docs", Href: "#layout"}},
@@ -467,7 +467,7 @@ templ layoutSection() {
 			</div>
 		}
 		@example("Footer", "") {
-			<div class="overflow-hidden rounded-card border border-line">
+			<div class="overflow-hidden rounded-card border border-line border-t-0">
 				@ui.Footer(ui.FooterProps{
 					Columns: []ui.FooterColumn{
 						{Title: "Product", Links: []ui.NavItem{{Label: "Pricing", Href: "#layout"}, {Label: "Changelog", Href: "#layout"}}},
