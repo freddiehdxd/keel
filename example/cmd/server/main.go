@@ -3,7 +3,7 @@
 //
 //	server            serve the site (the default)
 //	server migrate    apply database migrations, then exit
-//	server check      check the settings and the database, then exit
+//	server check      check the settings, the database and Redis, then exit
 //
 // Settings come from environment variables only; see .env.example.
 package main
@@ -11,7 +11,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -19,10 +18,9 @@ import (
 	"github.com/freddiehdxd/keel/config"
 	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/devmode"
-	"github.com/freddiehdxd/keel/ui"
+	"github.com/freddiehdxd/keel/kredis"
 	"github.com/freddiehdxd/keel/web"
 
-	"github.com/freddiehdxd/keel-starter/assets"
 	"github.com/freddiehdxd/keel-starter/internal/site"
 )
 
@@ -39,26 +37,22 @@ func run(args []string) int {
 
 	// Read every setting up front and report all problems together.
 	l := config.NewLoader()
-	env := l.Env()
-	dbCfg := db.LoadConfig(l)
-	webCfg := web.LoadConfig(l)
-	siteCfg := web.LoadSiteConfig(l)
-	reloadFile := l.String("KEEL_RELOAD_FILE", config.Optional())
+	cfg := site.LoadConfig(l)
 	if err := l.Err(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	// A binary built with dev-only code refuses to run outside development.
-	if err := devmode.Check(env); err != nil {
+	if err := devmode.Check(cfg.Env); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	log := web.NewLogger(env, os.Stderr)
+	log := web.NewLogger(cfg.Env, os.Stderr)
 
 	ctx := context.Background()
-	pool, err := db.Open(ctx, dbCfg)
+	pool, err := db.Open(ctx, cfg.DB)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "database:", err)
 		return 1
 	}
 	defer pool.Close()
@@ -86,7 +80,13 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "check:", err)
 			return 1
 		}
-		fmt.Printf("settings and database are fine; %d migration(s) waiting\n", len(pending))
+		redis, err := kredis.Open(checkCtx, cfg.Redis)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "redis:", err)
+			return 1
+		}
+		_ = redis.Close()
+		fmt.Printf("settings, database and Redis are fine; %d migration(s) waiting\n", len(pending))
 		return 0
 
 	case "seed":
@@ -94,11 +94,17 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "seed is only available in development builds")
 			return 2
 		}
-		if err := seed(ctx, pool); err != nil {
+		app, err := site.New(ctx, cfg, pool, log)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer app.Close()
+		if err := seed(ctx, pool, app.Auth); err != nil {
 			fmt.Fprintln(os.Stderr, "seed:", err)
 			return 1
 		}
-		log.Info("development data loaded")
+		log.Info("development data loaded", "login", site.DevEmail)
 		return 0
 
 	case "serve":
@@ -117,17 +123,14 @@ func run(args []string) int {
 				len(pending), strings.Join(names, ", "))
 			return 1
 		}
-
-		staticFiles, err := siteAssets(env)
-		if err == nil {
-			err = site.CheckAssets(staticFiles)
-		}
+		app, err := site.New(ctx, cfg, pool, log)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		app := &site.App{Pool: pool, Assets: staticFiles, Site: siteCfg, Env: env, Log: log, ReloadFile: reloadFile}
-		if err := web.Run(ctx, webCfg, app.Routes(), log); err != nil {
+		// After the server stops accepting requests, send any queued mail.
+		defer app.Close()
+		if err := web.Run(ctx, cfg.Web, app.Routes(), log); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -136,15 +139,4 @@ func run(args []string) int {
 
 	fmt.Fprintf(os.Stderr, "unknown command %q; use serve, migrate or check\n", command)
 	return 2
-}
-
-// siteAssets returns Keel's static files overlaid with the site's. In
-// development the site's files are read from disk on every request, so a
-// rebuilt stylesheet shows without recompiling; otherwise they come from the
-// binary.
-func siteAssets(env config.Env) (*web.Assets, error) {
-	if devmode.Enabled(env) {
-		return web.NewLiveAssets(ui.Assets, fs.FS(os.DirFS("assets/static")))
-	}
-	return web.NewAssets(ui.Assets, assets.Static)
 }

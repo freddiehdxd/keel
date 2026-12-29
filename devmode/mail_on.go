@@ -46,18 +46,18 @@ var mailPages = template.Must(template.New("mail").Parse(`
 <h1 class="text-2xl font-semibold">Captured mail</h1>
 <p class="text-ink-muted">In development no email is sent. Messages the site would have sent appear here, newest first.</p>
 {{if .Messages}}<ul class="flex flex-col gap-4">{{range .Messages}}
-<li class="rounded-keel border border-line bg-surface-raised p-6">
-<a class="font-medium text-accent" href="{{$.Base}}/view?id={{.ID}}">{{.Subject}}</a>
+<li class="rounded-card border border-line bg-surface-raised p-6">
+<a class="font-medium text-link" href="{{$.Base}}/view?id={{.ID}}">{{.Subject}}</a>
 <p class="text-sm text-ink-muted">To {{.To}} at {{.At.Format "15:04:05"}}</p></li>{{end}}</ul>
-{{else}}<p class="rounded-keel border border-line bg-surface-raised p-6 text-ink-muted">Nothing yet. Sign up or ask for a password reset and the message will show up here.</p>{{end}}
+{{else}}<p class="rounded-card border border-line bg-surface-raised p-6 text-ink-muted">Nothing yet. Sign up or ask for a password reset and the message will show up here.</p>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "view"}}{{template "head" .}}
-<p><a class="text-sm font-medium text-accent" href="{{.Base}}">All captured mail</a></p>
+<p><a class="text-sm font-medium text-link" href="{{.Base}}">All captured mail</a></p>
 <h1 class="text-2xl font-semibold">{{.Message.Subject}}</h1>
 <p class="text-sm text-ink-muted">From {{.Message.From}} to {{.Message.To}} at {{.Message.At.Format "2006-01-02 15:04:05"}}</p>
-<pre class="rounded-keel border border-line bg-surface-raised p-6 text-sm">{{range .Segments}}{{if .URL}}<a class="font-medium text-accent" href="{{.URL}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</pre>
-{{if .Message.HTML}}<p><a class="text-sm font-medium text-accent" href="{{.Base}}/html?id={{.Message.ID}}">Open the HTML version</a></p>{{end}}
+<pre class="rounded-card border border-line bg-surface-raised p-6 text-sm">{{range .Segments}}{{if .URL}}<a class="font-medium text-link" href="{{.URL}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</pre>
+{{if .Message.HTML}}<p><a class="text-sm font-medium text-link" href="{{.Base}}/html?id={{.Message.ID}}">Open the HTML version</a></p>{{end}}
 {{template "foot" .}}{{end}}
 `))
 

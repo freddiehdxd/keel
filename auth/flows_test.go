@@ -995,3 +995,39 @@ func TestVeryLongUserAgentIsTruncated(t *testing.T) {
 		t.Fatalf("a %d-character user agent was stored", n)
 	}
 }
+
+func TestCreateVerifiedUser(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	u, err := w.s.CreateVerifiedUser(ctx, " Admin@Example.com ", goodPassword, RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Email != "Admin@Example.com" || u.Role != RoleAdmin || !u.HasPassword {
+		t.Fatalf("user = %+v", u)
+	}
+	res := w.login("admin@example.com", meta)
+	if res.User.Role != RoleAdmin {
+		t.Fatalf("role after login = %q", res.User.Role)
+	}
+	// Running a seed twice must not fail or change the password.
+	again, err := w.s.CreateVerifiedUser(ctx, "admin@example.com", "a different password", RoleUser)
+	if err != nil || again.ID != u.ID || again.Role != RoleAdmin {
+		t.Fatalf("second call: %+v, %v", again, err)
+	}
+	if _, err := w.s.Login(ctx, "admin@example.com", "a different password", Meta{IP: "198.51.100.2"}); err != ErrInvalidCredentials {
+		t.Fatalf("a second call changed the password: %v", err)
+	}
+	if _, err := w.s.CreateVerifiedUser(ctx, "x@example.com", "short", RoleUser); !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("weak password: %v", err)
+	}
+	if _, err := w.s.CreateVerifiedUser(ctx, "not an address", goodPassword, RoleUser); !errors.Is(err, ErrInvalidEmail) {
+		t.Fatalf("bad address: %v", err)
+	}
+	if _, err := w.s.CreateVerifiedUser(ctx, "y@example.com", goodPassword, Role("root")); err == nil {
+		t.Fatal("an unknown role was accepted")
+	}
+	if len(w.mail.all()) != 0 {
+		t.Fatalf("creating a user directly sent email: %s", w.mail.kinds())
+	}
+}

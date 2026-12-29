@@ -9,6 +9,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/freddiehdxd/keel/auth"
 	"github.com/freddiehdxd/keel/web"
 )
 
@@ -22,7 +23,14 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, c templ.Component) 
 
 // home serves the home page.
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
-	a.render(w, r, homePage(a.page("Keel starter", "A site built on Keel: Go, templ, Tailwind and htmx, with no Node.")))
+	p := a.page(r, "Keel starter")
+	p.Description = "A site built on Keel: Go, templ, Tailwind and htmx, with no Node."
+	a.render(w, r, homePage(p, auth.CurrentUser(r.Context())))
+}
+
+// members serves a page only logged-in visitors can see.
+func (a *App) members(w http.ResponseWriter, r *http.Request) {
+	a.render(w, r, membersPage(a.page(r, "Members area"), auth.CurrentUser(r.Context())))
 }
 
 // greetingData is what the greeting fragment shows.
@@ -61,13 +69,24 @@ func (a *App) greeting(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, greetingFragment(d))
 }
 
-// Seed loads development data: three greetings, once. Running it again
-// changes nothing.
-func Seed(ctx context.Context, pool *pgxpool.Pool) error {
+// The development account the seed creates. It exists only where the seed
+// command is run, which is never on a server.
+const (
+	DevEmail    = "dev@example.com"
+	DevPassword = "keel dev password"
+)
+
+// Seed loads development data: three greetings and one admin account
+// (DevEmail with DevPassword). Running it again changes nothing.
+func Seed(ctx context.Context, pool *pgxpool.Pool, accounts *auth.Service) error {
 	_, err := pool.Exec(ctx, `
 		insert into greetings (body)
 		select g from unnest($1::text[]) as g
 		where not exists (select 1 from greetings)`,
 		[]string{"Hello from Keel", "Server-rendered, no Node", "htmx asked, Go answered"})
+	if err != nil {
+		return err
+	}
+	_, err = accounts.CreateVerifiedUser(ctx, DevEmail, DevPassword, auth.RoleAdmin)
 	return err
 }

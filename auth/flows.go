@@ -603,3 +603,42 @@ func (s *Service) DeleteAccount(ctx context.Context, sessionToken string, m Meta
 	}
 	return s.endSessions(ctx, u.id, "")
 }
+
+// CreateVerifiedUser creates an account directly, without the emailed link,
+// for seeds and operator tools: a development user, or the first admin on a
+// new server. It must never be reachable from a public form, because it
+// skips the proof that the address belongs to whoever is asking.
+//
+// If the address already has an account, that account is returned unchanged,
+// so a seed can run more than once.
+func (s *Service) CreateVerifiedUser(ctx context.Context, email, password string, role Role) (*User, error) {
+	if role != RoleUser && role != RoleAdmin {
+		return nil, errors.New("auth: unknown role")
+	}
+	norm, err := NormalizeEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	if existing, err := userByEmail(ctx, s.pool, norm); err != nil {
+		return nil, ErrUnavailable
+	} else if existing != nil {
+		return existing.public(), nil
+	}
+	if err := CheckPassword(password, norm); err != nil {
+		return nil, err
+	}
+	hash, err := s.hasher.hash(ctx, password)
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	u, err := scanUser(s.pool.QueryRow(ctx, `
+		insert into keel.users (email, email_normalized, password_hash, role, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $5)
+		on conflict (email_normalized) do update set updated_at = keel.users.updated_at
+		returning `+userColumns, strings.TrimSpace(email), norm, hash, string(role), s.now()))
+	if err != nil || u == nil {
+		return nil, ErrUnavailable
+	}
+	s.event(ctx, s.pool, &u.id, "user_created_directly", Meta{}, map[string]any{"role": string(role)})
+	return u.public(), nil
+}

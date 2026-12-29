@@ -12,19 +12,22 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/freddiehdxd/keel/auth"
+	"github.com/freddiehdxd/keel/authweb"
+	"github.com/freddiehdxd/keel/cloudflare"
 	"github.com/freddiehdxd/keel/config"
-	"github.com/freddiehdxd/keel/db"
 	"github.com/freddiehdxd/keel/keeltest"
+	"github.com/freddiehdxd/keel/mail"
+	"github.com/freddiehdxd/keel/ratelimit"
 	"github.com/freddiehdxd/keel/ui"
 	"github.com/freddiehdxd/keel/web"
 
 	"github.com/freddiehdxd/keel-starter/internal/site"
-	"github.com/freddiehdxd/keel-starter/migrations"
 )
 
 func newApp(t *testing.T) (*site.App, http.Handler) {
 	t.Helper()
-	pool := keeltest.NewDB(t, db.Source{Name: "site", FS: migrations.FS})
+	pool := keeltest.NewDB(t, site.Migrations()...)
 	assets, err := web.NewAssets(ui.Assets, fstest.MapFS{"css/site.css": &fstest.MapFile{Data: []byte("body{}")}})
 	if err != nil {
 		t.Fatal(err)
@@ -33,15 +36,30 @@ func newApp(t *testing.T) (*site.App, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	redis := keeltest.NewRedis(t)
+	limiter := ratelimit.New(redis)
+	siteCfg := web.SiteConfig{URL: siteURL}
 	app := &site.App{
-		Pool:   pool,
-		Assets: assets,
-		Site:   web.SiteConfig{URL: siteURL},
-		Env:    config.Test,
-		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Pool:      pool,
+		Redis:     redis,
+		Assets:    assets,
+		Site:      siteCfg,
+		Env:       config.Test,
+		Log:       log,
+		Limiter:   limiter,
+		Turnstile: cloudflare.NewTurnstile(cloudflare.TurnstileConfig{Disabled: true}, "127.0.0.1", nil),
+		Auth: auth.New(pool, redis, limiter, authweb.NewNotifier(discardMail{}, siteCfg, site.Name, log), log, auth.Options{
+			Password: auth.PasswordParams{Memory: 64, Time: 1, Threads: 1, Concurrent: 2},
+		}),
 	}
 	return app, app.Routes()
 }
+
+// discardMail is a mail sender that sends nothing.
+type discardMail struct{}
+
+func (discardMail) Send(context.Context, mail.Message) error { return nil }
 
 func do(h http.Handler, method, path string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
@@ -194,13 +212,57 @@ func TestCheckAssetsRequiresTheStylesheet(t *testing.T) {
 	}
 }
 
+func TestMembersPageNeedsALogin(t *testing.T) {
+	app, h := newApp(t)
+	rec := do(h, "GET", "/members", nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login?next=%2Fmembers" {
+		t.Fatalf("logged out: %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+	ctx := context.Background()
+	if _, err := app.Auth.CreateVerifiedUser(ctx, "member@example.com", "a long enough password", auth.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	res, err := app.Auth.Login(ctx, "member@example.com", "a long enough password", auth.Meta{IP: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := app.Auth.SessionCookieName() + "=" + res.SessionToken
+	rec = do(h, "GET", "/members", map[string]string{"Cookie": cookie})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "You are logged in as member@example.com.") {
+		t.Fatalf("logged in: %d\n%s", rec.Code, rec.Body.String())
+	}
+	// The home page offers the right links for each kind of visitor.
+	if body := do(h, "GET", "/", nil).Body.String(); !strings.Contains(body, `href="/signup"`) || strings.Contains(body, `href="/account"`) {
+		t.Errorf("home page logged out:\n%s", body)
+	}
+	if body := do(h, "GET", "/", map[string]string{"Cookie": cookie}).Body.String(); !strings.Contains(body, `href="/account"`) || strings.Contains(body, `href="/signup"`) {
+		t.Errorf("home page logged in:\n%s", body)
+	}
+	// Static files and health checks never consult the session store.
+	app.Redis.Close()
+	if rec := do(h, "GET", app.Assets.Path("vendor/htmx.min.js"), map[string]string{"Cookie": cookie}); rec.Code != 200 {
+		t.Fatalf("a static file needed Redis: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/healthz", map[string]string{"Cookie": cookie}); rec.Code != 200 {
+		t.Fatalf("the liveness check needed Redis: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/readyz", nil); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "redis") {
+		t.Fatalf("readiness with Redis down: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestSeedIsIdempotent(t *testing.T) {
 	app, _ := newApp(t)
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
-		if err := site.Seed(ctx, app.Pool); err != nil {
+		if err := site.Seed(ctx, app.Pool, app.Auth); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The seed's account can log in and is an admin.
+	res, err := app.Auth.Login(ctx, site.DevEmail, site.DevPassword, auth.Meta{IP: "127.0.0.1"})
+	if err != nil || res.User.Role != auth.RoleAdmin {
+		t.Fatalf("the seeded account: %+v, %v", res.User, err)
 	}
 	var n int
 	if err := app.Pool.QueryRow(ctx, `select count(*) from greetings`).Scan(&n); err != nil {

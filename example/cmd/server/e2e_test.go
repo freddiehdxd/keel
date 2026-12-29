@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,20 +72,59 @@ func baseEnv(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(key) {
-		case "KEEL_ENV", "PORT", "DATABASE_URL", "DATABASE_MAX_CONNS", "SHUTDOWN_TIMEOUT", "KEEL_RELOAD_FILE", "SITE_URL":
+		case "KEEL_ENV", "PORT", "DATABASE_URL", "DATABASE_MAX_CONNS", "SHUTDOWN_TIMEOUT", "KEEL_RELOAD_FILE", "SITE_URL",
+			"REDIS_URL", "REDIS_KEY_PREFIX", "MAIL_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD",
+			"TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "TURNSTILE_DISABLED", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET":
 			continue
 		}
 		env = append(env, kv)
 	}
-	// A placeholder address; startServer replaces it with the real one.
-	env = append(env, "SITE_URL=http://127.0.0.1:1")
+	if len(extra) == 1 && extra[0] == bare {
+		return env
+	}
+	// Placeholders that satisfy the settings check. Tests that serve replace
+	// them with real services through services().
+	env = append(env,
+		"SITE_URL=http://127.0.0.1:1",
+		"REDIS_URL=redis://127.0.0.1:1/0",
+		"REDIS_KEY_PREFIX=placeholder",
+		"MAIL_FROM=Test Site <no-reply@example.com>",
+		"SMTP_HOST=127.0.0.1",
+		"SMTP_PORT=1",
+		"TURNSTILE_DISABLED=true",
+	)
 	return append(env, extra...)
+}
+
+// bare asks baseEnv for an environment with none of the site's settings.
+const bare = "\x00bare"
+
+// services returns the settings for a real Redis (under this test's own key
+// prefix) and a fake mail server, to append to baseEnv.
+func services(t *testing.T) ([]string, *keeltest.SMTPServer) {
+	t.Helper()
+	redis := keeltest.NewRedis(t)
+	smtp := keeltest.NewSMTPServer(t)
+	return []string{
+		"REDIS_URL=" + keeltest.RedisURL(t),
+		"REDIS_KEY_PREFIX=" + redis.Prefix(),
+		"SMTP_HOST=" + smtp.Host(),
+		fmt.Sprintf("SMTP_PORT=%d", smtp.Port()),
+	}, smtp
 }
 
 // runServer runs the binary to completion and returns its output and exit code.
 func runServer(t *testing.T, bin string, env []string, args ...string) (string, int) {
 	t.Helper()
+	return runServerIn(t, "", bin, env, args...)
+}
+
+// runServerIn is runServer with a working folder. A development build reads
+// the site's static files from disk, relative to the site's folder.
+func runServerIn(t *testing.T, dir, bin string, env []string, args ...string) (string, int) {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
 	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -173,11 +213,12 @@ func TestProductionBinary(t *testing.T) {
 	dbURL := keeltest.DatabaseURL(t, pool)
 	bin := buildServer(t, "")
 	// KEEL_ENV is deliberately not set: an unset mode must mean production.
-	env := baseEnv("DATABASE_URL=" + dbURL)
+	svc, _ := services(t)
+	env := append(baseEnv("DATABASE_URL="+dbURL), svc...)
 
 	t.Run("refuses to serve before migrating", func(t *testing.T) {
 		out, code := runServer(t, bin, append(env, fmt.Sprintf("PORT=%d", freePort(t))))
-		if code == 0 || !strings.Contains(out, "0001_greetings.sql") {
+		if code == 0 || !strings.Contains(out, "0001_greetings.sql") || !strings.Contains(out, "keel/auth/0001_auth.sql") {
 			t.Fatalf("exit %d, output:\n%s", code, out)
 		}
 	})
@@ -292,12 +333,11 @@ func TestMissingSettingsAreReportedTogetherWithoutValues(t *testing.T) {
 		t.Skip("builds and runs the server binary")
 	}
 	bin := buildServer(t, "")
-	out, code := runServer(t, bin, baseEnv("PORT=not-a-number", "SHUTDOWN_TIMEOUT=soon"))
+	out, code := runServer(t, bin, append(baseEnv(bare), "PORT=not-a-number", "SHUTDOWN_TIMEOUT=soon"))
 	if code != 2 {
 		t.Fatalf("exit %d, want 2:\n%s", code, out)
 	}
-	for _, key := range []string{"DATABASE_URL", "PORT", "SHUTDOWN_TIMEOUT"} {
-		// SITE_URL is present in baseEnv; its own rules are tested in web.
+	for _, key := range []string{"DATABASE_URL", "PORT", "SHUTDOWN_TIMEOUT", "SITE_URL", "REDIS_URL", "REDIS_KEY_PREFIX", "MAIL_FROM", "SMTP_HOST", "TURNSTILE"} {
 		if !strings.Contains(out, key) {
 			t.Errorf("output does not name %s:\n%s", key, out)
 		}
@@ -340,11 +380,184 @@ func TestDevBinaryRefusesToRunAsProduction(t *testing.T) {
 		}
 	}
 	// In development it works, and the dev route exists.
-	env := baseEnv("DATABASE_URL="+dbURL, "KEEL_ENV=development")
+	svc, _ := services(t)
+	env := append(baseEnv("DATABASE_URL="+dbURL, "KEEL_ENV=development"), svc...)
 	if out, code := runServer(t, bin, env, "migrate"); code != 0 {
 		t.Fatalf("dev migrate: exit %d\n%s", code, out)
 	}
-	if out, code := runServer(t, bin, env, "seed"); code != 0 {
+	siteDir, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, code := runServerIn(t, siteDir, bin, env, "seed"); code != 0 {
 		t.Fatalf("dev seed: exit %d\n%s", code, out)
+	}
+	if out, code := runServerIn(t, siteDir, bin, env, "seed"); code != 0 {
+		t.Fatalf("dev seed a second time: exit %d\n%s", code, out)
+	}
+}
+
+// browser is a minimal browser for a production server on plain HTTP. Go's
+// cookie jar will not send Secure cookies over HTTP, which is correct, so
+// the test carries them by hand to stand in for the HTTPS that Nginx
+// provides in front of a real server.
+type browser struct {
+	t       *testing.T
+	base    string
+	cookies map[string]string
+	// flags remembers each cookie's attributes as the server set them.
+	flags map[string]string
+}
+
+func newBrowser(t *testing.T, base string) *browser {
+	return &browser{t: t, base: base, cookies: map[string]string{}, flags: map[string]string{}}
+}
+
+func (b *browser) do(method, path string, form url.Values) (int, string, string, http.Header) {
+	b.t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequest(method, b.base+path, body)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Origin", b.base)
+	}
+	var pairs []string
+	for name, value := range b.cookies {
+		pairs = append(pairs, name+"="+value)
+	}
+	if len(pairs) > 0 {
+		req.Header.Set("Cookie", strings.Join(pairs, "; "))
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	for _, c := range resp.Cookies() {
+		if c.MaxAge < 0 || c.Value == "" {
+			delete(b.cookies, c.Name)
+			continue
+		}
+		b.cookies[c.Name] = c.Value
+	}
+	for _, line := range resp.Header.Values("Set-Cookie") {
+		name, _, _ := strings.Cut(line, "=")
+		b.flags[name] = line
+	}
+	return resp.StatusCode, resp.Header.Get("Location"), string(raw), resp.Header
+}
+
+// The whole account journey against the production binary, with a real
+// Postgres, a real Redis and mail going out over SMTP to a test server.
+func TestAccountJourneyOnTheProductionBinary(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the server binary")
+	}
+	pool := keeltest.NewDB(t)
+	dbURL := keeltest.DatabaseURL(t, pool)
+	svc, smtp := services(t)
+	env := append(baseEnv("DATABASE_URL="+dbURL), svc...)
+	bin := buildServer(t, "")
+	if out, code := runServer(t, bin, env, "migrate"); code != 0 {
+		t.Fatalf("migrate: exit %d\n%s", code, out)
+	}
+	base, output := startServer(t, bin, env)
+	b := newBrowser(t, base)
+	const email, password = "ana@example.com", "correct horse battery"
+
+	// Every page carries the policy and, in production, HSTS.
+	status, _, body, header := b.do("GET", "/signup", nil)
+	if status != 200 || !strings.Contains(body, "Create your account") {
+		t.Fatalf("sign-up page: %d", status)
+	}
+	if !strings.Contains(header.Get("Content-Security-Policy"), "default-src 'none'") || header.Get("Strict-Transport-Security") == "" {
+		t.Fatalf("security headers: %v", header)
+	}
+	if strings.Contains(body, "cf-turnstile") {
+		t.Fatal("the bot check is shown although it is turned off")
+	}
+
+	if status, loc, body, _ := b.do("POST", "/signup", url.Values{"email": {email}, "password": {password}}); status != 303 || loc != "/signup/sent" {
+		t.Fatalf("sign up: %d -> %q\n%s", status, loc, body)
+	}
+	// The verification email arrives over SMTP, and its link points at the
+	// site's own address.
+	msg := smtp.WaitFor(email, 15*time.Second)
+	if msg.From != "no-reply@example.com" || !strings.Contains(msg.Subject, "Confirm your email") {
+		t.Fatalf("email: from %q, subject %q", msg.From, msg.Subject)
+	}
+	link := regexp.MustCompile(`http://[^\s]+/verify\?token=[^\s]+`).FindString(msg.Text)
+	u, err := url.Parse(link)
+	if err != nil || link == "" || "http://"+u.Host != base {
+		t.Fatalf("verification link %q does not point at the site (%s)", link, base)
+	}
+	token := u.Query().Get("token")
+	if status, _, _, _ := b.do("GET", "/verify?token="+url.QueryEscape(token), nil); status != 200 {
+		t.Fatalf("verify page: %d", status)
+	}
+	if status, loc, _, _ := b.do("POST", "/verify", url.Values{"token": {token}}); status != 303 || loc != "/login?notice=verified" {
+		t.Fatalf("verify: %d -> %q", status, loc)
+	}
+
+	// Log in. The cookies are locked down.
+	if status, loc, body, _ := b.do("POST", "/login", url.Values{"email": {email}, "password": {password}}); status != 303 || loc != "/account" {
+		t.Fatalf("login: %d -> %q\n%s", status, loc, body)
+	}
+	session := b.flags["__Host-keel_session"]
+	for _, want := range []string{"Secure", "HttpOnly", "SameSite=Lax", "Path=/"} {
+		if !strings.Contains(session, want) {
+			t.Errorf("the session cookie lacks %s: %q", want, session)
+		}
+	}
+	if b.cookies["__Host-keel_device"] == "" {
+		t.Error("no device cookie was set")
+	}
+
+	if status, _, body, _ := b.do("GET", "/members", nil); status != 200 || !strings.Contains(body, "You are logged in as "+email) {
+		t.Fatalf("members page: %d", status)
+	}
+	if status, _, body, header := b.do("GET", "/account", nil); status != 200 || !strings.Contains(body, "Where you are logged in") || header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("account page: %d, Cache-Control %q", status, header.Get("Cache-Control"))
+	}
+
+	if status, loc, _, _ := b.do("POST", "/logout", url.Values{}); status != 303 || loc != "/login?notice=logged-out" {
+		t.Fatalf("logout: %d -> %q", status, loc)
+	}
+	if status, loc, _, _ := b.do("GET", "/members", nil); status != 303 || loc != "/login?next=%2Fmembers" {
+		t.Fatalf("members page after logout: %d -> %q", status, loc)
+	}
+
+	// A cross-site form post is refused before it reaches a handler.
+	req, _ := http.NewRequest("POST", base+"/login", strings.NewReader("email=x&password=y"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", "https://evil.example")
+	if resp, err := http.DefaultClient.Do(req); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("a cross-site post: %d", resp.StatusCode)
+		}
+	}
+
+	// Nothing secret reached the logs.
+	logs := output.String()
+	for name, secret := range map[string]string{"the password": password, "the emailed token": token, "the session cookie": b.cookies["__Host-keel_device"]} {
+		if secret != "" && strings.Contains(logs, secret) {
+			t.Errorf("%s is in the server's logs", name)
+		}
+	}
+	if strings.Contains(logs, "token=") {
+		t.Error("a query string with a token was logged")
 	}
 }
