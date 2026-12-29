@@ -152,5 +152,22 @@ func init() {
 		"auth.mail.googlelinked.body":    "A Google account with this email address was just used to log in to your %s account, and is now linked to it.",
 		"auth.mail.googlelinked.after":   "If that was you, there is nothing to do. If not, choose a new password now and contact us:",
 		"auth.mail.googlelinked.button":  "Reset password",
+
+		"auth.mail.twofactor_on.subject":  "Two-step login is now on for your %s account",
+		"auth.mail.twofactor_on.body":     "Two-step login was just switched on for your %s account. Logging in now needs a code from your authenticator app as well as your password or Google.",
+		"auth.mail.twofactor_on.after":    "If that was not you, contact us straight away: someone else has been in your account.",
+		"auth.mail.twofactor_off.subject": "Two-step login was switched off for your %s account",
+		"auth.mail.twofactor_off.body":    "Two-step login was just switched off for your %s account. Logging in no longer asks for a code.",
+		"auth.mail.twofactor_off.after":   "If that was you, or you asked us to do it, there is nothing to do. If not, choose a new password now, then switch two-step login back on:",
+		"auth.mail.twofactor_off.button":  "Reset password",
+		"auth.mail.recovery_new.subject":  "New recovery codes for your %s account",
+		"auth.mail.recovery_new.body":     "New recovery codes were just made for your %s account. The old ones no longer work.",
+		"auth.mail.recovery_new.after":    "If that was not you, choose a new password now, then make new recovery codes again:",
+		"auth.mail.recovery_new.button":   "Reset password",
+		"auth.mail.recovery_used.subject": "A recovery code was used to log in to your %s account",
+		"auth.mail.recovery_used.body":    "A recovery code was just used to log in to your %s account, in place of a code from your authenticator app.",
+		"auth.mail.recovery_used.left":    "Recovery codes you have left: %d. You can make new ones on your account page.", // %d is a number
+		"auth.mail.recovery_used.after":   "If that was not you, choose a new password now, then make new recovery codes:",
+		"auth.mail.recovery_used.button":  "Reset password",
 	})
 }

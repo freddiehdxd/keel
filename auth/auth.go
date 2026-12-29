@@ -1,6 +1,8 @@
 // Package auth is the account logic: sign up, log in, log out, password
 // reset, email verification, change email, change password, delete account,
-// Google login, sessions and roles.
+// Google login, two-factor login, sessions and roles. It also holds the
+// functions an admin panel calls to look after accounts, and "act as user"
+// for support.
 //
 // It contains no HTML and sends no email itself. Screens and handlers live in
 // the authweb package; email goes through the Notifier interface. A site can
@@ -52,6 +54,36 @@ var (
 	// ErrUnavailable means Redis or Postgres could not be reached. Callers
 	// answer 503; they never treat it as "allowed".
 	ErrUnavailable = errors.New("the service is temporarily unavailable")
+	// ErrInvalidCode means the code from the authenticator app, or the
+	// recovery code, was wrong, too old or already used.
+	ErrInvalidCode = errors.New("that code is not correct")
+	// ErrLoginExpired means the second login step was not finished within
+	// five minutes of the first. The person logs in again.
+	ErrLoginExpired = errors.New("that login took too long; log in again")
+	// ErrTwoFactorUnavailable means the site has no Options.SecretKey, so
+	// two-factor login cannot be switched on.
+	ErrTwoFactorUnavailable = errors.New("two-factor login is not available on this site")
+	// ErrTwoFactorOn means the account already has two-factor login.
+	ErrTwoFactorOn = errors.New("two-factor login is already on")
+	// ErrTwoFactorOff means the account does not have two-factor login, or
+	// has not started setting it up.
+	ErrTwoFactorOff = errors.New("two-factor login is not on")
+	// ErrActing means the session belongs to an admin acting as the account
+	// for support. Such a session cannot change how the account logs in,
+	// delete it, create credentials or open anything meant for admins.
+	ErrActing = errors.New("this cannot be done while acting as another account")
+	// ErrActingOff means "act as user" is switched off (Options.NoActing).
+	ErrActingOff = errors.New("acting as another account is switched off")
+	// ErrNotAdmin means an operator function was called without an admin
+	// behind it. See SetRole.
+	ErrNotAdmin = errors.New("this needs an admin")
+	// ErrUserNotFound means no account has that ID or address.
+	ErrUserNotFound = errors.New("there is no such account")
+	// ErrOwnAccount means an admin tried to use an operator function on
+	// their own account. Another admin has to do it.
+	ErrOwnAccount = errors.New("an admin cannot do this to their own account")
+	// ErrReasonRequired means StartActing was called without a reason.
+	ErrReasonRequired = errors.New("a reason is required")
 )
 
 // TooManyAttemptsError means the address or client must wait before trying
@@ -90,6 +122,8 @@ type User struct {
 	HasPassword bool
 	// GoogleLinked reports whether a Google account is linked.
 	GoogleLinked bool
+	// TwoFactor reports whether the account has two-factor login on.
+	TwoFactor bool
 	// CreatedAt is when the address was verified.
 	CreatedAt time.Time
 }
@@ -128,6 +162,17 @@ type Notifier interface {
 	// GoogleLinked tells the owner that a Google account can now log in to
 	// their account.
 	GoogleLinked(ctx context.Context, to string)
+	// TwoFactorEnabled tells the owner that two-factor login was switched on.
+	TwoFactorEnabled(ctx context.Context, to string)
+	// TwoFactorDisabled tells the owner that two-factor login was switched
+	// off, by them or by an admin.
+	TwoFactorDisabled(ctx context.Context, to string)
+	// RecoveryCodesRegenerated tells the owner that new recovery codes were
+	// made and the old ones no longer work.
+	RecoveryCodesRegenerated(ctx context.Context, to string)
+	// RecoveryCodeUsed tells the owner that a recovery code was used to log
+	// in, and how many are left.
+	RecoveryCodeUsed(ctx context.Context, to string, left int)
 }
 
 // Options are the settings of a Service. The zero value is the default.
@@ -147,6 +192,15 @@ type Options struct {
 	// they work over plain HTTP on a developer's machine. Set it only from
 	// devmode.Enabled.
 	Insecure bool
+	// SecretKey encrypts two-factor secrets before they are stored: exactly
+	// 32 random bytes, usually from LoadSecretKey. Without it two-factor
+	// login cannot be switched on, and everything else works as before.
+	// Accounts that already have two-factor keep being asked for their
+	// second step either way.
+	SecretKey SecretKey
+	// NoActing switches off "act as user": StartActing refuses, and acting
+	// sessions that exist stop working.
+	NoActing bool
 	// Now replaces the clock in tests.
 	Now func() time.Time
 }
@@ -182,12 +236,22 @@ type Service struct {
 	dummyHash string
 	onDelete  []func(ctx context.Context, tx pgx.Tx, userID int64) error
 	google    *googleProvider
+	// box encrypts two-factor secrets. It is nil without Options.SecretKey.
+	box *secretBox
 }
 
-// New returns a Service. pool must have had Migrations applied.
+// New returns a Service. pool must have had Migrations applied. It panics if
+// Options.SecretKey is set and is not 32 bytes long.
 func New(pool *pgxpool.Pool, r *kredis.Client, limits *ratelimit.Limiter, n Notifier, log *slog.Logger, o Options) *Service {
 	o = o.withDefaults()
 	s := &Service{pool: pool, redis: r, limits: limits, notify: n, log: log, opts: o, hasher: newHasher(o.Password)}
+	if len(o.SecretKey) > 0 {
+		box, err := newSecretBox(o.SecretKey)
+		if err != nil {
+			panic(err.Error())
+		}
+		s.box = box
+	}
 	// The dummy hash uses the same settings as real ones. Its password is
 	// random and thrown away, so nothing can ever match it.
 	hash, err := s.hasher.hash(context.Background(), randomToken())

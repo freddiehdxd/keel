@@ -52,7 +52,11 @@ func unavailable(err error) error {
 	case errors.As(err, &tooMany),
 		errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrInvalidToken), errors.Is(err, ErrWeakPassword),
 		errors.Is(err, ErrInvalidEmail), errors.Is(err, ErrRecentAuthRequired), errors.Is(err, ErrSuspended),
-		errors.Is(err, ErrNoSession), errors.Is(err, ErrGoogleConflict), errors.Is(err, ErrGoogleUnverified):
+		errors.Is(err, ErrNoSession), errors.Is(err, ErrGoogleConflict), errors.Is(err, ErrGoogleUnverified),
+		errors.Is(err, ErrInvalidCode), errors.Is(err, ErrLoginExpired), errors.Is(err, ErrTwoFactorUnavailable),
+		errors.Is(err, ErrTwoFactorOn), errors.Is(err, ErrTwoFactorOff), errors.Is(err, ErrActing),
+		errors.Is(err, ErrActingOff), errors.Is(err, ErrNotAdmin), errors.Is(err, ErrUserNotFound),
+		errors.Is(err, ErrOwnAccount), errors.Is(err, ErrReasonRequired):
 		return err
 	}
 	return ErrUnavailable
@@ -184,15 +188,27 @@ func (s *Service) VerifySignUp(ctx context.Context, token, password string, m Me
 }
 
 // LoginResult is what a successful login returns.
+//
+// For an account with two-factor login, the password or Google step returns
+// only PendingToken: nobody is logged in yet and no session exists. The
+// caller keeps the token in the pending-login cookie (SetPendingLogin),
+// asks for the code, and passes both to CompleteLogin, which returns the
+// session.
 type LoginResult struct {
-	// SessionToken is the value for the session cookie.
+	// SessionToken is the value for the session cookie. It is "" when
+	// PendingToken is set.
 	SessionToken string
 	// DeviceToken is the value for the device cookie, set when this browser
 	// was not known for the account. It is "" when the browser already has
 	// one, in which case the cookie is left alone.
 	DeviceToken string
-	// User is the account that logged in.
+	// User is the account that logged in. It is nil when PendingToken is
+	// set.
 	User *User
+	// PendingToken is set when the account uses two-factor login and the
+	// second step is still owed. It is not a session and opens nothing; it
+	// is good for five minutes and for CompleteLogin only.
+	PendingToken string
 }
 
 // Login checks an address and password and starts a session.
@@ -215,6 +231,11 @@ type LoginResult struct {
 //
 // Both return *TooManyAttemptsError. A correct password on a suspended
 // account returns ErrSuspended.
+//
+// For an account with two-factor login a correct password does not log in:
+// the result carries only PendingToken (see LoginResult). Nothing about the
+// answer or its timing differs for such an account until the password is
+// right.
 func (s *Service) Login(ctx context.Context, email, password string, m Meta) (LoginResult, error) {
 	norm, emailErr := NormalizeEmail(email)
 	if emailErr != nil {
@@ -288,15 +309,23 @@ func (s *Service) Login(ctx context.Context, email, password string, m Meta) (Lo
 			}
 		}
 	}
-	return s.startSession(ctx, u, known, m, "password")
+	if u.twoFactor {
+		// The password was right, so the client's password backoff is
+		// cleared. The second step has its own.
+		if err := s.limits.Reset(ctx, limitLogin, pair); err != nil {
+			return LoginResult{}, ErrUnavailable
+		}
+		return s.startPending(ctx, u, m, "password")
+	}
+	return s.startSession(ctx, u, known, m, "password", false)
 }
 
 // startSession finishes a successful login by any method: session, device
 // cookie, bookkeeping, event and, for a browser not seen before, the "new
-// login" email.
-func (s *Service) startSession(ctx context.Context, u *userRow, deviceKnown bool, m Meta, method string) (LoginResult, error) {
+// login" email. twoFactor says whether a second step was passed.
+func (s *Service) startSession(ctx context.Context, u *userRow, deviceKnown bool, m Meta, method string, twoFactor bool) (LoginResult, error) {
 	now := s.now()
-	token, err := s.createSession(ctx, u.id, now, now, m)
+	token, err := s.createSession(ctx, Session{UserID: u.id, CreatedAt: now, AuthAt: now, IP: m.IP, UserAgent: m.UserAgent, TwoFactor: twoFactor})
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -312,7 +341,7 @@ func (s *Service) startSession(ctx context.Context, u *userRow, deviceKnown bool
 	if err := s.limits.Reset(ctx, limitLogin, u.norm+"\x00"+ratelimit.IPKey(m.IP)); err != nil {
 		return LoginResult{}, ErrUnavailable
 	}
-	s.event(ctx, s.pool, &u.id, "login", m, map[string]any{"method": method, "new_device": !deviceKnown})
+	s.event(ctx, s.pool, &u.id, "login", m, map[string]any{"method": method, "new_device": !deviceKnown, "two_factor": twoFactor})
 	// The first login ever is expected; warn only about later ones.
 	if !deviceKnown && u.lastLogin != nil {
 		s.notify.NewLogin(ctx, u.email, m, now)
@@ -417,11 +446,16 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string, 
 
 // recent returns the session and account for token if the person logged in,
 // or confirmed it is them, within Options.RecentAuth. Otherwise it returns
-// ErrRecentAuthRequired.
+// ErrRecentAuthRequired. Every action that changes how an account logs in,
+// or deletes it, goes through here, and none of them is open to an admin
+// acting as the account: for an acting session it returns ErrActing.
 func (s *Service) recent(ctx context.Context, token string) (*Session, *userRow, error) {
 	sess, _, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return nil, nil, err
+	}
+	if sess.ActingAdmin != 0 {
+		return nil, nil, ErrActing
 	}
 	if s.now().Sub(sess.AuthAt) > s.opts.RecentAuth {
 		return nil, nil, ErrRecentAuthRequired
@@ -446,6 +480,10 @@ func (s *Service) ConfirmIdentity(ctx context.Context, sessionToken, password st
 	sess, _, err := s.Authenticate(ctx, sessionToken)
 	if err != nil {
 		return "", err
+	}
+	if sess.ActingAdmin != 0 {
+		// An acting admin must not get to try the account's password.
+		return "", ErrActing
 	}
 	u, err := userByID(ctx, s.pool, sess.UserID)
 	if err != nil || u == nil {
@@ -583,6 +621,9 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, sessionToken, token st
 	if err != nil {
 		return err
 	}
+	if sess.ActingAdmin != 0 {
+		return ErrActing
+	}
 	var oldEmail string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		t, err := s.peekToken(ctx, tx, purposeEmailChange, token)
@@ -634,26 +675,7 @@ func (s *Service) DeleteAccount(ctx context.Context, sessionToken string, m Meta
 	if err != nil {
 		return err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		for _, fn := range s.onDelete {
-			if err := fn(ctx, tx, u.id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `delete from keel.users where id = $1`, u.id); err != nil {
-			return err
-		}
-		s.event(ctx, tx, nil, "account_deleted", m, nil)
-		return nil
-	})
-	if err != nil {
-		// A site's hook refused, or the database failed. Either way the
-		// account is intact; say so without the hook's own wording.
-		return ErrUnavailable
-	}
-	// With the user row gone no session can authenticate, even if this
-	// cleanup of the session store fails.
-	return s.endSessions(ctx, u.id, "")
+	return s.deleteUser(ctx, u.id, m, nil)
 }
 
 // CreateVerifiedUser creates an account directly, without the emailed link,

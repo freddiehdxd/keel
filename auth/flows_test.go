@@ -47,6 +47,18 @@ func (i *inbox) ConfirmEmailChange(_ context.Context, to, token string) {
 }
 func (i *inbox) EmailChanged(_ context.Context, to string) { i.add("email-changed", to, "") }
 func (i *inbox) GoogleLinked(_ context.Context, to string) { i.add("google-linked", to, "") }
+func (i *inbox) TwoFactorEnabled(_ context.Context, to string) {
+	i.add("twofactor-enabled", to, "")
+}
+func (i *inbox) TwoFactorDisabled(_ context.Context, to string) {
+	i.add("twofactor-disabled", to, "")
+}
+func (i *inbox) RecoveryCodesRegenerated(_ context.Context, to string) {
+	i.add("recovery-regenerated", to, "")
+}
+func (i *inbox) RecoveryCodeUsed(_ context.Context, to string, left int) {
+	i.add("recovery-used", to, fmt.Sprint(left))
+}
 
 // all returns every call so far.
 func (i *inbox) all() []sent {
