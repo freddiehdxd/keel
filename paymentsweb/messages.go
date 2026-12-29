@@ -54,6 +54,7 @@ func init() {
 		"pay.billing.renews":        "Renews on %s for %s.",           // date, price
 		"pay.billing.ends":          "Ends on %s. It will not renew.", // date
 		"pay.billing.past_due":      "The last payment did not go through. Update your payment method to keep your plan. Without a payment, it ends on %s.",
+		"pay.billing.lapsed":        "Your plan has stopped because the last payment did not go through. Update your payment method and it starts again.",
 		"pay.billing.until":         "Paid up to %s.",
 		"pay.billing.forever":       "Paid for once. It does not run out.",
 		"pay.billing.granted":       "Given to you by us. There is nothing to pay.",

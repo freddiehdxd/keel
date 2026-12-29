@@ -21,7 +21,11 @@ templ plainShell(p ui.Page, siteName string) {
 // do about each, and its payments.
 templ billingScreen(v billingView) {
 	<div class="flex flex-col gap-10">
-		@ui.PageHeader(ui.T(ctx, "pay.billing.title"), ui.T(ctx, "pay.billing.lead"))
+		@ui.PageHeader(ui.T(ctx, "pay.billing.title"), ui.T(ctx, "pay.billing.lead")) {
+			if v.Portal != "" {
+				@portalForm(v.Path, v.Portal, false)
+			}
+		}
 		@ui.Flashes(v.Messages)
 		<section class="flex flex-col gap-4" aria-labelledby="pay-plan-title">
 			<h2 id="pay-plan-title" class="text-lg font-semibold tracking-tight text-ink">{ ui.T(ctx, "pay.billing.plan") }</h2>
@@ -122,16 +126,21 @@ templ standingCard(v billingView, s standingView) {
 					@buyForm(v.Path+"/checkout", v.Path, b, false)
 				}
 				if s.Portal != "" {
-					<form method="post" action={ templ.URL(v.Path + "/portal") }>
-						<input type="hidden" name="provider" value={ s.Portal }/>
-						@ui.Button(ui.ButtonProps{Kind: buttonKind(s.Urgent)}) {
-							{ ui.T(ctx, "pay.billing.manage") }
-						}
-					</form>
+					@portalForm(v.Path, s.Portal, s.Urgent)
 				}
 			</div>
 		}
 	</div>
+}
+
+// portalForm is the button that opens a provider's billing portal.
+templ portalForm(path, provider string, primary bool) {
+	<form method="post" action={ templ.URL(path + "/portal") }>
+		<input type="hidden" name="provider" value={ provider }/>
+		@ui.Button(ui.ButtonProps{Kind: buttonKind(primary)}) {
+			{ ui.T(ctx, "pay.billing.manage") }
+		}
+	</form>
 }
 
 // leaveScreen is shown for a moment on the way to a provider's page. The

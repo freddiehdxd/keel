@@ -81,8 +81,16 @@ func (transfer) Portal(context.Context, payments.PortalInput) (string, error) {
 	return "", payments.ErrNoPortal
 }
 func (transfer) Checkout(_ context.Context, in payments.CheckoutInput) (string, error) {
+	if in.Price.ID == "team-life" {
+		// An address of the kind Stripe really returns: a fragment full of
+		// characters that must reach the browser exactly as they are.
+		return transferLong, nil
+	}
 	return "https://transfer.example/pay/" + in.Price.ID, nil
 }
+
+const transferLong = "https://transfer.example/c/pay/cs_live_a1B2#fidkdWxOYHwnPyd1blpxYHZxWjA0S3%2FxPScpJ2N3amhWYHdzYHcnP3F3cGApJ2lkfGpwcVF8dWAnPyd2bGtiaWBabHFgaCcp"
+
 func (transfer) ParseWebhook(context.Context, *http.Request) ([]payments.Event, error) {
 	return nil, nil
 }
@@ -800,6 +808,15 @@ func TestPrepaidOnTheBillingPageWithTwoProviders(t *testing.T) {
 			t.Errorf("no renew form for %s:\n%s", provider, page.body)
 		}
 	}
+	// A provider's address reaches the browser exactly as the provider
+	// gave it, in the header and in the button.
+	r := s.post("/billing/checkout", url.Values{"price": {"team-life"}, "provider": {"transfer"}})
+	if got := r.header.Get("Refresh"); got != "0; url="+transferLong {
+		t.Errorf("the provider's address was changed on the way:\n got %s\nwant 0; url=%s", got, transferLong)
+	}
+	if !strings.Contains(r.body, `href="`+strings.ReplaceAll(transferLong, "&", "&amp;")+`"`) {
+		t.Errorf("the button's address was changed:\n%s", r.body)
+	}
 	// The other provider's checkout leaves for its own page.
 	if got := s.checkout("pro-30d", "transfer"); got != "https://transfer.example/pay/pro-30d" {
 		t.Errorf("the second provider's checkout leads to %q", got)
@@ -821,6 +838,51 @@ func TestPrepaidOnTheBillingPageWithTwoProviders(t *testing.T) {
 	}
 	if body := text(one.get("/billing").body); !strings.Contains(body, "Team") || !strings.Contains(body, "Granted") || !strings.Contains(body, "Given to you by us.") {
 		t.Errorf("billing page with a granted plan:\n%s", body)
+	}
+}
+
+func TestALapsedOrEndedSubscriptionStillHasAWayToItsPortal(t *testing.T) {
+	s := newSite(t, siteOptions{})
+	ctx := context.Background()
+	session := s.fake.SessionID(s.checkout("pro-monthly", "stripe"))
+	s.deliver(s.fake.Pay(session)...)
+	subID := s.fake.Subscription(session)
+
+	// The renewal fails and the grace period runs out. Stripe still has
+	// the subscription and keeps trying the card.
+	s.deliver(s.fake.FailRenewal(subID)...)
+	if _, err := s.pool.Exec(ctx, `update keel.entitlements set expires_at = now() - interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	if s.entitled("pro") {
+		t.Fatal("still entitled after the grace period")
+	}
+	page := s.get("/billing")
+	body := text(page.body)
+	if !strings.Contains(body, "Pro") || !strings.Contains(body, "Payment failed") || !strings.Contains(body, "Your plan has stopped") || strings.Contains(body, "You are not on a paid plan") {
+		t.Errorf("billing page with a lapsed subscription:\n%s", body)
+	}
+	if strings.Count(page.body, `action="/billing/portal"`) != 1 {
+		t.Errorf("a lapsed subscription needs exactly one way to the portal:\n%s", page.body)
+	}
+	// The pricing page does not call it the account's plan, and still
+	// points to billing instead of offering a second subscription.
+	if body := text(s.get("/pricing").body); strings.Contains(body, "Your plan") || !strings.Contains(body, "Manage billing") || strings.Contains(body, "Subscribe") {
+		t.Errorf("pricing page with a lapsed subscription:\n%s", body)
+	}
+
+	// The subscription ends. Its invoices are still in the portal, so the
+	// page keeps a way there.
+	s.deliver(s.fake.End(subID)...)
+	page = s.get("/billing")
+	if body := text(page.body); !strings.Contains(body, "You are not on a paid plan") || !strings.Contains(body, "Manage billing") {
+		t.Errorf("billing page after the subscription ended:\n%s", body)
+	}
+	if strings.Count(page.body, `action="/billing/portal"`) != 1 {
+		t.Errorf("after the end there should be one way to the portal:\n%s", page.body)
+	}
+	if r := s.post("/billing/portal", url.Values{}); r.status != 200 {
+		t.Errorf("portal after the end: %d", r.status)
 	}
 }
 

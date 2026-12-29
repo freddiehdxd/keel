@@ -33,7 +33,9 @@ func (h *handler) leave(w http.ResponseWriter, r *http.Request, target, what str
 		redirect(w, r, h.Path)
 		return
 	}
-	target = u.String()
+	// The address is passed on exactly as the provider gave it. It may end
+	// in a fragment that the provider's page reads; writing it out again
+	// from its parts could change how that is encoded.
 	if web.IsHTMX(r) {
 		web.HXRedirect(w, target)
 		w.WriteHeader(http.StatusOK)
@@ -160,8 +162,23 @@ func (h *handler) billing(w http.ResponseWriter, r *http.Request, u *auth.User) 
 		Pager:       pager,
 		PageHref:    func(n int) string { return ui.URLWith(r, "page", strconv.Itoa(n)) },
 	}
+	managed := false
 	for _, st := range standings {
-		v.Standings = append(v.Standings, h.standingView(ctx, st))
+		sv := h.standingView(ctx, st)
+		managed = managed || sv.Portal != ""
+		v.Standings = append(v.Standings, sv)
+	}
+	if !managed {
+		// No plan on the page leads to a billing portal. If the account
+		// once had a subscription, its invoices are still in one.
+		portals, err := h.Payments.Portals(ctx, u.ID)
+		if err != nil {
+			h.unavailable(w, r, err)
+			return
+		}
+		if len(portals) > 0 {
+			v.Portal = portals[0]
+		}
 	}
 	for _, p := range list {
 		v.Payments = append(v.Payments, h.paymentView(ctx, p))

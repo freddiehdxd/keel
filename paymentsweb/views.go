@@ -19,6 +19,10 @@ type billingView struct {
 	Payments    []paymentView
 	Pager       ui.Pager
 	PageHref    func(page int) string
+	// Portal is the provider whose billing portal the page's own "Manage
+	// billing" button opens, for an account that has no plan with such a
+	// button but has had a subscription. Empty shows none.
+	Portal string
 }
 
 // buyButton is one form that starts a checkout.
@@ -77,6 +81,10 @@ func (h *handler) standingView(ctx context.Context, st payments.Standing) standi
 			v.Portal = st.Provider
 		}
 		switch {
+		case st.Lapsed:
+			v.Badge, v.BadgeKind = ui.T(ctx, "pay.status.past_due"), ui.BadgeDanger
+			v.Warning = ui.T(ctx, "pay.billing.lapsed")
+			v.Urgent = true
 		case sub.Status == payments.PastDue:
 			v.Badge, v.BadgeKind = ui.T(ctx, "pay.status.past_due"), ui.BadgeDanger
 			v.Warning = ui.T(ctx, "pay.billing.past_due", date(st.Expires))

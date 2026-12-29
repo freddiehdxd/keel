@@ -79,7 +79,9 @@ func PricingFor(r *http.Request, pay *payments.Service, path string) PricingProp
 		// lose the marks.
 		if standings, err := pay.Standings(r.Context(), u.ID); err == nil {
 			for _, st := range standings {
-				p.Current = append(p.Current, st.Plan.ID)
+				if !st.Lapsed {
+					p.Current = append(p.Current, st.Plan.ID)
+				}
 			}
 		}
 		if sub, err := pay.Subscription(r.Context(), u.ID); err == nil && sub != nil {

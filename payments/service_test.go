@@ -397,9 +397,27 @@ func TestGraceAfterAFailedRenewal(t *testing.T) {
 	if !h.entitled(7, "pro") {
 		t.Error("access ended before the three days were up")
 	}
+	if st, _ := h.s.Standings(context.Background(), 7); len(st) != 1 || st[0].Lapsed || !st[0].Expires.Equal(end.Add(3*day)) {
+		t.Errorf("standings during the grace period = %+v", st)
+	}
 	h.advance(day + time.Second)
 	if h.entitled(7, "pro") {
 		t.Error("access is still there after three days without payment")
+	}
+	// The subscription is still running at the provider, so it is still
+	// listed: the account needs a way to its billing portal to pay.
+	st, err := h.s.Standings(context.Background(), 7)
+	if err != nil || len(st) != 1 {
+		t.Fatalf("standings after the grace period: %+v %v", st, err)
+	}
+	if got := st[0]; !got.Lapsed || got.Plan.ID != "pro" || got.Subscription == nil || got.Subscription.Status != PastDue || !got.Expires.Equal(end.Add(3*day)) || got.Provider != "card" {
+		t.Errorf("standing after the grace period = %+v", got)
+	}
+	if got, err := h.s.Portals(context.Background(), 7); err != nil || len(got) != 1 || got[0] != "card" {
+		t.Errorf("portals = %v %v", got, err)
+	}
+	if got, _ := h.s.Portals(context.Background(), 8); len(got) != 0 {
+		t.Errorf("portals of an account that never subscribed = %v", got)
 	}
 
 	// The card is fixed and the retry goes through.
@@ -976,6 +994,30 @@ func TestEventsNobodyCanBeFoundForAreIgnored(t *testing.T) {
 	}
 	if err := h.s.Apply(context.Background(), "card", PaymentSucceeded{ProviderID: "pi_3", UserID: 7}); err == nil {
 		t.Error("an event without an id was accepted")
+	}
+}
+
+func TestOldEventRecordsCanBePruned(t *testing.T) {
+	h := newHarness(t)
+	h.apply(paidEvent("evt_old", "pi_1", "pro-30d", 1000))
+	h.advance(40 * day)
+	h.apply(paidEvent("evt_new", "pi_2", "pro-30d", 1000))
+	n, err := h.s.PruneEvents(context.Background(), 30*day)
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d (%v), want 1", n, err)
+	}
+	if left := h.count(`select count(*) from keel.payment_events where event_id = 'evt_new'`); left != 1 {
+		t.Error("a recent event record was pruned")
+	}
+	// A pruned event that is delivered yet again still changes nothing,
+	// because the payment itself is counted once.
+	before := h.snapshot()
+	h.apply(paidEvent("evt_old", "pi_1", "pro-30d", 1000))
+	if after := h.snapshot(); after != before {
+		t.Errorf("an event delivered again after its record was pruned changed something:\n%s", after)
+	}
+	if _, err := h.s.PruneEvents(context.Background(), time.Hour); err == nil {
+		t.Error("pruning records younger than a week was allowed; providers retry for days")
 	}
 }
 

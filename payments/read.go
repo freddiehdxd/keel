@@ -116,6 +116,11 @@ type Standing struct {
 	// means never. For a subscription it is the end of the grace period,
 	// not the renewal date: that is Subscription.PeriodEnd.
 	Expires time.Time
+	// Lapsed is true for a subscription that is still running at its
+	// provider while its access has ended: a renewal payment has been
+	// failing for longer than the grace period. The plan is listed so that
+	// the account can be shown the way to pay; it is not entitled to it.
+	Lapsed bool
 }
 
 // querier is what a pool and a transaction have in common.
@@ -286,7 +291,8 @@ func later(a, b *time.Time) *time.Time {
 // Standings returns the plans the account holds right now, in the order of
 // the catalog, each with how it is held: a subscription, a payment or a
 // grant. A plan held in more than one way is listed once, by the first of
-// those three. The billing page is built from it.
+// those three. A running subscription is listed even when its access has
+// lapsed; see Standing.Lapsed. The billing page is built from it.
 func (s *Service) Standings(ctx context.Context, userID int64) ([]Standing, error) {
 	rows, err := s.pool.Query(ctx, `
 		select name, source, source_ref, expires_at from keel.entitlements
@@ -303,7 +309,7 @@ func (s *Service) Standings(ctx context.Context, userID int64) ([]Standing, erro
 	// names granted by hand.
 	bySub, byPayment := map[string][]held{}, map[string][]held{}
 	granted := map[string]*time.Time{}
-	var subRefs, paymentRefs []string
+	var paymentRefs []string
 	var name, source, ref string
 	var expires *time.Time
 	_, err = pgx.ForEachRow(rows, []any{&name, &source, &ref, &expires}, func() error {
@@ -314,9 +320,6 @@ func (s *Service) Standings(ctx context.Context, userID int64) ([]Standing, erro
 		}
 		switch Source(source) {
 		case FromSubscription:
-			if _, seen := bySub[ref]; !seen {
-				subRefs = append(subRefs, ref)
-			}
 			bySub[ref] = append(bySub[ref], held{name, end})
 		case FromPayment:
 			if _, seen := byPayment[ref]; !seen {
@@ -358,23 +361,46 @@ func (s *Service) Standings(ctx context.Context, userID int64) ([]Standing, erro
 		return end
 	}
 
-	for _, ref := range subRefs {
-		provider, id := splitRef(ref)
-		sub, err := scanSubscription(s.pool.QueryRow(ctx, `
-			select `+subscriptionColumns+` from keel.subscriptions
-			where provider = $1 and provider_id = $2 and user_id = $3`, provider, id, userID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
+	// Every running subscription, whether or not its access is still live.
+	subRows, err := s.pool.Query(ctx, `
+		select `+subscriptionColumns+` from keel.subscriptions
+		where user_id = $1 and status in ('active', 'past_due')
+		order by id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	subs, err := pgx.CollectRows(subRows, func(row pgx.CollectableRow) (Subscription, error) { return scanSubscription(row) })
+	if err != nil {
+		return nil, err
+	}
+	lapsed := map[string]bool{}
+	for i := range subs {
+		sub := subs[i]
 		plan, ok := s.Plan(sub.Plan)
 		if !ok {
 			continue
 		}
 		_, price, _ := s.Price(sub.Price)
-		add(plan.ID, Standing{Plan: plan, Price: price, Source: FromSubscription, Provider: provider, Subscription: &sub}, endOf(bySub[ref]))
+		ref := sourceRef(sub.Provider, sub.ProviderID)
+		var end *time.Time
+		if live, ok := bySub[ref]; ok {
+			end = endOf(live)
+		} else {
+			// Nothing live came from it: say when the access ended.
+			var ended *time.Time
+			err := s.pool.QueryRow(ctx, `
+				select max(expires_at) from keel.entitlements
+				where user_id = $1 and source = 'subscription' and source_ref = $2`, userID, ref).Scan(&ended)
+			if err != nil {
+				return nil, err
+			}
+			if ended != nil {
+				t := ended.UTC()
+				end = &t
+			}
+			lapsed[plan.ID] = true
+		}
+		add(plan.ID, Standing{Plan: plan, Price: price, Source: FromSubscription, Provider: sub.Provider, Subscription: &sub}, end)
 	}
 	if len(paymentRefs) > 0 {
 		// Newest first, so the price shown is the one last paid.
@@ -428,10 +454,33 @@ func (s *Service) Standings(ctx context.Context, userID int64) ([]Standing, erro
 			if end := ends[plan.ID]; end != nil {
 				st.Expires = *end
 			}
+			st.Lapsed = st.Source == FromSubscription && lapsed[plan.ID]
 			out = append(out, *st)
 		}
 	}
 	return out, nil
+}
+
+// Portals returns the names of the providers whose billing portal holds
+// something of the account's: those that have a portal and that the account
+// has had a subscription with, running or ended. Invoices of an ended
+// subscription are still there.
+func (s *Service) Portals(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `select distinct provider from keel.subscriptions where user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	had, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, p := range s.providers {
+		if p.HasPortal() && slices.Contains(had, p.Name()) {
+			names = append(names, p.Name())
+		}
+	}
+	return names, nil
 }
 
 // holdsForGood reports whether the account already holds, without an end

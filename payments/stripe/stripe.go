@@ -164,11 +164,19 @@ func New(cfg *Config, env config.Env, log *slog.Logger) (*Provider, error) {
 // its chatter.
 type sdkLog struct{ log *slog.Logger }
 
+// Debugf drops the SDK's debug output.
 func (l sdkLog) Debugf(string, ...any) {}
-func (l sdkLog) Infof(string, ...any)  {}
+
+// Infof drops the SDK's progress output.
+func (l sdkLog) Infof(string, ...any) {}
+
+// Warnf passes a warning from the SDK on.
 func (l sdkLog) Warnf(format string, v ...any) {
 	l.log.Warn("stripe: " + fmt.Sprintf(format, v...))
 }
+
+// Errorf passes on a failed call. It is logged as a warning here: the code
+// that made the call decides whether it is an error, and logs that.
 func (l sdkLog) Errorf(format string, v ...any) {
 	l.log.Warn("stripe: " + fmt.Sprintf(format, v...))
 }

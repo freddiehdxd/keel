@@ -539,3 +539,22 @@ func (s *Service) applyRefunded(ctx context.Context, tx pgx.Tx, provider string,
 		*owner, sourceRef(provider, e.ProviderID), now)
 	return err
 }
+
+// minEventAge is the youngest an event record may be when it is pruned.
+// Providers send an event again for days when it is not answered.
+const minEventAge = 7 * 24 * time.Hour
+
+// PruneEvents removes the records of events applied longer ago than
+// olderThan, and returns how many. The records exist to recognise a second
+// delivery of an event, and providers stop sending after a few days, so old
+// ones are of no use; run this now and then, for example daily with thirty
+// days. olderThan must be at least a week. An event that somehow arrives
+// after its record is gone is still harmless: a payment is counted once by
+// its own id.
+func (s *Service) PruneEvents(ctx context.Context, olderThan time.Duration) (int64, error) {
+	if olderThan < minEventAge {
+		return 0, errors.New("payments: event records younger than a week must be kept; providers send an event again for days")
+	}
+	tag, err := s.pool.Exec(ctx, `delete from keel.payment_events where received_at < $1`, s.now().Add(-olderThan))
+	return tag.RowsAffected(), err
+}
