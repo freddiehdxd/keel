@@ -71,6 +71,7 @@ Commands:
   seed       Load development data
   generate   Regenerate templ code and CSS
   doctor     Check that this machine is ready and say how to fix what is not
+  vuln       Check the code and its dependencies for known vulnerabilities
 `
 
 // Main runs the dev command named on the command line for a site and exits.
@@ -115,6 +116,8 @@ func mainSite(ctx context.Context, site Site, args []string) int {
 		err = r.generate(ctx, false)
 	case "doctor":
 		err = r.cmdDoctor(ctx)
+	case "vuln":
+		err = r.cmdVuln(ctx)
 	default:
 		fmt.Fprintf(r.stderr, "keel: unknown command %q\n\n%s", args[0], siteUsage)
 		return 2
@@ -308,6 +311,19 @@ func (r *runner) vetAndTest(ctx context.Context, dir string, env, extra []string
 	return nil
 }
 
+// GovulncheckVersion is the govulncheck release the vuln command runs. Like
+// the templ generator it is run with "go run module@version", so it is a tool
+// and not an entry in any go.mod.
+const GovulncheckVersion = "v1.11.0"
+
+// cmdVuln runs govulncheck over the module in the current folder. It reports
+// known vulnerabilities in code the module actually calls, in its
+// dependencies and in the Go standard library.
+func (r *runner) cmdVuln(ctx context.Context) error {
+	r.say("govulncheck %s", GovulncheckVersion)
+	return r.run(ctx, r.dir, os.Environ(), "go", "run", "golang.org/x/vuln/cmd/govulncheck@"+GovulncheckVersion, "./...")
+}
+
 // hasPackageArg reports whether the extra test arguments already name
 // packages, in which case "./..." is not added.
 func hasPackageArg(extra []string) bool {
@@ -324,6 +340,7 @@ const libraryUsage = `Usage: go run ./cmd/dev <command>
 Commands:
   generate   Regenerate Keel's templ code
   test       Run go vet and Keel's tests (extra arguments go to "go test")
+  vuln       Check the code and its dependencies for known vulnerabilities
 `
 
 // LibraryMain is the dev runner for the Keel repository itself, which has no
@@ -353,6 +370,8 @@ func mainLibrary(ctx context.Context, args []string) int {
 		err = Generate(ctx, dir)
 	case "test":
 		err = r.libraryTest(ctx, args[1:])
+	case "vuln":
+		err = r.cmdVuln(ctx)
 	default:
 		fmt.Fprintf(r.stderr, "keel: unknown command %q\n\n%s", args[0], libraryUsage)
 		return 2

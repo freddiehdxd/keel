@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned by commit hash. The comment after each hash is the
+# release it corresponds to.
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Throwaway credentials for a database that lives for one CI job.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      KEEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Keel tests
+        run: go run ./cmd/dev test
+      - name: Example site tests
+        working-directory: example
+        run: go run ./cmd/dev test
+      - name: Example site production build
+        working-directory: example
+        run: go run ./cmd/dev build
+      - name: Generated code is up to date
+        run: |
+          go run ./cmd/dev generate
+          git diff --exit-code
+      - name: Formatting
+        run: test -z "$(gofmt -l .)"
+      - name: govulncheck (Keel)
+        run: go run ./cmd/dev vuln
+      - name: govulncheck (example site)
+        working-directory: example
+        run: go run ./cmd/dev vuln
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # The password of the PostgreSQL that GitHub preinstalls on its Windows
+      # runners. It is public and the machine lives for one CI job.
+      KEEL_TEST_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start PostgreSQL
+        shell: pwsh
+        run: |
+          $svc = Get-Service -Name 'postgresql-x64-*' | Select-Object -First 1
+          if (-not $svc) { throw 'No preinstalled PostgreSQL service was found on this runner.' }
+          Set-Service -Name $svc.Name -StartupType Manual
+          Start-Service -Name $svc.Name
+          & "$env:PGBIN\pg_isready.exe" -h 127.0.0.1 -p 5432 -t 60
+          if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL did not become ready.' }
+      - name: Keel tests
+        run: go run ./cmd/dev test
+      - name: Example site tests
+        working-directory: example
+        run: go run ./cmd/dev test
+      - name: Example site production build
+        working-directory: example
+        run: go run ./cmd/dev build
+      - name: Generated code is up to date
+        shell: pwsh
+        run: |
+          go run ./cmd/dev generate
+          git diff --exit-code

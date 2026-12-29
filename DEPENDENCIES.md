@@ -1,0 +1,78 @@
+# Dependencies
+
+Keel exists to keep the dependency tree small enough to audit. Every direct
+dependency is listed here with the reason it is allowed and what removing it
+would take. A test (`internal/deps`) fails if `go.mod` gains a direct
+dependency that is not on the approved list, or if this file falls out of date.
+
+Adding anything that is not on the approved list needs the owner's yes first.
+
+## Approved list
+
+chi, templ, pgx v5, go-redis, AWS SDK for Go v2 (S3 client only), stripe-go,
+`golang.org/x/crypto`, `golang.org/x/oauth2`, `golang.org/x/image`.
+
+## Direct dependencies in use
+
+### Keel module (`github.com/freddiehdxd/keel`)
+
+| Module | Version | Used by | Why it is here | To remove it |
+|--------|---------|---------|----------------|--------------|
+| `github.com/a-h/templ` | v0.3.1118 | `ui` | Type-checked HTML components with escaping by default. Only its small runtime is linked into a site. | Rewrite every component with `html/template`, losing compile-time checks. Large. |
+| `github.com/jackc/pgx/v5` | v5.11.0 | `db`, `keeltest` | Postgres driver and connection pool. A database driver is exactly the kind of code that is less safe to write ourselves. | Switch to another driver. `database/sql` has no driver in the standard library, so one dependency is unavoidable. |
+
+### Example site (`github.com/freddiehdxd/keel-starter`)
+
+| Module | Version | Why it is here | To remove it |
+|--------|---------|----------------|--------------|
+| `github.com/freddiehdxd/keel` | local | The kit itself. | — |
+| `github.com/go-chi/chi/v5` | v5.5.0 | Router with route groups and middleware. No dependencies of its own. | Use `net/http`'s `ServeMux`. Feasible; costs route groups and per-group middleware. Keel itself does not import chi. |
+| `github.com/a-h/templ` | v0.3.1118 | The site's own pages. | As above. |
+| `github.com/jackc/pgx/v5` | v5.11.0 | The site's own queries. | As above. |
+
+## Indirect dependencies
+
+Everything a built site binary contains beyond the standard library, from
+`go version -m` on the phase 1 binary:
+
+| Module | Pulled in by | What it is |
+|--------|--------------|------------|
+| `github.com/jackc/pgpassfile` | pgx | Reads `.pgpass` files. |
+| `github.com/jackc/pgservicefile` | pgx | Reads `pg_service.conf` files. |
+| `github.com/jackc/puddle/v2` | pgx | The connection pool. |
+| `golang.org/x/sync` | puddle | Semaphore used by the pool. |
+| `golang.org/x/text` | pgx | Unicode normalisation for SCRAM passwords. |
+
+That is nine modules in total, counting chi, templ, pgx and Keel.
+
+Keel's `go.mod` raises `golang.org/x/text` to v0.45.0, above the v0.29.0 that
+pgx v5.11.0 asks for, because govulncheck reports GO-2026-6629 and
+GO-2026-5970 in the older version on the path pgx uses for passwords. Every
+site that imports Keel gets the fixed version.
+
+## Tools that are not Go dependencies
+
+These run at build time only. None of them is linked into a site binary and
+none appears in `go.mod`.
+
+| Tool | Version | How it is fetched | How it is verified |
+|------|---------|-------------------|--------------------|
+| Tailwind CSS standalone CLI | 4.3.5 | `devkit` downloads the binary for the current platform from Tailwind's GitHub release, over HTTPS, into the user cache directory. | SHA-256 of every platform's binary is recorded in `devkit/tailwind.go` and checked before each use. A mismatch is never executed. |
+| templ generator | same as the templ runtime in `go.mod` | `go run github.com/a-h/templ/cmd/templ@<version>` | Go's checksum database. The version is read from `go.mod`, and a build fails if generated code was stamped by another version. |
+| govulncheck | v1.11.0 | `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0` | Go's checksum database. |
+| htmx | 4.0.2 | Vendored as one file, `ui/assets/vendor/htmx.min.js`, from `https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js`. No CDN. | SHA-256 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`, recorded in `ui/ui.go` and recomputed by a test. |
+
+A note on the Tailwind binary: it is a large executable with a JavaScript
+runtime bundled inside. It meets the "no Node, no npm" rule, and it is pinned
+by checksum, but it is not a small auditable tool. It runs only on developer
+and CI machines, never on a server.
+
+## Upgrading
+
+- A Go dependency: change the version in `go.mod`, run the tests, update the
+  table above.
+- Tailwind: change `TailwindVersion` and every checksum in `devkit/tailwind.go`
+  from the new release's `sha256sums.txt`.
+- htmx: replace the vendored file and update `HTMXVersion`, `HTMXSource` and
+  `HTMXSHA256` together in `ui/ui.go`. Read the htmx release notes first: the
+  header names in `web/htmx.go` come from the htmx source.
