@@ -170,6 +170,8 @@ func (p googleProfile) verified() bool {
 // the address; ErrSuspended for a suspended account. Otherwise it logs in:
 // an account already linked to this Google account, or the account with the
 // same address (which becomes linked), or a new account with no password.
+// For an account with two-factor login the result carries only PendingToken,
+// exactly as after a password (see LoginResult).
 //
 // When currentSession belongs to that same account, the round trip counts as
 // confirming identity: the session is replaced under a new token and
@@ -225,8 +227,10 @@ func (s *Service) GoogleCallback(ctx context.Context, stateCookie, state, code s
 		return LoginResult{}, ErrSuspended
 	}
 
-	// Already logged in as this account: this was a "confirm it's you".
-	if sess, _, err := s.Authenticate(ctx, currentSession); err == nil && sess.UserID == u.id {
+	// Already logged in as this account: this was a "confirm it's you". The
+	// session keeps its two-factor mark. An admin's acting session is not
+	// the account's own and is left alone.
+	if sess, _, err := s.Authenticate(ctx, currentSession); err == nil && sess.UserID == u.id && sess.ActingAdmin == 0 {
 		fresh, err := s.rotate(ctx, sess, m)
 		if err != nil {
 			return LoginResult{}, err
@@ -235,11 +239,15 @@ func (s *Service) GoogleCallback(ctx context.Context, stateCookie, state, code s
 		return LoginResult{SessionToken: fresh, User: u.public()}, nil
 	}
 
+	if u.twoFactor {
+		// Google vouched for the first step only; the code is still owed.
+		return s.startPending(ctx, u, m, "google")
+	}
 	known, err := s.deviceKnown(ctx, u.id, m.Device)
 	if err != nil {
 		return LoginResult{}, ErrUnavailable
 	}
-	return s.startSession(ctx, u, known, m, "google")
+	return s.startSession(ctx, u, known, m, "google", false)
 }
 
 // googleProfile fetches the profile for an access token. The token came

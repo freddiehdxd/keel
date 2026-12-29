@@ -1,6 +1,6 @@
 // Package authweb is the web face of the auth package: the sign-up, log-in,
-// password-reset and account screens, their handlers, and the account
-// emails. A site mounts it in a few lines:
+// two-step login, password-reset and account screens, their handlers, and
+// the account emails. A site mounts it in a few lines:
 //
 //	r.Use(authService.LoadUser)
 //	authweb.Mount(r, authweb.Config{Auth: authService, ...})
@@ -35,6 +35,7 @@ const (
 	pathSignupSent       = "/signup/sent"
 	pathVerify           = "/verify"
 	pathLogin            = "/login"
+	pathLoginCode        = "/login/code"
 	pathLogout           = "/logout"
 	pathForgot           = "/password/forgot"
 	pathForgotSent       = "/password/forgot/sent"
@@ -47,6 +48,9 @@ const (
 	pathSessionEnd       = "/account/sessions/end"
 	pathSessionEndOthers = "/account/sessions/end-others"
 	pathAccountDelete    = "/account/delete"
+	pathTwoFactor        = "/account/two-factor"
+	pathTwoFactorOff     = "/account/two-factor/off"
+	pathRecoveryCodes    = "/account/two-factor/recovery-codes"
 	pathGoogleStart      = "/auth/google/start"
 	pathGoogleCallback   = "/auth/google/callback"
 )
@@ -57,6 +61,15 @@ const LoginPath = pathLogin
 // GoogleCallbackPath is the path to register with Google as the redirect
 // address, after the site's own address.
 const GoogleCallbackPath = pathGoogleCallback
+
+// TwoFactorPath is the screen where an account sets up two-step login. Pass
+// it to auth's RequireTwoFactor.
+const TwoFactorPath = pathTwoFactor
+
+// ConfirmPath is the screen that asks a logged-in person for their password
+// again. Pass it to auth's RequireFresh. It takes a "next" parameter with
+// the page to return to.
+const ConfirmPath = pathConfirm
 
 // Router is the part of a router Mount needs. chi.Router satisfies it.
 type Router interface {
@@ -130,6 +143,11 @@ func Mount(r Router, c Config) {
 
 	get(pathLogin, h.loginForm)
 	post(pathLogin, limited("login", 10, time.Minute, h.login))
+	// The second login step, for accounts with two-step login. It is always
+	// mounted: such accounts are asked for their code whatever the site's
+	// settings are now.
+	get(pathLoginCode, h.loginCodeForm)
+	post(pathLoginCode, limited("login-code", 10, time.Minute, h.loginCode))
 	post(pathLogout, h.logout)
 
 	get(pathForgot, h.forgotForm)
@@ -150,6 +168,10 @@ func Mount(r Router, c Config) {
 	post(pathSessionEnd, member(h.endSession))
 	post(pathSessionEndOthers, member(h.endOtherSessions))
 	post(pathAccountDelete, member(h.deleteAccount))
+	get(pathTwoFactor, member(h.twoFactorForm))
+	post(pathTwoFactor, member(limited("two-factor", 20, time.Hour, h.twoFactorConfirm)))
+	post(pathTwoFactorOff, member(h.twoFactorOff))
+	post(pathRecoveryCodes, member(limited("recovery-codes", 10, time.Hour, h.recoveryCodes)))
 
 	if c.Auth.GoogleEnabled() {
 		get(pathGoogleStart, limited("google", 30, time.Hour, h.googleStart))
@@ -173,10 +195,26 @@ type formView struct {
 	Autofocus bool
 }
 
+// codeView is what the second login step shows.
+type codeView struct {
+	Messages []web.Message
+	Error    string
+	// CodeError is the problem with the code that was entered.
+	CodeError string
+	Next      string
+	// Recovery shows the field for a recovery code instead of the one for a
+	// code from the app.
+	Recovery bool
+	SiteName string
+}
+
 // sessionView is one row of the session list.
 type sessionView struct {
 	ID, Device, Last, IP string
 	Current              bool
+	// Support marks a session that a member of the site's staff is using to
+	// act as the account.
+	Support bool
 }
 
 // accountView is what the account page shows.
@@ -190,6 +228,23 @@ type accountView struct {
 	EmailError    string
 	PasswordError string
 	DeleteError   string
+	// TwoFactorAvailable says whether the site offers two-step login.
+	TwoFactorAvailable bool
+	// TwoFactor says whether the account has it on, and RecoveryLeft how
+	// many recovery codes are unused.
+	TwoFactor    bool
+	RecoveryLeft int
+}
+
+// setupView is what the two-step login set-up screen shows.
+type setupView struct {
+	Messages []web.Message
+	// QR is the code to scan and ViewBox its SVG viewBox.
+	QR      auth.QR
+	ViewBox string
+	// Secret is the key to type by hand, in groups of four.
+	Secret    string
+	CodeError string
 }
 
 // notices are the one-time messages the account screens show after an
@@ -212,6 +267,10 @@ var notices = map[string]struct {
 	"others-ended":      {web.KindSuccess, "auth.notice.others_ended"},
 	"confirmed":         {web.KindSuccess, "auth.notice.confirmed"},
 	"suspended":         {web.KindError, "auth.login.suspended"},
+	"login-expired":     {web.KindNotice, "auth.notice.login_expired"},
+	"two-factor-off":    {web.KindSuccess, "auth.notice.twofactor_off"},
+	"two-factor-on":     {web.KindNotice, "auth.notice.twofactor_already"},
+	"acting":            {web.KindError, "auth.notice.acting"},
 }
 
 // notify queues one of the notices for the next page the visitor sees. It
@@ -379,7 +438,9 @@ func itoa(n int) string {
 }
 
 // failure writes the right response for an error no screen handles itself:
-// 429 for a wait, 503 for anything else. It reports whether it wrote.
+// 429 for a wait, back to the account page for something an admin acting as
+// the account may not do, 503 for anything else. It reports whether it
+// wrote.
 func (h *handler) failure(w http.ResponseWriter, r *http.Request, err error) bool {
 	var tooMany *auth.TooManyAttemptsError
 	switch {
@@ -387,6 +448,9 @@ func (h *handler) failure(w http.ResponseWriter, r *http.Request, err error) boo
 		return false
 	case errors.As(err, &tooMany):
 		ratelimit.TooMany(w, r, tooMany.RetryAfter)
+	case errors.Is(err, auth.ErrActing):
+		notify(w, r, "acting")
+		redirect(w, r, pathAccount)
 	default:
 		if !errors.Is(err, auth.ErrUnavailable) {
 			h.Log.Error("account request failed", "path", r.URL.Path, "error", err.Error())

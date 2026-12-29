@@ -180,3 +180,45 @@ func (n *notifier) GoogleLinked(ctx context.Context, to string) {
 		button:     ui.T(ctx, "auth.mail.googlelinked.button"),
 	})
 }
+
+// TwoFactorEnabled implements auth.Notifier.
+func (n *notifier) TwoFactorEnabled(ctx context.Context, to string) {
+	n.send(ctx, to, email{
+		subject:    ui.T(ctx, "auth.mail.twofactor_on.subject", n.siteName),
+		paragraphs: []string{ui.T(ctx, "auth.mail.twofactor_on.body", n.siteName), ui.T(ctx, "auth.mail.twofactor_on.after")},
+	})
+}
+
+// TwoFactorDisabled implements auth.Notifier.
+func (n *notifier) TwoFactorDisabled(ctx context.Context, to string) {
+	n.send(ctx, to, email{
+		subject:    ui.T(ctx, "auth.mail.twofactor_off.subject", n.siteName),
+		paragraphs: []string{ui.T(ctx, "auth.mail.twofactor_off.body", n.siteName), ui.T(ctx, "auth.mail.twofactor_off.after")},
+		link:       n.site.Abs(pathForgot),
+		button:     ui.T(ctx, "auth.mail.twofactor_off.button"),
+	})
+}
+
+// RecoveryCodesRegenerated implements auth.Notifier.
+func (n *notifier) RecoveryCodesRegenerated(ctx context.Context, to string) {
+	n.send(ctx, to, email{
+		subject:    ui.T(ctx, "auth.mail.recovery_new.subject", n.siteName),
+		paragraphs: []string{ui.T(ctx, "auth.mail.recovery_new.body", n.siteName), ui.T(ctx, "auth.mail.recovery_new.after")},
+		link:       n.site.Abs(pathForgot),
+		button:     ui.T(ctx, "auth.mail.recovery_new.button"),
+	})
+}
+
+// RecoveryCodeUsed implements auth.Notifier.
+func (n *notifier) RecoveryCodeUsed(ctx context.Context, to string, left int) {
+	n.send(ctx, to, email{
+		subject: ui.T(ctx, "auth.mail.recovery_used.subject", n.siteName),
+		paragraphs: []string{
+			ui.T(ctx, "auth.mail.recovery_used.body", n.siteName),
+			ui.T(ctx, "auth.mail.recovery_used.left", left),
+			ui.T(ctx, "auth.mail.recovery_used.after"),
+		},
+		link:   n.site.Abs(pathForgot),
+		button: ui.T(ctx, "auth.mail.recovery_used.button"),
+	})
+}

@@ -93,6 +93,8 @@ type userRow struct {
 	lastLogin    *time.Time
 	// validAfter, when set, is the moment before which sessions are dead.
 	validAfter *time.Time
+	// twoFactor reports whether two-factor login is on.
+	twoFactor bool
 }
 
 // public returns the row as the exported User.
@@ -104,16 +106,20 @@ func (u *userRow) public() *User {
 		Suspended:    u.suspended,
 		HasPassword:  u.passwordHash != "",
 		GoogleLinked: u.googleSub != "",
+		TwoFactor:    u.twoFactor,
 		CreatedAt:    u.createdAt,
 	}
 }
 
-const userColumns = `id, email, email_normalized, coalesce(password_hash, ''), coalesce(google_sub, ''), role, suspended_at is not null, created_at, last_login_at, sessions_valid_after`
+// userColumns is what scanUser reads. The last column says whether
+// two-factor login is on: it is, once a set-up has been confirmed.
+const userColumns = `id, email, email_normalized, coalesce(password_hash, ''), coalesce(google_sub, ''), role, suspended_at is not null, created_at, last_login_at, sessions_valid_after,
+	exists (select 1 from keel.two_factor tf where tf.user_id = keel.users.id and tf.confirmed_at is not null)`
 
 // scanUser reads one user row, or returns nil if there is none.
 func scanUser(row pgx.Row) (*userRow, error) {
 	var u userRow
-	err := row.Scan(&u.id, &u.email, &u.norm, &u.passwordHash, &u.googleSub, &u.role, &u.suspended, &u.createdAt, &u.lastLogin, &u.validAfter)
+	err := row.Scan(&u.id, &u.email, &u.norm, &u.passwordHash, &u.googleSub, &u.role, &u.suspended, &u.createdAt, &u.lastLogin, &u.validAfter, &u.twoFactor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

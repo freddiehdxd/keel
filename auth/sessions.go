@@ -3,12 +3,9 @@ package auth
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"sort"
 	"strconv"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // Session is one login on one browser.
@@ -28,10 +25,19 @@ type Session struct {
 	// IP and UserAgent are from the login request.
 	IP        string
 	UserAgent string
-	// Pending means a second login step is still owed. Nothing sets it yet;
-	// two-factor login uses it in a later phase, and a pending session is
-	// never treated as logged in.
-	Pending bool
+	// TwoFactor means this session passed a second login step: a code from
+	// the account's authenticator app, or a recovery code.
+	TwoFactor bool
+	// ActingAdmin is the ID of the admin using this session to act as the
+	// account for support. It is 0 for the account's own sessions. See
+	// StartActing.
+	ActingAdmin int64
+	// ActingReason is the reason the admin gave, for an acting session.
+	ActingReason string
+	// Expires is when the session ends whatever else happens. It is the zero
+	// time except for an acting session, which ends 30 minutes after it
+	// started.
+	Expires time.Time
 	// Current marks the session the request itself is using, in lists.
 	Current bool
 }
@@ -52,32 +58,47 @@ func (s *Service) userSessionsKey(userID int64) string {
 }
 
 // ttl returns how long a session's Redis key should live from now: the idle
-// timeout, cut short by what is left of the total lifetime.
-func (s *Service) ttl(created time.Time) time.Duration {
+// timeout, cut short by what is left of the total lifetime and by the
+// session's own end, if it has one.
+func (s *Service) ttl(created, expires time.Time) time.Duration {
 	left := created.Add(s.opts.MaxLifetime).Sub(s.now())
+	if !expires.IsZero() {
+		left = min(left, expires.Sub(s.now()))
+	}
 	return max(time.Second, min(s.opts.IdleTimeout, left))
 }
 
-// createSession stores a new session and returns its secret token.
-func (s *Service) createSession(ctx context.Context, userID int64, created, authAt time.Time, m Meta) (string, error) {
+// createSession stores a new session and returns its secret token. Of sess
+// it uses the account, the times, the request details and the two-factor and
+// acting marks; the ID is new.
+func (s *Service) createSession(ctx context.Context, sess Session) (string, error) {
 	token := randomToken()
 	id := sessionID(token)
 	now := s.now()
-	pipe := s.redis.TxPipeline()
 	// Times are kept in milliseconds so they can be compared with the
 	// account's sessions_valid_after.
-	pipe.HSet(ctx, s.sessionKey(id), map[string]any{
-		"uid":     userID,
-		"created": created.UnixMilli(),
+	fields := map[string]any{
+		"uid":     sess.UserID,
+		"created": sess.CreatedAt.UnixMilli(),
 		"seen":    now.UnixMilli(),
-		"auth":    authAt.UnixMilli(),
-		"ip":      cleanText(m.IP, 64),
-		"ua":      cleanText(m.UserAgent, maxUserAgent),
-		"pending": 0,
-	})
-	pipe.Expire(ctx, s.sessionKey(id), s.ttl(created))
-	pipe.SAdd(ctx, s.userSessionsKey(userID), id)
-	pipe.Expire(ctx, s.userSessionsKey(userID), s.opts.MaxLifetime)
+		"auth":    sess.AuthAt.UnixMilli(),
+		"ip":      cleanText(sess.IP, 64),
+		"ua":      cleanText(sess.UserAgent, maxUserAgent),
+		"tf":      0,
+	}
+	if sess.TwoFactor {
+		fields["tf"] = 1
+	}
+	if sess.ActingAdmin != 0 {
+		fields["acting"] = sess.ActingAdmin
+		fields["reason"] = cleanText(sess.ActingReason, maxActingReason)
+		fields["exp"] = sess.Expires.UnixMilli()
+	}
+	pipe := s.redis.TxPipeline()
+	pipe.HSet(ctx, s.sessionKey(id), fields)
+	pipe.Expire(ctx, s.sessionKey(id), s.ttl(sess.CreatedAt, sess.Expires))
+	pipe.SAdd(ctx, s.userSessionsKey(sess.UserID), id)
+	pipe.Expire(ctx, s.userSessionsKey(sess.UserID), s.opts.MaxLifetime)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return "", ErrUnavailable
 	}
@@ -100,7 +121,7 @@ func parseSession(id string, fields map[string]string) *Session {
 	if !(ok1 && ok2 && ok3 && ok4) {
 		return nil
 	}
-	return &Session{
+	sess := &Session{
 		ID:        id,
 		UserID:    uid,
 		CreatedAt: time.UnixMilli(created).UTC(),
@@ -108,13 +129,30 @@ func parseSession(id string, fields map[string]string) *Session {
 		AuthAt:    time.UnixMilli(auth).UTC(),
 		IP:        fields["ip"],
 		UserAgent: fields["ua"],
-		Pending:   fields["pending"] == "1",
+		TwoFactor: fields["tf"] == "1",
 	}
+	if _, acting := fields["acting"]; acting {
+		// An acting session must carry who is acting and when it ends. One
+		// that does not is malformed, and is never read as an ordinary
+		// session.
+		admin, ok5 := num("acting")
+		exp, ok6 := num("exp")
+		if !(ok5 && ok6) || admin <= 0 {
+			return nil
+		}
+		sess.ActingAdmin = admin
+		sess.ActingReason = fields["reason"]
+		sess.Expires = time.UnixMilli(exp).UTC()
+	}
+	return sess
 }
 
-// expired reports whether a session has outlived either limit.
+// expired reports whether a session has outlived one of its limits.
 func (s *Service) expired(sess *Session) bool {
 	now := s.now()
+	if !sess.Expires.IsZero() && !now.Before(sess.Expires) {
+		return true
+	}
 	return now.Sub(sess.LastSeen) > s.opts.IdleTimeout || now.Sub(sess.CreatedAt) > s.opts.MaxLifetime
 }
 
@@ -148,10 +186,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Session, *Us
 	if sess == nil {
 		return nil, nil, ErrNoSession
 	}
-	if s.expired(sess) || sess.Pending {
-		if s.expired(sess) {
-			_ = s.dropSession(ctx, sess.UserID, id)
-		}
+	if s.expired(sess) {
+		_ = s.dropSession(ctx, sess.UserID, id)
 		return nil, nil, ErrNoSession
 	}
 	u, err := userByID(ctx, s.pool, sess.UserID)
@@ -164,10 +200,20 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Session, *Us
 		_ = s.dropSession(ctx, sess.UserID, id)
 		return nil, nil, ErrNoSession
 	}
+	if sess.ActingAdmin != 0 {
+		ok, err := s.actingAllowed(ctx, sess, u)
+		if err != nil {
+			return nil, nil, ErrUnavailable
+		}
+		if !ok {
+			_ = s.dropSession(ctx, sess.UserID, id)
+			return nil, nil, ErrNoSession
+		}
+	}
 	if now := s.now(); now.Sub(sess.LastSeen) >= touchEvery {
 		pipe := s.redis.TxPipeline()
 		pipe.HSet(ctx, s.sessionKey(id), "seen", now.UnixMilli())
-		pipe.Expire(ctx, s.sessionKey(id), s.ttl(sess.CreatedAt))
+		pipe.Expire(ctx, s.sessionKey(id), s.ttl(sess.CreatedAt, sess.Expires))
 		if _, err := pipe.Exec(ctx); err != nil {
 			return nil, nil, ErrUnavailable
 		}
@@ -178,11 +224,17 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Session, *Us
 }
 
 // rotate replaces a session with a new one under a new secret, keeping its
-// start time and marking the person as freshly authenticated. A new ID is
-// issued whenever privileges change, so an ID that leaked earlier is useless
-// afterwards.
+// start time, its request details and its two-factor mark, and marking the
+// person as freshly authenticated. A new ID is issued whenever privileges
+// change, so an ID that leaked earlier is useless afterwards. Acting
+// sessions are never rotated: nothing that rotates is open to them.
 func (s *Service) rotate(ctx context.Context, sess *Session, m Meta) (string, error) {
-	token, err := s.createSession(ctx, sess.UserID, sess.CreatedAt, s.now(), Meta{IP: sess.IP, UserAgent: sess.UserAgent})
+	if sess.ActingAdmin != 0 {
+		return "", ErrActing
+	}
+	next := *sess
+	next.AuthAt = s.now()
+	token, err := s.createSession(ctx, next)
 	if err != nil {
 		return "", err
 	}
@@ -193,23 +245,34 @@ func (s *Service) rotate(ctx context.Context, sess *Session, m Meta) (string, er
 }
 
 // Logout ends the session with this token. A token that is not a session is
-// not an error.
+// not an error. Logging out of an acting session is the same as StopActing.
 func (s *Service) Logout(ctx context.Context, token string, m Meta) error {
 	if !validToken(token) {
 		return nil
 	}
 	id := sessionID(token)
-	uid, err := s.redis.HGet(ctx, s.sessionKey(id), "uid").Int64()
-	if errors.Is(err, redis.Nil) {
-		return nil
-	}
+	fields, err := s.redis.HGetAll(ctx, s.sessionKey(id)).Result()
 	if err != nil {
 		return ErrUnavailable
 	}
-	if err := s.dropSession(ctx, uid, id); err != nil {
+	sess := parseSession(id, fields)
+	if sess == nil {
+		if len(fields) > 0 {
+			// Something malformed is stored under the ID: remove it.
+			if err := s.redis.Del(ctx, s.sessionKey(id)).Err(); err != nil {
+				return ErrUnavailable
+			}
+		}
+		return nil
+	}
+	if err := s.dropSession(ctx, sess.UserID, id); err != nil {
 		return err
 	}
-	s.event(ctx, s.pool, &uid, "logout", m, nil)
+	if sess.ActingAdmin != 0 {
+		s.actingEvents(ctx, "acting_stopped", sess.ActingAdmin, sess.UserID, sess.ActingReason, m)
+		return nil
+	}
+	s.event(ctx, s.pool, &sess.UserID, "logout", m, nil)
 	return nil
 }
 
@@ -225,13 +288,20 @@ func (s *Service) sessionIDs(ctx context.Context, userID int64) ([]string, error
 // Sessions lists the account's active sessions, most recently used first.
 // currentToken is the session making the request; it is marked Current.
 func (s *Service) Sessions(ctx context.Context, u *User, currentToken string) ([]Session, error) {
-	ids, err := s.sessionIDs(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
 	current := ""
 	if validToken(currentToken) {
 		current = sessionID(currentToken)
+	}
+	return s.sessionsOf(ctx, u.ID, current)
+}
+
+// sessionsOf lists an account's active sessions, most recently used first,
+// marking the one with the ID current.
+func (s *Service) sessionsOf(ctx context.Context, userID int64, current string) ([]Session, error) {
+	u := &User{ID: userID}
+	ids, err := s.sessionIDs(ctx, u.ID)
+	if err != nil {
+		return nil, err
 	}
 	var out []Session
 	for _, id := range ids {

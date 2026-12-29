@@ -54,6 +54,19 @@ func init() {
 		"auth.login.failed":      "The email address or password is incorrect.",
 		"auth.login.suspended":   "This account is suspended. Contact us if you think that is a mistake.",
 
+		// The second login step
+		"auth.code.title":          "Enter your code",
+		"auth.code.body":           "Open your authenticator app and enter the 6-digit code it shows for %s.",
+		"auth.code.label":          "6-digit code",
+		"auth.code.submit":         "Log in",
+		"auth.code.wrong":          "That code is not right. Codes change every 30 seconds and each one works once: wait for the next one and try again.",
+		"auth.code.use_recovery":   "No phone? Use a recovery code",
+		"auth.code.use_app":        "Use a code from the app",
+		"auth.code.start_again":    "Start again",
+		"auth.code.recovery.body":  "Enter one of the recovery codes you saved when you set up two-step login. Each one works once.",
+		"auth.code.recovery.label": "Recovery code",
+		"auth.code.recovery.wrong": "That recovery code is not right, or was already used.",
+
 		// Notices shown after a redirect
 		"auth.notice.verified":          "Your account is ready. Log in to continue.",
 		"auth.notice.reset":             "Your password was changed. Log in with the new one.",
@@ -68,6 +81,10 @@ func init() {
 		"auth.notice.session_ended":     "That session was ended.",
 		"auth.notice.others_ended":      "All other sessions were ended.",
 		"auth.notice.confirmed":         "Thanks, that is confirmed. Make your change now.",
+		"auth.notice.login_expired":     "That took more than five minutes, so for your security you need to log in again.",
+		"auth.notice.twofactor_off":     "Two-step login is off. Other devices were logged out.",
+		"auth.notice.twofactor_already": "Two-step login is already on.",
+		"auth.notice.acting":            "That cannot be done while acting as this account.",
 
 		// Forgot and reset
 		"auth.forgot.title":      "Reset your password",
@@ -95,6 +112,7 @@ func init() {
 		"auth.account.sessions.last":           "Last used %s from %s", // time, IP
 		"auth.account.sessions.end":            "End session",
 		"auth.account.sessions.others":         "Log out everywhere else",
+		"auth.account.sessions.support":        "Support staff",
 		"auth.account.sessions.confirm_end":    "End this session? That device will have to log in again.",
 		"auth.account.sessions.confirm_others": "Log out everywhere else? Every other device will have to log in again.",
 		"auth.account.delete.title":            "Delete account",
@@ -102,6 +120,40 @@ func init() {
 		"auth.account.delete.confirm":          "Type DELETE to confirm",
 		"auth.account.delete.submit":           "Delete my account",
 		"auth.account.delete.mismatch":         "Type DELETE in capital letters to confirm.",
+
+		// Two-step login on the account page
+		"auth.twofactor.title":             "Two-step login",
+		"auth.twofactor.off":               "Add a second step to logging in: a code from an app on your phone. Someone who learns your password still cannot get in.",
+		"auth.twofactor.set_up":            "Set up two-step login",
+		"auth.twofactor.on":                "Two-step login is on. Logging in asks for a code from your authenticator app.",
+		"auth.twofactor.recovery_left":     "Recovery codes left: %d.",                                    // %d is a number
+		"auth.twofactor.recovery_low":      "Recovery codes left: %d. Make new ones before they run out.", // %d is a number
+		"auth.twofactor.new_codes":         "Make new recovery codes",
+		"auth.twofactor.turn_off":          "Turn off two-step login",
+		"auth.twofactor.confirm_codes":     "Make new recovery codes? The ones you have now will stop working.",
+		"auth.twofactor.confirm_off":       "Turn off two-step login? Your password alone will log in, and every other device will be logged out.",
+		"auth.twofactor.back":              "Back to your account",
+		"auth.twofactor.unavailable.title": "Two-step login is not available",
+		"auth.twofactor.unavailable.body":  "This site has not switched on two-step login yet.",
+
+		// Setting up two-step login
+		"auth.twofactor.setup.title":    "Set up two-step login",
+		"auth.twofactor.setup.body":     "You need an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator, 1Password or Authy.",
+		"auth.twofactor.setup.step1":    "1. Add this account to the app",
+		"auth.twofactor.setup.scan":     "In the app, choose to add an account and scan this code with the phone's camera.",
+		"auth.twofactor.setup.qr_label": "QR code to scan with your authenticator app",
+		"auth.twofactor.setup.manual":   "Cannot scan it? Type this key into the app instead:",
+		"auth.twofactor.setup.step2":    "2. Enter the code the app shows",
+		"auth.twofactor.setup.submit":   "Turn on two-step login",
+
+		// Recovery codes, shown once
+		"auth.recovery.title":      "Save your recovery codes",
+		"auth.recovery.on":         "Two-step login is on. Other devices were logged out.",
+		"auth.recovery.save_title": "Save these codes now",
+		"auth.recovery.save_body":  "They are shown this once and never again. Without your phone, they are the only way into your account.",
+		"auth.recovery.body":       "Each code works once, in place of a code from the app. Keep them somewhere safe and away from your phone: in a password manager, or printed.",
+		"auth.recovery.list_label": "Recovery codes",
+		"auth.recovery.done":       "I have saved them",
 
 		// Confirm it's you
 		"auth.confirm.title":       "Confirm it is you",
@@ -152,5 +204,22 @@ func init() {
 		"auth.mail.googlelinked.body":    "A Google account with this email address was just used to log in to your %s account, and is now linked to it.",
 		"auth.mail.googlelinked.after":   "If that was you, there is nothing to do. If not, choose a new password now and contact us:",
 		"auth.mail.googlelinked.button":  "Reset password",
+
+		"auth.mail.twofactor_on.subject":  "Two-step login is now on for your %s account",
+		"auth.mail.twofactor_on.body":     "Two-step login was just switched on for your %s account. Logging in now needs a code from your authenticator app as well as your password or Google.",
+		"auth.mail.twofactor_on.after":    "If that was not you, contact us straight away: someone else has been in your account.",
+		"auth.mail.twofactor_off.subject": "Two-step login was switched off for your %s account",
+		"auth.mail.twofactor_off.body":    "Two-step login was just switched off for your %s account. Logging in no longer asks for a code.",
+		"auth.mail.twofactor_off.after":   "If that was you, or you asked us to do it, there is nothing to do. If not, choose a new password now, then switch two-step login back on:",
+		"auth.mail.twofactor_off.button":  "Reset password",
+		"auth.mail.recovery_new.subject":  "New recovery codes for your %s account",
+		"auth.mail.recovery_new.body":     "New recovery codes were just made for your %s account. The old ones no longer work.",
+		"auth.mail.recovery_new.after":    "If that was not you, choose a new password now, then make new recovery codes again:",
+		"auth.mail.recovery_new.button":   "Reset password",
+		"auth.mail.recovery_used.subject": "A recovery code was used to log in to your %s account",
+		"auth.mail.recovery_used.body":    "A recovery code was just used to log in to your %s account, in place of a code from your authenticator app.",
+		"auth.mail.recovery_used.left":    "Recovery codes you have left: %d. You can make new ones on your account page.", // %d is a number
+		"auth.mail.recovery_used.after":   "If that was not you, choose a new password now, then make new recovery codes:",
+		"auth.mail.recovery_used.button":  "Reset password",
 	})
 }
