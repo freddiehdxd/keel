@@ -26,8 +26,20 @@ const (
 	HTMXSHA256 = "fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd"
 )
 
-// Assets holds Keel's static files: vendor/htmx.min.js and, in dev builds
-// only, dev/reload.js. Pass it to web.NewAssets before the site's own files.
+// Inter is vendored for look B. These values are updated together when the
+// font is upgraded, and a test recomputes the hash of the file. Its licence,
+// the SIL Open Font License, sits beside it as the licence requires.
+const (
+	// InterVersion is the vendored Inter release.
+	InterVersion = "4.1"
+	// InterSource is where assets/fonts/InterVariable.woff2 came from.
+	InterSource = "https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2"
+	// InterSHA256 is the SHA-256 of assets/fonts/InterVariable.woff2.
+	InterSHA256 = "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+)
+
+// Assets holds Keel's static files: vendor/htmx.min.js, the fonts and, in
+// dev builds only, dev/reload.js. Pass it to web.NewAssets before the site's own files.
 var Assets fs.FS = mustSub(embedded, "assets")
 
 // mustSub returns a subtree of an embedded file system.
@@ -54,6 +66,12 @@ type Page struct {
 	Assets *web.Assets
 	// Dev adds the live-reload script. Set it to devmode.Enabled(env).
 	Dev bool
+	// Look selects a token set. Empty is the default look; "b" is the
+	// alternative offered while the owner chooses between the two.
+	Look string
+	// NoIndex asks search engines not to index the page. Account screens
+	// set it.
+	NoIndex bool
 }
 
 // lang returns the document language.
@@ -78,6 +96,16 @@ func (p Page) stylesheet() string {
 func nonceAttrs(ctx context.Context) templ.Attributes {
 	if nonce := web.Nonce(ctx); nonce != "" {
 		return templ.Attributes{"nonce": nonce}
+	}
+	return nil
+}
+
+// lookAttrs returns the attribute that selects a look, or nothing for the
+// default. Only known looks are accepted, so the value can never be used to
+// inject anything.
+func lookAttrs(look string) templ.Attributes {
+	if look == "b" {
+		return templ.Attributes{"data-look": "b"}
 	}
 	return nil
 }

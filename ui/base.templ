@@ -4,7 +4,7 @@ package ui
 // stylesheet and the vendored htmx script, and the page content as children.
 templ Base(p Page) {
 	<!DOCTYPE html>
-	<html lang={ p.lang() }>
+	<html lang={ p.lang() } { lookAttrs(p.Look)... }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -12,6 +12,9 @@ templ Base(p Page) {
 			<title>{ p.Title }</title>
 			if p.Description != "" {
 				<meta name="description" content={ p.Description }/>
+			}
+			if p.NoIndex {
+				<meta name="robots" content="noindex"/>
 			}
 			<link rel="stylesheet" href={ p.Assets.Path(p.stylesheet()) }/>
 			<script src={ p.Assets.Path("vendor/htmx.min.js") } defer { nonceAttrs(ctx)... }></script>

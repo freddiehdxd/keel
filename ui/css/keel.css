@@ -1,43 +1,202 @@
 /*
  * Keel design tokens.
  *
- * These are neutral placeholder values for phase 1. The real token set is
- * chosen in phase 2. A site overrides any of them in its own theme.css, which
- * is imported after this file.
+ * Every colour, radius, shadow and font a Keel component uses comes from a
+ * --keel-* token below. A site changes Keel's look by overriding tokens in
+ * its own theme.css, which is imported after this file. Components never
+ * hard-code a colour.
+ *
+ * Two looks are defined while the owner chooses between them:
+ *
+ *   Look A, "Harbor"    cool blue-grey surfaces, navy ink, a cobalt accent,
+ *                       soft layered shadows, system fonts. The default.
+ *   Look B, "Graphite"  true neutral greys, flat bordered surfaces, ink-black
+ *                       primary buttons with a teal for links and focus,
+ *                       tighter corners, Inter.
+ *
+ * Look B applies when <html data-look="b">. Each look has a light and a dark
+ * form; dark follows the visitor's system setting.
  */
 
-:root {
-  --keel-surface: #ffffff;
-  --keel-surface-raised: #f8fafc;
-  --keel-ink: #0f172a;
-  --keel-ink-muted: #64748b;
-  --keel-line: #e2e8f0;
-  --keel-accent: #4f46e5;
-  --keel-accent-ink: #ffffff;
-  --keel-radius: 0.5rem;
-  --keel-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  /* An absolute path, because this file is copied into each site's build. */
+  src: url("/static/fonts/InterVariable.woff2") format("woff2");
 }
 
+/* ---- Look A: Harbor (light) ---- */
+:root {
+  --keel-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --keel-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+
+  --keel-surface: #f5f7fa;
+  --keel-surface-raised: #ffffff;
+  --keel-surface-sunken: #edf1f6;
+  --keel-ink: #0e1b2e;
+  --keel-ink-muted: #4a5a70;
+  --keel-ink-faint: #74839a;
+  --keel-line: #dae1ea;
+  --keel-line-strong: #bfcada;
+
+  --keel-accent: #2b59e3;
+  --keel-accent-hover: #1f47c4;
+  --keel-accent-ink: #ffffff;
+  --keel-link: #2450d6;
+  --keel-focus: #2b59e3;
+
+  --keel-danger: #b92f28;
+  --keel-danger-hover: #9c241e;
+  --keel-danger-ink: #ffffff;
+  --keel-danger-surface: #fdecea;
+  --keel-danger-line: #f3c2bd;
+  --keel-success: #1c7448;
+  --keel-success-surface: #e6f4ec;
+  --keel-success-line: #b7dcc6;
+  --keel-notice-surface: #eaf0fd;
+  --keel-notice-line: #c3d3f8;
+
+  --keel-radius-control: 0.5rem;
+  --keel-radius-card: 0.75rem;
+  --keel-shadow-card: 0 1px 2px rgb(14 27 46 / 0.06), 0 10px 28px -10px rgb(14 27 46 / 0.14);
+  --keel-shadow-control: 0 1px 1px rgb(14 27 46 / 0.08);
+}
+
+/* ---- Look A: Harbor (dark) ---- */
 @media (prefers-color-scheme: dark) {
   :root {
-    --keel-surface: #0b1120;
-    --keel-surface-raised: #111a2e;
-    --keel-ink: #e2e8f0;
-    --keel-ink-muted: #94a3b8;
-    --keel-line: #1e293b;
-    --keel-accent: #818cf8;
-    --keel-accent-ink: #0b1120;
+    --keel-surface: #0a1220;
+    --keel-surface-raised: #111c2e;
+    --keel-surface-sunken: #0c1626;
+    --keel-ink: #e6ecf5;
+    --keel-ink-muted: #a3b3c9;
+    --keel-ink-faint: #74859d;
+    --keel-line: #1f2d43;
+    --keel-line-strong: #2f415d;
+
+    --keel-accent: #7397ff;
+    --keel-accent-hover: #8eabff;
+    --keel-accent-ink: #071224;
+    --keel-link: #8eabff;
+    --keel-focus: #8eabff;
+
+    --keel-danger: #ff8a80;
+    --keel-danger-hover: #ffa49c;
+    --keel-danger-ink: #2a0b08;
+    --keel-danger-surface: #33130f;
+    --keel-danger-line: #5c2620;
+    --keel-success: #62d49c;
+    --keel-success-surface: #0f2a1d;
+    --keel-success-line: #1f4a35;
+    --keel-notice-surface: #13213d;
+    --keel-notice-line: #263b66;
+
+    --keel-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 14px 36px -14px rgb(0 0 0 / 0.65);
+    --keel-shadow-control: 0 1px 1px rgb(0 0 0 / 0.4);
   }
 }
 
+/* ---- Look B: Graphite (light) ---- */
+:root[data-look="b"] {
+  --keel-font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --keel-surface: #ffffff;
+  --keel-surface-raised: #ffffff;
+  --keel-surface-sunken: #f4f4f5;
+  --keel-ink: #18181b;
+  --keel-ink-muted: #52525b;
+  --keel-ink-faint: #7c7c85;
+  --keel-line: #e4e4e7;
+  --keel-line-strong: #cdcdd3;
+
+  --keel-accent: #18181b;
+  --keel-accent-hover: #303036;
+  --keel-accent-ink: #ffffff;
+  --keel-link: #0c6b61;
+  --keel-focus: #0f7a6e;
+
+  --keel-danger: #b3261e;
+  --keel-danger-hover: #951d17;
+  --keel-danger-ink: #ffffff;
+  --keel-danger-surface: #fcedec;
+  --keel-danger-line: #f0c4c0;
+  --keel-success: #17694a;
+  --keel-success-surface: #e8f4ee;
+  --keel-success-line: #bcdccc;
+  --keel-notice-surface: #f4f4f5;
+  --keel-notice-line: #dcdce0;
+
+  --keel-radius-control: 0.375rem;
+  --keel-radius-card: 0.5rem;
+  --keel-shadow-card: 0 0 0 0 transparent;
+  --keel-shadow-control: 0 0 0 0 transparent;
+}
+
+/* ---- Look B: Graphite (dark) ---- */
+@media (prefers-color-scheme: dark) {
+  :root[data-look="b"] {
+    --keel-surface: #0c0c0d;
+    --keel-surface-raised: #141416;
+    --keel-surface-sunken: #1b1b1e;
+    --keel-ink: #f4f4f5;
+    --keel-ink-muted: #a6a6af;
+    --keel-ink-faint: #74747d;
+    --keel-line: #27272a;
+    --keel-line-strong: #3c3c42;
+
+    --keel-accent: #f4f4f5;
+    --keel-accent-hover: #ffffff;
+    --keel-accent-ink: #0c0c0d;
+    --keel-link: #62d1c3;
+    --keel-focus: #62d1c3;
+
+    --keel-danger: #ff8e85;
+    --keel-danger-hover: #ffa8a1;
+    --keel-danger-ink: #2a0b08;
+    --keel-danger-surface: #2e1412;
+    --keel-danger-line: #552621;
+    --keel-success: #63d3a0;
+    --keel-success-surface: #10281d;
+    --keel-success-line: #204a37;
+    --keel-notice-surface: #1b1b1e;
+    --keel-notice-line: #303035;
+  }
+}
+
+/* Map the tokens onto Tailwind, so components write bg-surface, text-ink,
+   rounded-control, shadow-card and so on. */
 @theme inline {
+  --font-sans: var(--keel-font-sans);
+  --font-mono: var(--keel-font-mono);
+
   --color-surface: var(--keel-surface);
   --color-surface-raised: var(--keel-surface-raised);
+  --color-surface-sunken: var(--keel-surface-sunken);
   --color-ink: var(--keel-ink);
   --color-ink-muted: var(--keel-ink-muted);
+  --color-ink-faint: var(--keel-ink-faint);
   --color-line: var(--keel-line);
+  --color-line-strong: var(--keel-line-strong);
   --color-accent: var(--keel-accent);
+  --color-accent-hover: var(--keel-accent-hover);
   --color-accent-ink: var(--keel-accent-ink);
-  --radius-keel: var(--keel-radius);
-  --font-sans: var(--keel-font-sans);
+  --color-link: var(--keel-link);
+  --color-focus: var(--keel-focus);
+  --color-danger: var(--keel-danger);
+  --color-danger-hover: var(--keel-danger-hover);
+  --color-danger-ink: var(--keel-danger-ink);
+  --color-danger-surface: var(--keel-danger-surface);
+  --color-danger-line: var(--keel-danger-line);
+  --color-success: var(--keel-success);
+  --color-success-surface: var(--keel-success-surface);
+  --color-success-line: var(--keel-success-line);
+  --color-notice-surface: var(--keel-notice-surface);
+  --color-notice-line: var(--keel-notice-line);
+
+  --radius-control: var(--keel-radius-control);
+  --radius-card: var(--keel-radius-card);
+  --shadow-card: var(--keel-shadow-card);
+  --shadow-control: var(--keel-shadow-control);
 }

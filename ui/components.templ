@@ -1,0 +1,86 @@
+package ui
+
+import "github.com/freddiehdxd/keel/cloudflare"
+
+// Button is a button. Its label is the component's children.
+templ Button(p ButtonProps) {
+	<button class={ buttonClass(p.Kind, p.Full) } { p.attrs()... }>
+		{ children... }
+	</button>
+}
+
+// LinkButton is a link that looks like a button, for navigation that
+// deserves a button's weight.
+templ LinkButton(href string, kind ButtonKind, full bool) {
+	<a href={ templ.URL(href) } class={ buttonClass(kind, full) }>
+		{ children... }
+	</a>
+}
+
+// TextLink is an inline link.
+templ TextLink(href string) {
+	<a href={ templ.URL(href) } class={ linkClass }>
+		{ children... }
+	</a>
+}
+
+// Field is a labelled input with optional help text and an error message.
+// The label, the help text and the error are tied to the input for screen
+// readers, and an error marks the input invalid.
+templ Field(p FieldProps) {
+	<div class="flex flex-col gap-1.5">
+		<label for={ p.id() } class="text-sm font-medium text-ink">{ p.Label }</label>
+		if p.Hint != "" {
+			<p id={ p.id() + "-hint" } class="text-sm text-ink-muted">{ p.Hint }</p>
+		}
+		<input class={ inputClass } { p.inputAttrs()... }/>
+		if p.Error != "" {
+			<p id={ p.id() + "-error" } class="text-sm font-medium text-danger">{ p.Error }</p>
+		}
+	</div>
+}
+
+// Checkbox is a checkbox with its label.
+templ Checkbox(name, label string, checked bool) {
+	<label class="flex items-start gap-3 text-sm text-ink">
+		<input
+			type="checkbox"
+			name={ name }
+			value="1"
+			checked?={ checked }
+			class="mt-0.5 size-4 rounded-sm border-line-strong accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+		/>
+		<span>{ label }</span>
+	</label>
+}
+
+// Alert is a message box. Its text is the component's children.
+templ Alert(kind AlertKind) {
+	<div class={ alertClass(kind) } role={ alertRole(kind) }>
+		{ children... }
+	</div>
+}
+
+// Card is a raised panel.
+templ Card() {
+	<div class={ cardClass }>
+		{ children... }
+	</div>
+}
+
+// Turnstile is Cloudflare's bot-check widget for a form. Put it inside the
+// form; the widget adds a hidden field that the server verifies. With an
+// empty site key it renders nothing, which is how a disabled check looks.
+//
+// Its script is the one script Keel loads from another origin: Cloudflare
+// does not allow it to be self-hosted. It carries the page's nonce and is
+// only present on pages that show the widget.
+templ Turnstile(siteKey string) {
+	if siteKey != "" {
+		<div class="cf-turnstile min-h-16" data-sitekey={ siteKey } data-theme="auto"></div>
+		<script src={ cloudflare.TurnstileScript } async defer { nonceAttrs(ctx)... }></script>
+		<noscript>
+			<p class="text-sm text-ink-muted">{ T(ctx, "ui.turnstile.noscript") }</p>
+		</noscript>
+	}
+}
